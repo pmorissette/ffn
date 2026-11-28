@@ -570,7 +570,9 @@ nonfinite score makes the result <code class="docutils literal notranslate"><spa
 expressed in yearly (annualized) terms or return series.</p>
 </p></li>
 <li><p><strong>nperiods</strong> (<em>*</em>) – Frequency of returns (252 for daily, 12 for
-monthly, etc.). Inferred from <cite>returns</cite> if not provided.</p></li>
+monthly, etc.). Inferred from <cite>returns</cite> if not provided. Must be
+provided or inferable if annualized_trials=True or rf is a
+non-zero scalar.</p></li>
 <li><p><strong>annualized_trials</strong> (<em>*</em>) – Whether <cite>trial_sharpe_ratios</cite> are
 annualized, as <a class="reference internal" href="#ffn.core.calc_sharpe" title="ffn.core.calc_sharpe"><code class="xref py py-func docutils literal notranslate"><span class="pre">calc_sharpe()</span></code></a> returns them by default.</p></li>
 </ul>
@@ -581,6 +583,12 @@ annualized, as <a class="reference internal" href="#ffn.core.calc_sharpe" title=
 is greater than zero, or <code class="docutils literal notranslate"><span class="pre">NaN</span></code> when the statistic is undefined.</p></li>
 </ul>
 </p>
+</dd>
+<dt class="field-odd">Raises<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>* ValueError</strong> – If nperiods cannot be inferred and is needed to deannualize
+    the trial Sharpe ratios or to convert a non-zero scalar risk-free rate.
+    Supply nperiods explicitly, or pass per-period trial Sharpe ratios
+    with annualized_trials=False and no scalar risk-free rate.</p>
 </dd>
 </dl>
 </dd></dl>

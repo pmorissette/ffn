@@ -4023,7 +4023,9 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        * rf (float, np.floating, Series): `Risk-free rate &lt;https://www.investopedia.com/terms/r/risk-freerate.asp&gt;`_</span>
 <span class="sd">            expressed in yearly (annualized) terms or return series.</span>
 <span class="sd">        * nperiods (int): Frequency of returns (252 for daily, 12 for</span>
-<span class="sd">            monthly, etc.). Inferred from `returns` if not provided.</span>
+<span class="sd">            monthly, etc.). Inferred from `returns` if not provided. Must be</span>
+<span class="sd">            provided or inferable if annualized_trials=True or rf is a</span>
+<span class="sd">            non-zero scalar.</span>
 <span class="sd">        * annualized_trials (bool): Whether `trial_sharpe_ratios` are</span>
 <span class="sd">            annualized, as :func:`calc_sharpe` returns them by default.</span>
 
@@ -4031,12 +4033,25 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        * float -- probability [0, 1] that the selected trial's Sharpe ratio</span>
 <span class="sd">          is greater than zero, or ``NaN`` when the statistic is undefined.</span>
 
+<span class="sd">    Raises:</span>
+<span class="sd">        * ValueError: If nperiods cannot be inferred and is needed to deannualize</span>
+<span class="sd">            the trial Sharpe ratios or to convert a non-zero scalar risk-free rate.</span>
+<span class="sd">            Supply nperiods explicitly, or pass per-period trial Sharpe ratios</span>
+<span class="sd">            with annualized_trials=False and no scalar risk-free rate.</span>
+
 <span class="sd">    """</span>
     <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
         <span class="n">nperiods</span> <span class="o">=</span> <span class="n">infer_nperiods</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
 
     <span class="c1"># Work in per-period terms; annualization cancels in the ratio below</span>
     <span class="n">sr</span> <span class="o">=</span> <span class="n">calc_sharpe</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">rf</span><span class="o">=</span><span class="n">rf</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="n">nperiods</span><span class="p">,</span> <span class="n">annualize</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+    <span class="c1"># Like a scalar rf, annualized trials need the frequency. Check before the NaN</span>
+    <span class="c1"># returns below so that missing trials don't hide the configuration error.</span>
+    <span class="k">if</span> <span class="n">annualized_trials</span> <span class="ow">and</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="s2">"Cannot infer return frequency to deannualize trial Sharpe ratios. "</span>
+            <span class="s2">"Pass nperiods for annualized trial Sharpe ratios, or set annualized_trials=False for per-period ones."</span>
+        <span class="p">)</span>
     <span class="c1"># A finite payload is still unavailable when masked; np.asarray loses the mask.</span>
     <span class="c1"># Only inspect masked arrays: pandas Series can expose a "_mask" index label.</span>
     <span class="k">if</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">ma</span><span class="o">.</span><span class="n">isMaskedArray</span><span class="p">(</span><span class="n">trial_sharpe_ratios</span><span class="p">)</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">ma</span><span class="o">.</span><span class="n">is_masked</span><span class="p">(</span><span class="n">trial_sharpe_ratios</span><span class="p">))</span> <span class="ow">or</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">pd</span><span class="o">.</span><span class="n">isna</span><span class="p">(</span><span class="n">trial_sharpe_ratios</span><span class="p">)):</span>
@@ -4046,7 +4061,7 @@ window.runMermaid = runMermaid;</script>
         <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
     <span class="n">trials</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">trial_values</span><span class="p">)</span>
     <span class="k">if</span> <span class="n">annualized_trials</span><span class="p">:</span>
-        <span class="n">trials</span> <span class="o">=</span> <span class="n">trials</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">nperiods</span> <span class="ow">or</span> <span class="mi">1</span><span class="p">)</span>
+        <span class="n">trials</span> <span class="o">=</span> <span class="n">trials</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">nperiods</span><span class="p">)</span>
 
     <span class="n">excess_returns</span> <span class="o">=</span> <span class="n">returns</span><span class="o">.</span><span class="n">to_excess_returns</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="n">nperiods</span><span class="p">)</span>
 
