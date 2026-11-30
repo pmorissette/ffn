@@ -477,9 +477,11 @@ class PerformanceStats:
             self.best_month = mr.max()
             self.worst_month = mr.min()
 
-            # -1 here to account for first return that will be nan
             up_months = mr[mr > 0]
-            self.pos_month_perc = len(up_months) / float(len(mr) - 1)
+            # gaps in the data leave NaN returns, which are neither wins nor losses
+            month_count = mr.count()
+            if month_count > 0:
+                self.pos_month_perc = len(up_months) / float(month_count)
             self.avg_up_month = up_months.mean()
             self.avg_down_month = mr[mr <= 0].mean()
 
@@ -567,8 +569,9 @@ class PerformanceStats:
             self.best_year = yr.max()
             self.worst_year = yr.min()
 
-            # -1 here to account for first return that will be nan
-            self.win_year_perc = len(yr[yr > 0]) / float(len(yr) - 1)
+            year_count = yr.count()
+            if year_count > 0:
+                self.win_year_perc = len(yr[yr > 0]) / float(year_count)
 
             # need enough monthly bins for at least one twelve-month window
             if mr.size > 12:
