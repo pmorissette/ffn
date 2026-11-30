@@ -3213,7 +3213,7 @@ def to_ulcer_performance_index(prices, rf=0.0, nperiods=None):
 
     Args:
         * prices (Series, DataFrame): Prices
-        * rf (float, np.floating, Series): Annual `risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ when scalar,
+        * rf (int, float, np.integer, np.floating, Series): Annual `risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ when scalar,
             or per-period return Series aligned to the price index.
         * nperiods (int): Positive periods per year, required for prices without
             a datetime or timedelta index. Dated prices use elapsed calendar time.
@@ -3253,7 +3253,7 @@ def _annual_excess_return(prices, rf, nperiods):
             return np.nan
 
         annual_return = np.power(np.divide(column.iloc[-1], column.iloc[0]), 1 / years) - 1
-        if isinstance(rf, _FLOATING_SCALAR_TYPES):
+        if isinstance(rf, (int, float, np.integer, np.floating)):
             annual_rf = float(rf)
         else:
             # The first price anchors the period; its preceding return is excluded.
@@ -3311,7 +3311,7 @@ def to_pain_ratio(prices, rf=0.0, nperiods=None):
 
     Args:
         * prices (Series, DataFrame): Prices
-        * rf (float, np.floating, Series): Annual `risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ when scalar,
+        * rf (int, float, np.integer, np.floating, Series): Annual `risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ when scalar,
             or per-period return Series aligned to the price index.
         * nperiods (int): Positive periods per year, required for prices without
             a datetime or timedelta index. Dated prices use elapsed calendar time.
