@@ -30,7 +30,8 @@ def test_return_table_preserves_partial_years_and_missing_months(dtype, timezone
         dtype=float,
     )
     pd.testing.assert_frame_equal(stats.return_table, expected)
-    assert stats.pos_month_perc == 3 / 27
+    # only four months have a measurable return, three of them positive
+    assert stats.pos_month_perc == 3 / 4
     assert stats.avg_up_month == 0.5
     assert stats.avg_down_month == -0.5
     pd.testing.assert_series_equal(prices, original)
@@ -63,3 +64,15 @@ def test_return_table_ignores_leading_missing_prices():
     pd.testing.assert_frame_equal(stats.return_table, expected.return_table)
     assert stats.pos_month_perc == expected.pos_month_perc
     assert stats.win_year_perc == expected.win_year_perc
+
+
+def test_win_percentages_skip_periods_without_data():
+    index = pd.bdate_range("2015-01-01", "2024-12-31")
+    prices = pd.Series(100 * 1.001 ** np.arange(len(index)), index=index, name="asset")
+    gap = (index.year == 2019) | ((index >= "2023-05-01") & (index < "2023-08-01"))
+
+    stats = ffn.PerformanceStats(prices[~gap])
+
+    # every observed period is a gain, so the missing ones must not count as losses
+    assert stats.pos_month_perc == 1.0
+    assert stats.win_year_perc == 1.0
