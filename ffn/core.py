@@ -1286,8 +1286,8 @@ def to_log_returns(prices):
         * prices: Expects a price series
 
     """
-    # A return requires observed prices at both adjacent positions.
-    return np.log1p(prices.pct_change(fill_method=None))
+    # Take the log of the ratio directly to retain small positive ratios.
+    return np.log(prices / prices.shift(1))
 
 
 def to_price_index(returns, start=100):

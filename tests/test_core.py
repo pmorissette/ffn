@@ -396,6 +396,29 @@ def test_to_log_returns_preserves_nullable_series_missing_gaps():
     pd.testing.assert_series_equal(prices.to_log_returns(), expected)
 
 
+@mark.parametrize("dtype", ["float64", "Float64"])
+@mark.parametrize("as_frame", [False, True], ids=["series", "frame"])
+def test_to_log_returns_preserves_small_positive_price_ratios(dtype, as_frame):
+    index = pd.date_range("2026-01-01", periods=5, freq="D")
+    prices = pd.Series([1.0, 1e-12, 1.0, 1e-20, 1.0], index=index, dtype=dtype, name="asset")
+    log_ten = np.log(10.0)
+    expected = pd.Series(
+        [None, -12 * log_ten, 12 * log_ten, -20 * log_ten, 20 * log_ten],
+        index=index,
+        dtype=dtype,
+        name="asset",
+    )
+    if as_frame:
+        prices, expected = prices.to_frame(), expected.to_frame()
+
+    # The old calculation evaluates log1p(-1) for the smaller ratio.
+    with np.errstate(divide="ignore"):
+        actual = prices.to_log_returns()
+
+    assert_equal = pd.testing.assert_frame_equal if as_frame else pd.testing.assert_series_equal
+    assert_equal(actual, expected, rtol=1e-13, atol=0)
+
+
 def test_to_price_index(df):
     data = df
     rets = data.to_returns()
