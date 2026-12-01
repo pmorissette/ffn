@@ -2193,6 +2193,8 @@ def calc_erc_weights(
         * initial_weights (array-like): Starting asset weights [default inverse vol].
         * risk_weights (array-like): Finite, nonnegative relative risk targets, one per
           return column and with at least one positive value [default equal weight].
+          Targets follow the order of ``returns.columns``, including when passed as a
+          Series. To match targets by label, pass ``risk_weights.reindex(returns.columns)``.
           Masked entries are invalid risk targets.
         * covar_method (str): Covariance matrix estimation method:
           `ledoit-wolf <http://www.ledoit.net/honey.pdf>`_ (default) or ``standard``.

@@ -1673,6 +1673,8 @@ def test_calc_erc_weights_matches_diagonal_risk_target(risk_parity_method):
     equivalent_targets = (
         target,
         target.tolist(),
+        # A Series contributes its values in order even when its asset labels are reversed.
+        pd.Series(target, index=returns.columns[::-1]),
         target * 10,
         target.astype("float32"),
         np.array([8_000_000_000_000_000_000, 1_000_000_000_000_000_000, 1_000_000_000_000_000_000], dtype="int64"),
@@ -1689,8 +1691,7 @@ def test_calc_erc_weights_matches_diagonal_risk_target(risk_parity_method):
                 risk_parity_method=risk_parity_method,
                 tolerance=1e-9,
             )
-            assert isinstance(actual, pd.Series)
-            np.testing.assert_allclose(actual.to_numpy(dtype=float), expected, atol=1e-5)
+            pd.testing.assert_series_equal(actual, pd.Series(expected, index=returns.columns, name="erc"), atol=1e-5)
             np.testing.assert_array_equal(scaled_target, original_scaled_target)
 
     pd.testing.assert_frame_equal(returns, original_returns)
