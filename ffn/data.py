@@ -52,9 +52,11 @@ def _validate_response(series, ticker):
         raise TypeError(f"Provider response for {ticker!r} must be a Series")
     if not isinstance(series.index, pd.DatetimeIndex):
         raise TypeError(f"Provider response for {ticker!r} must have a DatetimeIndex")
-    if series.index.hasnans:
+    # A provider can refill its date buffer after pandas has cached index properties.
+    dates = series.index.asi8
+    if (dates == pd.NaT.value).any():
         raise ValueError(f"Provider response for {ticker!r} must not contain NaT dates")
-    if not series.index.is_unique or not series.index.is_monotonic_increasing:
+    if (dates[1:] <= dates[:-1]).any():
         raise ValueError(f"Provider response for {ticker!r} must have unique, increasing dates")
     if not is_numeric_dtype(series.dtype) or is_bool_dtype(series.dtype) or is_complex_dtype(series.dtype):
         raise TypeError(f"Provider response for {ticker!r} must contain real numeric values")

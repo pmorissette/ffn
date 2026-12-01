@@ -166,6 +166,45 @@ def test_get_snapshots_reused_provider_index():
     pd.testing.assert_index_equal(buffer.index, pd.date_range("2024-01-03", periods=2))
 
 
+@pytest.mark.parametrize(
+    "second_dates,message",
+    [
+        (["2024-01-04", None], "NaT"),
+        (["2024-01-04", "2024-01-04"], "unique"),
+        (["2024-01-05", "2024-01-04"], "increasing"),
+    ],
+)
+def test_get_revalidates_dates_before_next_provider_call(second_dates, message):
+    dates = pd.date_range("2024-01-01", periods=2).to_numpy(copy=True)
+    buffer = pd.Series([1.0, 2.0], index=pd.DatetimeIndex(dates, copy=False))
+    calls = []
+
+    def provider(ticker, field):
+        calls.append(ticker)
+        if ticker == "DEF":
+            dates[:] = pd.DatetimeIndex(second_dates).to_numpy()
+        return buffer
+
+    with pytest.raises(ValueError, match=f"DEF.*{message}"):
+        ffn.get("ABC,DEF,GHI", provider=provider)
+    assert calls == ["ABC", "DEF"]
+
+
+@pytest.mark.parametrize(
+    "index",
+    [
+        pd.DatetimeIndex([pd.Timestamp.min, pd.Timestamp.max]),
+        pd.date_range("2024-11-03 05:30", periods=2, freq="h", tz="UTC").tz_convert("America/New_York"),
+    ],
+    ids=["full-nanosecond-span", "repeated-local-hour"],
+)
+def test_get_accepts_increasing_instants(index):
+    """Both dates increase even if their difference overflows or their local clocks match."""
+    values = pd.Series([1.0, 2.0], index=index)
+    result = ffn.get("ABC", provider=lambda ticker, field: values)
+    pd.testing.assert_frame_equal(result, values.to_frame(name="abc"))
+
+
 def test_get_does_not_cache_credentials_or_provider_state(monkeypatch):
     calls = []
 
