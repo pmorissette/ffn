@@ -605,6 +605,8 @@ DataFrame of returns.</p>
 <li><p><strong>initial_weights</strong> (<em>*</em>) – Starting asset weights [default inverse vol].</p></li>
 <li><p><strong>risk_weights</strong> (<em>*</em>) – Finite, nonnegative relative risk targets, one per
 return column and with at least one positive value [default equal weight].
+Targets follow the order of <code class="docutils literal notranslate"><span class="pre">returns.columns</span></code>, including when passed as a
+Series. To match targets by label, pass <code class="docutils literal notranslate"><span class="pre">risk_weights.reindex(returns.columns)</span></code>.
 Masked entries are invalid risk targets.</p></li>
 <li><p><strong>covar_method</strong> (<em>*</em>) – Covariance matrix estimation method:
 <a class="reference external" href="http://www.ledoit.net/honey.pdf">ledoit-wolf</a> (default) or <code class="docutils literal notranslate"><span class="pre">standard</span></code>.</p></li>
