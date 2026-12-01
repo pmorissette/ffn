@@ -926,9 +926,11 @@ window.runMermaid = runMermaid;</script>
             <span class="bp">self</span><span class="o">.</span><span class="n">best_month</span> <span class="o">=</span> <span class="n">mr</span><span class="o">.</span><span class="n">max</span><span class="p">()</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">worst_month</span> <span class="o">=</span> <span class="n">mr</span><span class="o">.</span><span class="n">min</span><span class="p">()</span>
 
-            <span class="c1"># -1 here to account for first return that will be nan</span>
             <span class="n">up_months</span> <span class="o">=</span> <span class="n">mr</span><span class="p">[</span><span class="n">mr</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">]</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">pos_month_perc</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">up_months</span><span class="p">)</span> <span class="o">/</span> <span class="nb">float</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">mr</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span>
+            <span class="c1"># gaps in the data leave NaN returns, which are neither wins nor losses</span>
+            <span class="n">month_count</span> <span class="o">=</span> <span class="n">mr</span><span class="o">.</span><span class="n">count</span><span class="p">()</span>
+            <span class="k">if</span> <span class="n">month_count</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">pos_month_perc</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">up_months</span><span class="p">)</span> <span class="o">/</span> <span class="nb">float</span><span class="p">(</span><span class="n">month_count</span><span class="p">)</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">avg_up_month</span> <span class="o">=</span> <span class="n">up_months</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">avg_down_month</span> <span class="o">=</span> <span class="n">mr</span><span class="p">[</span><span class="n">mr</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span>
 
@@ -1016,8 +1018,9 @@ window.runMermaid = runMermaid;</script>
             <span class="bp">self</span><span class="o">.</span><span class="n">best_year</span> <span class="o">=</span> <span class="n">yr</span><span class="o">.</span><span class="n">max</span><span class="p">()</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">worst_year</span> <span class="o">=</span> <span class="n">yr</span><span class="o">.</span><span class="n">min</span><span class="p">()</span>
 
-            <span class="c1"># -1 here to account for first return that will be nan</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">win_year_perc</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">yr</span><span class="p">[</span><span class="n">yr</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">])</span> <span class="o">/</span> <span class="nb">float</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">yr</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span>
+            <span class="n">year_count</span> <span class="o">=</span> <span class="n">yr</span><span class="o">.</span><span class="n">count</span><span class="p">()</span>
+            <span class="k">if</span> <span class="n">year_count</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">win_year_perc</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">yr</span><span class="p">[</span><span class="n">yr</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">])</span> <span class="o">/</span> <span class="nb">float</span><span class="p">(</span><span class="n">year_count</span><span class="p">)</span>
 
             <span class="c1"># need enough monthly bins for at least one twelve-month window</span>
             <span class="k">if</span> <span class="n">mr</span><span class="o">.</span><span class="n">size</span> <span class="o">&gt;</span> <span class="mi">12</span><span class="p">:</span>
@@ -1792,8 +1795,8 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        * prices: Expects a price series</span>
 
 <span class="sd">    """</span>
-    <span class="c1"># A return requires observed prices at both adjacent positions.</span>
-    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="n">prices</span><span class="o">.</span><span class="n">pct_change</span><span class="p">(</span><span class="n">fill_method</span><span class="o">=</span><span class="kc">None</span><span class="p">))</span></div>
+    <span class="c1"># Take the log of the ratio directly to retain small positive ratios.</span>
+    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">prices</span> <span class="o">/</span> <span class="n">prices</span><span class="o">.</span><span class="n">shift</span><span class="p">(</span><span class="mi">1</span><span class="p">))</span></div>
 
 
 
@@ -3848,7 +3851,7 @@ window.runMermaid = runMermaid;</script>
 
 <span class="sd">    Args:</span>
 <span class="sd">        * prices (Series, DataFrame): Prices</span>
-<span class="sd">        * rf (float, np.floating, Series): Annual `risk-free rate &lt;https://www.investopedia.com/terms/r/risk-freerate.asp&gt;`_ when scalar,</span>
+<span class="sd">        * rf (int, float, np.integer, np.floating, Series): Annual `risk-free rate &lt;https://www.investopedia.com/terms/r/risk-freerate.asp&gt;`_ when scalar,</span>
 <span class="sd">            or per-period return Series aligned to the price index.</span>
 <span class="sd">        * nperiods (int): Positive periods per year, required for prices without</span>
 <span class="sd">            a datetime or timedelta index. Dated prices use elapsed calendar time.</span>
@@ -3889,7 +3892,7 @@ window.runMermaid = runMermaid;</script>
             <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
 
         <span class="n">annual_return</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">divide</span><span class="p">(</span><span class="n">column</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="n">column</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">]),</span> <span class="mi">1</span> <span class="o">/</span> <span class="n">years</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span>
-        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="n">_FLOATING_SCALAR_TYPES</span><span class="p">):</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="nb">float</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">integer</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">floating</span><span class="p">)):</span>
             <span class="n">annual_rf</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">rf</span><span class="p">)</span>
         <span class="k">else</span><span class="p">:</span>
             <span class="c1"># The first price anchors the period; its preceding return is excluded.</span>
@@ -3952,7 +3955,7 @@ window.runMermaid = runMermaid;</script>
 
 <span class="sd">    Args:</span>
 <span class="sd">        * prices (Series, DataFrame): Prices</span>
-<span class="sd">        * rf (float, np.floating, Series): Annual `risk-free rate &lt;https://www.investopedia.com/terms/r/risk-freerate.asp&gt;`_ when scalar,</span>
+<span class="sd">        * rf (int, float, np.integer, np.floating, Series): Annual `risk-free rate &lt;https://www.investopedia.com/terms/r/risk-freerate.asp&gt;`_ when scalar,</span>
 <span class="sd">            or per-period return Series aligned to the price index.</span>
 <span class="sd">        * nperiods (int): Positive periods per year, required for prices without</span>
 <span class="sd">            a datetime or timedelta index. Dated prices use elapsed calendar time.</span>
