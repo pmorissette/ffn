@@ -2289,6 +2289,31 @@ def test_limit_weights():
     aae(actual["e"], 0.300, 3)
 
 
+@mark.parametrize("dtype", ["float64", "Float64", object])
+def test_limit_weights_preserves_feasible_signed_weights(dtype):
+    """The offsetting hedge has zero net weight and there is no excess to distribute."""
+    expected = pd.Series([-0.25, 0.25, 1.0], index=pd.Index(["short", "hedge", "core"], name="asset"), name="weight", dtype=dtype)
+    weights = expected.copy()
+
+    actual = ffn.limit_weights(weights, limit=1.0)
+
+    pd.testing.assert_series_equal(actual, expected, check_exact=True)
+    actual.iloc[0] = 0
+    pd.testing.assert_series_equal(weights, expected, check_exact=True)
+    weights.iloc[1] = 0
+    assert actual.iloc[1] == 0.25
+
+
+@mark.parametrize("limit,element_type", [(np.inf, float), (np.nan, int)])
+def test_limit_weights_preserves_nonfinite_cap_behavior(limit, element_type):
+    # Infinity includes all holdings in proportional arithmetic; NaN selects none.
+    weights = pd.Series([-1, 1, 1], dtype=object)
+    actual = ffn.limit_weights(weights, limit=limit)
+
+    pd.testing.assert_series_equal(actual, weights, check_exact=True)
+    assert all(type(value) is element_type for value in actual)
+
+
 @mark.parametrize("total", [0.96, 1.04])
 @mark.parametrize("dtype", ["float16", "float32", "float64", "Float32", "Float64", object])
 def test_limit_weights_rejects_materially_unbalanced_portfolios(total, dtype):
