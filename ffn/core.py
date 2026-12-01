@@ -2567,6 +2567,9 @@ def _limit_weights(weights, limit, budget_rtol):
         raise ValueError(f"Expecting weights (that sum to 1) - sum is {weights.sum()}")
 
     res = weights.copy()
+    # With no excess, normalizing an offsetting long/short position can divide by zero.
+    if 0 < limit < np.inf and not (res > limit).any() and (res < 0).any():
+        return res
     if pd.api.types.is_integer_dtype(res.dtype) and (res > limit).any():
         # Fractional redistribution needs float storage; keep uncapped integer weights unchanged.
         res = res.astype(float)
