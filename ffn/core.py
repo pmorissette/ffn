@@ -1454,7 +1454,19 @@ def to_drawdown_series(prices):
 def _calc_current_period_return(daily_prices, period_prices):
     """Calculate a period return with an observed-current-period fallback."""
     if len(period_prices) == 1:
-        return daily_prices.iloc[-1] / daily_prices.iloc[0] - 1
+        first_price = daily_prices.iloc[0]
+        if isinstance(first_price, pd.Series) and len(daily_prices) > 1:
+            # Preserve infinite endpoints even on pandas versions that can mark them missing.
+            missing = first_price.isna() & ~first_price.isin([np.inf, -np.inf])
+            if missing.any():
+                # The closing price cannot also serve as a late starter's only baseline.
+                baselines = first_price.tolist()
+                for column in np.flatnonzero(missing):
+                    observed = daily_prices.iloc[:-1, column].dropna()
+                    if not observed.empty:
+                        baselines[column] = observed.iloc[0]
+                first_price = pd.Series(baselines, index=first_price.index, dtype=first_price.dtype, name=first_price.name)
+        return daily_prices.iloc[-1] / first_price - 1
 
     previous_price = period_prices.iloc[-2]
     if isinstance(previous_price, pd.Series):
