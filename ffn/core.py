@@ -1319,6 +1319,17 @@ def to_price_index(returns, start=100):
     Formula is: start, start * cumprod(1+r)
     """
     r = returns.replace(to_replace=np.nan, value=0)
+    # Small stored returns can disappear when one is added in their input dtype.
+    if not r.empty:
+        # Binary input can retain either byte order in a pandas column.
+        wider = dict.fromkeys(map(np.dtype, ("<f2", ">f2", "<f4", ">f4")), "float64")
+        wider[pd.Float32Dtype()] = "Float64"
+        if isinstance(r, pd.DataFrame):
+            dtypes = r.dtypes
+            if dtypes.isin(wider).any():
+                r = r.astype(dtypes.map(lambda dtype: wider.get(dtype, dtype)))
+        elif r.dtype in wider:
+            r = r.astype(wider[r.dtype])
     cp = (1 + r).cumprod() * start
     if len(returns) == 0:
         return cp
