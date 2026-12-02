@@ -3053,6 +3053,24 @@ def _whole_periods_str_to_nperiods(freq, annualization_factor=None):
 
 
 def infer_nperiods(data, annualization_factor=None):
+    """
+    Guesses how many periods make up one year, based on how far apart the dates in the data are.
+
+    This number is used to annualize statistics. For example, daily data gives 252 and
+    monthly data gives 12. Data spaced several periods apart gives a smaller number,
+    so data every 2 days gives 126.
+
+    Args:
+        * data (pandas.Series, pandas.DataFrame): Data with a DatetimeIndex.
+        * annualization_factor (int): Trading days in a year, used for daily and
+          intraday data. Defaults to TRADING_DAYS_PER_YEAR (252). Weekly, monthly,
+          quarterly and yearly data do not depend on it.
+
+    Returns:
+        * int, float or None -- periods per year. None if the frequency cannot be
+          worked out, for example when the dates are irregularly spaced.
+
+    """
     annualization_factor = annualization_factor or TRADING_DAYS_PER_YEAR
     freq = infer_freq(data)
 
