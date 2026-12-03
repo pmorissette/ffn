@@ -1051,7 +1051,28 @@ uncertain or index is not DateTime like, just return None</p>
 <dl class="py function">
 <dt class="sig sig-object py" id="ffn.core.infer_nperiods">
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">infer_nperiods</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">data</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">annualization_factor</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#infer_nperiods"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.infer_nperiods" title="Link to this definition">¶</a></dt>
-<dd></dd></dl>
+<dd><p>Infer the number of periods per year from the frequency of the index.</p>
+<p>With the default factor, daily and business-day data give 252 periods per
+year, data spaced every two days give 126, and monthly data give 12.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>data</strong> (<em>*</em>) – Data with a datetime-like index,
+such as a <code class="docutils literal notranslate"><span class="pre">DatetimeIndex</span></code> or <code class="docutils literal notranslate"><span class="pre">TimedeltaIndex</span></code>.</p></li>
+<li><p><strong>annualization_factor</strong> (<em>*</em>) – Days per year used for daily, business-day,
+and subdaily frequencies. Defaults to <code class="docutils literal notranslate"><span class="pre">TRADING_DAYS_PER_YEAR</span></code> (252).
+Weekly, monthly, quarterly, and yearly frequencies use fixed counts.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><p>int, float or None – Periods per year, or <code class="docutils literal notranslate"><span class="pre">None</span></code> if the frequency
+cannot be inferred or is unsupported.</p></li>
+</ul>
+</p>
+</dd>
+</dl>
+</dd></dl>
 
 <dl class="py function">
 <dt class="sig sig-object py" id="ffn.core.limit_weights">

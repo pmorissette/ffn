@@ -1828,6 +1828,21 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    Formula is: start, start * cumprod(1+r)</span>
 <span class="sd">    """</span>
     <span class="n">r</span> <span class="o">=</span> <span class="n">returns</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="n">to_replace</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span> <span class="n">value</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+    <span class="c1"># Small stored returns can disappear when one is added in their input dtype.</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">r</span><span class="o">.</span><span class="n">empty</span><span class="p">:</span>
+        <span class="c1"># Binary input can retain either byte order in a pandas column.</span>
+        <span class="n">wider</span> <span class="o">=</span> <span class="nb">dict</span><span class="o">.</span><span class="n">fromkeys</span><span class="p">(</span><span class="nb">map</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">dtype</span><span class="p">,</span> <span class="p">(</span><span class="s2">"&lt;f2"</span><span class="p">,</span> <span class="s2">"&gt;f2"</span><span class="p">,</span> <span class="s2">"&lt;f4"</span><span class="p">,</span> <span class="s2">"&gt;f4"</span><span class="p">)),</span> <span class="s2">"float64"</span><span class="p">)</span>
+        <span class="n">wider</span><span class="p">[</span><span class="n">pd</span><span class="o">.</span><span class="n">Float32Dtype</span><span class="p">()]</span> <span class="o">=</span> <span class="s2">"Float64"</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">r</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">):</span>
+            <span class="n">dtypes</span> <span class="o">=</span> <span class="n">r</span><span class="o">.</span><span class="n">dtypes</span>
+            <span class="k">if</span> <span class="n">dtypes</span><span class="o">.</span><span class="n">isin</span><span class="p">(</span><span class="n">wider</span><span class="p">)</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+                <span class="c1"># Cast by position so duplicate or unhashable labels do not affect the conversion.</span>
+                <span class="n">columns</span> <span class="o">=</span> <span class="n">r</span><span class="o">.</span><span class="n">columns</span>
+                <span class="n">r</span><span class="o">.</span><span class="n">columns</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">RangeIndex</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">columns</span><span class="p">))</span>
+                <span class="n">r</span> <span class="o">=</span> <span class="n">r</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">dtypes</span><span class="o">.</span><span class="n">map</span><span class="p">(</span><span class="k">lambda</span> <span class="n">dtype</span><span class="p">:</span> <span class="n">wider</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">dtype</span><span class="p">,</span> <span class="n">dtype</span><span class="p">))</span><span class="o">.</span><span class="n">reset_index</span><span class="p">(</span><span class="n">drop</span><span class="o">=</span><span class="kc">True</span><span class="p">))</span>
+                <span class="n">r</span><span class="o">.</span><span class="n">columns</span> <span class="o">=</span> <span class="n">columns</span>
+        <span class="k">elif</span> <span class="n">r</span><span class="o">.</span><span class="n">dtype</span> <span class="ow">in</span> <span class="n">wider</span><span class="p">:</span>
+            <span class="n">r</span> <span class="o">=</span> <span class="n">r</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">wider</span><span class="p">[</span><span class="n">r</span><span class="o">.</span><span class="n">dtype</span><span class="p">])</span>
     <span class="n">cp</span> <span class="o">=</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">r</span><span class="p">)</span><span class="o">.</span><span class="n">cumprod</span><span class="p">()</span> <span class="o">*</span> <span class="n">start</span>
     <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
         <span class="k">return</span> <span class="n">cp</span>
@@ -3670,6 +3685,24 @@ window.runMermaid = runMermaid;</script>
 <div class="viewcode-block" id="infer_nperiods">
 <a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.infer_nperiods">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">infer_nperiods</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">annualization_factor</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Infer the number of periods per year from the frequency of the index.</span>
+
+<span class="sd">    With the default factor, daily and business-day data give 252 periods per</span>
+<span class="sd">    year, data spaced every two days give 126, and monthly data give 12.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * data (pandas.Series, pandas.DataFrame): Data with a datetime-like index,</span>
+<span class="sd">          such as a ``DatetimeIndex`` or ``TimedeltaIndex``.</span>
+<span class="sd">        * annualization_factor (int): Days per year used for daily, business-day,</span>
+<span class="sd">          and subdaily frequencies. Defaults to ``TRADING_DAYS_PER_YEAR`` (252).</span>
+<span class="sd">          Weekly, monthly, quarterly, and yearly frequencies use fixed counts.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * int, float or None -- Periods per year, or ``None`` if the frequency</span>
+<span class="sd">          cannot be inferred or is unsupported.</span>
+
+<span class="sd">    """</span>
     <span class="n">annualization_factor</span> <span class="o">=</span> <span class="n">annualization_factor</span> <span class="ow">or</span> <span class="n">TRADING_DAYS_PER_YEAR</span>
     <span class="n">freq</span> <span class="o">=</span> <span class="n">infer_freq</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
 
