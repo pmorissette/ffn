@@ -858,14 +858,27 @@ def test_cagr_df(df):
     aae(actual["C"], -0.205, 3)
 
 
-def test_cagr_and_calmar_single_price():
-    price = pd.Series([100.0], index=pd.to_datetime(["2024-01-01"]), name="p")
-    assert np.isnan(ffn.calc_cagr(price))
-    assert np.isnan(ffn.calc_calmar_ratio(price))
+@mark.parametrize("dtype", ["float64", "Float64", object])
+@mark.parametrize("index", [pd.DatetimeIndex([]), pd.to_datetime(["2024-01-01"]), pd.RangeIndex(1), pd.to_datetime(["2024-01-01"] * 2)])
+def test_cagr_and_calmar_without_elapsed_time(dtype, index):
+    prices = pd.Series(100.0, index=index, dtype=dtype, name="p")
+    for calculate in (ffn.calc_cagr, ffn.calc_calmar_ratio):
+        assert pd.isna(calculate(prices))
+        assert pd.isna(calculate(prices.to_frame())["p"])
 
-    frame = pd.DataFrame({"p": [100.0]}, index=pd.to_datetime(["2024-01-01"]))
-    assert np.isnan(ffn.calc_cagr(frame)["p"])
-    assert np.isnan(ffn.calc_calmar_ratio(frame)["p"])
+
+@mark.parametrize("dtype", ["float64", "Float64", object])
+@mark.parametrize("same_day_price", [100.0, 0.0])
+def test_cagr_and_calmar_skip_zero_duration_columns(dtype, same_day_price):
+    dates = pd.to_datetime(["2024-01-01", "2024-01-01", "2025-01-01"])
+    prices = pd.DataFrame([[same_day_price, 100.0], [same_day_price, 120.0], [None, 110.0]], index=dates, columns=["asset", "asset"], dtype=dtype)
+    cagr = 1.1 ** (365.25 / 366) - 1
+
+    for calculate, expected in ((ffn.calc_cagr, cagr), (ffn.calc_calmar_ratio, cagr / (1 - 110 / 120))):
+        actual = calculate(prices)
+        pd.testing.assert_index_equal(actual.index, prices.columns)
+        assert pd.isna(actual.iloc[0])
+        assert actual.iloc[1] == approx(expected)
 
 
 @mark.parametrize("calculate", [ffn.calc_cagr, ffn.calc_total_return], ids=["cagr", "total-return"])

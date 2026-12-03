@@ -1665,7 +1665,8 @@ def calc_cagr(prices):
     Calculates the `CAGR (compound annual growth rate) <https://www.investopedia.com/terms/c/cagr.asp>`_ for given prices.
 
     Each Series or DataFrame column uses its first and last observed prices and
-    their dates when at least two observations are available.
+    their dates when at least two observations are available. Returns a missing
+    value when there are no prices or the elapsed time is zero.
 
     Args:
         * prices (pandas.Series, pandas.DataFrame): Prices.
@@ -1674,24 +1675,22 @@ def calc_cagr(prices):
 
     """
     # Keep vectorized endpoint arithmetic unless an endpoint is missing.
-    if not prices.empty and prices.iloc[[0, -1]].isna().to_numpy().any():
+    if len(prices) > 1 and not prices.empty and prices.iloc[[0, -1]].isna().to_numpy().any():
         if isinstance(prices, pd.DataFrame):
             first, last, starts, ends = _observed_frame_endpoints(prices)
-            exponents = np.array(
-                [1 / yf if (yf := year_frac(start, end)) != 0 else np.nan for start, end in zip(starts, ends)]
-            )
-            return (last / first) ** exponents - 1
+            years = np.array([year_frac(start, end) for start, end in zip(starts, ends)])
+            zero_duration = years == 0
+            if zero_duration.any():
+                # A ratio of one raised to NaN would still give one.
+                first = first.mask(zero_duration)
+                years[zero_duration] = np.nan
+            return (last / first) ** (1 / years) - 1
         observed = prices.dropna()
         # Preserve the established insufficient-data behavior outside this fix.
         if len(observed) >= 2:
             prices = observed
 
-    if prices.empty:
-        return np.nan if isinstance(prices, pd.Series) else pd.Series(np.nan, index=prices.columns)
-
-    start = prices.index[0]
-    end = prices.index[-1]
-    years = year_frac(start, end)
+    years = year_frac(prices.index[0], prices.index[-1]) if len(prices) > 1 and not prices.empty else 0.0
     if years == 0:
         return np.nan if isinstance(prices, pd.Series) else pd.Series(np.nan, index=prices.columns, dtype=float)
     return (prices.iloc[-1] / prices.iloc[0]) ** (1 / years) - 1
@@ -3225,7 +3224,19 @@ def calc_calmar_ratio(prices):
         * prices (Series, DataFrame): Price series
 
     """
-    return np.divide(prices.calc_cagr(), abs(prices.calc_max_drawdown()))
+    cagr = prices.calc_cagr()
+    if isinstance(cagr, pd.Series):
+        defined = cagr.notna().to_numpy()
+        if not defined.any():
+            return cagr
+        if not defined.all():
+            # Skip undefined columns before calculating drawdowns, then restore positions.
+            drawdown = prices.iloc[:, defined].calc_max_drawdown().set_axis(np.flatnonzero(defined))
+            drawdown = drawdown.reindex(range(len(cagr))).set_axis(cagr.index)
+            return np.divide(cagr, abs(drawdown))
+    elif pd.isna(cagr):
+        return cagr
+    return np.divide(cagr, abs(prices.calc_max_drawdown()))
 
 
 def to_ulcer_index(prices):
