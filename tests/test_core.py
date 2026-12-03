@@ -858,6 +858,16 @@ def test_cagr_df(df):
     aae(actual["C"], -0.205, 3)
 
 
+def test_cagr_and_calmar_single_price():
+    price = pd.Series([100.0], index=pd.to_datetime(["2024-01-01"]), name="p")
+    assert np.isnan(ffn.calc_cagr(price))
+    assert np.isnan(ffn.calc_calmar_ratio(price))
+
+    frame = pd.DataFrame({"p": [100.0]}, index=pd.to_datetime(["2024-01-01"]))
+    assert np.isnan(ffn.calc_cagr(frame)["p"])
+    assert np.isnan(ffn.calc_calmar_ratio(frame)["p"])
+
+
 @mark.parametrize("calculate", [ffn.calc_cagr, ffn.calc_total_return], ids=["cagr", "total-return"])
 @mark.parametrize("dtype", ["float32", "float64", "Float32", "Float64", "Int64", "object"])
 def test_return_helpers_preserve_complete_endpoints(calculate, dtype):

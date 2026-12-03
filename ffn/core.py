@@ -1677,16 +1677,24 @@ def calc_cagr(prices):
     if not prices.empty and prices.iloc[[0, -1]].isna().to_numpy().any():
         if isinstance(prices, pd.DataFrame):
             first, last, starts, ends = _observed_frame_endpoints(prices)
-            exponents = np.array([1 / year_frac(start, end) for start, end in zip(starts, ends)])
+            exponents = np.array(
+                [1 / yf if (yf := year_frac(start, end)) != 0 else np.nan for start, end in zip(starts, ends)]
+            )
             return (last / first) ** exponents - 1
         observed = prices.dropna()
         # Preserve the established insufficient-data behavior outside this fix.
         if len(observed) >= 2:
             prices = observed
 
+    if prices.empty:
+        return np.nan if isinstance(prices, pd.Series) else pd.Series(np.nan, index=prices.columns)
+
     start = prices.index[0]
     end = prices.index[-1]
-    return (prices.iloc[-1] / prices.iloc[0]) ** (1 / year_frac(start, end)) - 1
+    years = year_frac(start, end)
+    if years == 0:
+        return np.nan if isinstance(prices, pd.Series) else pd.Series(np.nan, index=prices.columns, dtype=float)
+    return (prices.iloc[-1] / prices.iloc[0]) ** (1 / years) - 1
 
 
 def calc_risk_return_ratio(returns, nperiods=None, annualize=True):
