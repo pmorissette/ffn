@@ -3068,6 +3068,24 @@ def _whole_periods_str_to_nperiods(freq, annualization_factor=None):
 
 
 def infer_nperiods(data, annualization_factor=None):
+    """
+    Infer the number of periods per year from the frequency of the index.
+
+    With the default factor, daily and business-day data give 252 periods per
+    year, data spaced every two days give 126, and monthly data give 12.
+
+    Args:
+        * data (pandas.Series, pandas.DataFrame): Data with a datetime-like index,
+          such as a ``DatetimeIndex`` or ``TimedeltaIndex``.
+        * annualization_factor (int): Days per year used for daily, business-day,
+          and subdaily frequencies. Defaults to ``TRADING_DAYS_PER_YEAR`` (252).
+          Weekly, monthly, quarterly, and yearly frequencies use fixed counts.
+
+    Returns:
+        * int, float or None -- Periods per year, or ``None`` if the frequency
+          cannot be inferred or is unsupported.
+
+    """
     annualization_factor = annualization_factor or TRADING_DAYS_PER_YEAR
     freq = infer_freq(data)
 
