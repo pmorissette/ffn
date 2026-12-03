@@ -479,7 +479,8 @@ that date will be used instead of the 31st.</p>
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_cagr</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">prices</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_cagr"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_cagr" title="Link to this definition">¶</a></dt>
 <dd><p>Calculates the <a class="reference external" href="https://www.investopedia.com/terms/c/cagr.asp">CAGR (compound annual growth rate)</a> for given prices.</p>
 <p>Each Series or DataFrame column uses its first and last observed prices and
-their dates when at least two observations are available.</p>
+their dates when at least two observations are available. Returns a missing
+value when there are no prices or the elapsed time is zero.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><p><strong>prices</strong> (<em>*</em>) – Prices.</p>
