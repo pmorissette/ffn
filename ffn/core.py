@@ -1327,7 +1327,11 @@ def to_price_index(returns, start=100):
         if isinstance(r, pd.DataFrame):
             dtypes = r.dtypes
             if dtypes.isin(wider).any():
-                r = r.astype(dtypes.map(lambda dtype: wider.get(dtype, dtype)))
+                # Cast by position so duplicate or unhashable labels do not affect the conversion.
+                columns = r.columns
+                r.columns = pd.RangeIndex(len(columns))
+                r = r.astype(dtypes.map(lambda dtype: wider.get(dtype, dtype)).reset_index(drop=True))
+                r.columns = columns
         elif r.dtype in wider:
             r = r.astype(wider[r.dtype])
     cp = (1 + r).cumprod() * start
