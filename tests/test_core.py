@@ -467,6 +467,51 @@ def test_to_price_index(df):
     aae(actual["C"].iloc[9], 1.012, 3)
 
 
+@mark.parametrize(
+    "dtype,step",
+    [
+        ("float16", 2**-12),
+        (np.dtype("float16").newbyteorder("S"), 2**-12),
+        ("float32", 2**-26),
+        (np.dtype("float32").newbyteorder("S"), 2**-26),
+        ("Float32", 2**-26),
+    ],
+)
+def test_to_price_index_compounds_small_stored_returns(dtype, step):
+    returns = pd.Series([np.nan] + [step] * 252, dtype=dtype, name="gain")
+    prices = returns.to_price_index()
+    expected = 100 * math.exp(252 * math.log1p(step))
+    assert prices.iloc[-1] == approx(expected, rel=1e-12)
+    assert prices.index.equals(returns.index)
+
+
+@mark.parametrize("dtype", ["float16", np.dtype("float16").newbyteorder("S")])
+def test_to_price_index_compounds_mixed_precision_duplicate_columns(dtype):
+    loss = -1 / 4096
+    returns = pd.concat([pd.Series([loss, np.nan, loss], dtype=dtype), pd.Series([0.25, -0.5, 0.0])], axis=1)
+    returns.columns = ["asset", "asset"]
+    original = returns.copy()
+    result = ffn.to_price_index(returns, start=64)
+    # Each stored loss is exact. The missing middle return leaves the first asset flat for one observation.
+    first = 64 * (1 + loss)
+    np.testing.assert_allclose(result.iloc[:, 0], [64, first, first, first * (1 + loss)], rtol=1e-12)
+    np.testing.assert_array_equal(result.iloc[:, 1], [64, 80, 40, 40])
+    assert result.columns.equals(original.columns)
+    pd.testing.assert_frame_equal(returns, original)
+
+
+def test_to_price_index_compounds_with_unhashable_columns():
+    step = 2**-12
+    columns = pd.Index([["gain"], ["loss"]], name="asset", tupleize_cols=False)
+    returns = pd.DataFrame([[np.nan, np.nan], [step, -step]], columns=columns, dtype="float16")
+
+    prices = returns.to_price_index()
+
+    np.testing.assert_array_equal(prices.to_numpy(), [[100, 100], [100 * (1 + step), 100 * (1 - step)]])
+    pd.testing.assert_index_equal(prices.columns, columns)
+    pd.testing.assert_index_equal(returns.columns, columns)
+
+
 def test_to_price_index_mixed_leading_nan_dataframe():
     returns = pd.DataFrame(
         {
