@@ -1800,6 +1800,34 @@ window.runMermaid = runMermaid;</script>
 
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_widen_float_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Promote low-precision returns before forming a gross return."""</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">):</span>
+        <span class="c1"># Cast by position to preserve duplicate or unhashable column labels.</span>
+        <span class="n">dtypes</span> <span class="o">=</span> <span class="n">returns</span><span class="o">.</span><span class="n">dtypes</span>
+        <span class="n">wider</span> <span class="o">=</span> <span class="n">dtypes</span><span class="o">.</span><span class="n">map</span><span class="p">(</span><span class="n">_wide_return_dtype</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">dtypes</span><span class="o">.</span><span class="n">equals</span><span class="p">(</span><span class="n">wider</span><span class="p">):</span>
+            <span class="k">return</span> <span class="n">returns</span>
+        <span class="n">columns</span> <span class="o">=</span> <span class="n">returns</span><span class="o">.</span><span class="n">columns</span>
+        <span class="n">frame</span> <span class="o">=</span> <span class="n">returns</span><span class="o">.</span><span class="n">copy</span><span class="p">(</span><span class="n">deep</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+        <span class="n">frame</span><span class="o">.</span><span class="n">columns</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">RangeIndex</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">columns</span><span class="p">))</span>
+        <span class="n">frame</span> <span class="o">=</span> <span class="n">frame</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">wider</span><span class="o">.</span><span class="n">reset_index</span><span class="p">(</span><span class="n">drop</span><span class="o">=</span><span class="kc">True</span><span class="p">))</span>
+        <span class="n">frame</span><span class="o">.</span><span class="n">columns</span> <span class="o">=</span> <span class="n">columns</span>
+        <span class="k">return</span> <span class="n">frame</span>
+
+    <span class="n">dtype</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="s2">"dtype"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+    <span class="n">target</span> <span class="o">=</span> <span class="n">_wide_return_dtype</span><span class="p">(</span><span class="n">dtype</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">returns</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">target</span><span class="p">)</span> <span class="k">if</span> <span class="n">target</span> <span class="o">!=</span> <span class="n">dtype</span> <span class="k">else</span> <span class="n">returns</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_wide_return_dtype</span><span class="p">(</span><span class="n">dtype</span><span class="p">):</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">dtype</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Float32Dtype</span><span class="p">):</span>
+        <span class="k">return</span> <span class="n">pd</span><span class="o">.</span><span class="n">Float64Dtype</span><span class="p">()</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">dtype</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">dtype</span><span class="p">)</span> <span class="ow">and</span> <span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="o">==</span> <span class="s2">"f"</span> <span class="ow">and</span> <span class="n">dtype</span><span class="o">.</span><span class="n">itemsize</span> <span class="o">&lt;</span> <span class="mi">8</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">dtype</span><span class="p">(</span><span class="s2">"float64"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">dtype</span>
+
+
 <div class="viewcode-block" id="to_price_index">
 <a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.to_price_index">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">to_price_index</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">start</span><span class="o">=</span><span class="mi">100</span><span class="p">):</span>
@@ -1828,21 +1856,8 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    Formula is: start, start * cumprod(1+r)</span>
 <span class="sd">    """</span>
     <span class="n">r</span> <span class="o">=</span> <span class="n">returns</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="n">to_replace</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span> <span class="n">value</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
-    <span class="c1"># Small stored returns can disappear when one is added in their input dtype.</span>
     <span class="k">if</span> <span class="ow">not</span> <span class="n">r</span><span class="o">.</span><span class="n">empty</span><span class="p">:</span>
-        <span class="c1"># Binary input can retain either byte order in a pandas column.</span>
-        <span class="n">wider</span> <span class="o">=</span> <span class="nb">dict</span><span class="o">.</span><span class="n">fromkeys</span><span class="p">(</span><span class="nb">map</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">dtype</span><span class="p">,</span> <span class="p">(</span><span class="s2">"&lt;f2"</span><span class="p">,</span> <span class="s2">"&gt;f2"</span><span class="p">,</span> <span class="s2">"&lt;f4"</span><span class="p">,</span> <span class="s2">"&gt;f4"</span><span class="p">)),</span> <span class="s2">"float64"</span><span class="p">)</span>
-        <span class="n">wider</span><span class="p">[</span><span class="n">pd</span><span class="o">.</span><span class="n">Float32Dtype</span><span class="p">()]</span> <span class="o">=</span> <span class="s2">"Float64"</span>
-        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">r</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">):</span>
-            <span class="n">dtypes</span> <span class="o">=</span> <span class="n">r</span><span class="o">.</span><span class="n">dtypes</span>
-            <span class="k">if</span> <span class="n">dtypes</span><span class="o">.</span><span class="n">isin</span><span class="p">(</span><span class="n">wider</span><span class="p">)</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
-                <span class="c1"># Cast by position so duplicate or unhashable labels do not affect the conversion.</span>
-                <span class="n">columns</span> <span class="o">=</span> <span class="n">r</span><span class="o">.</span><span class="n">columns</span>
-                <span class="n">r</span><span class="o">.</span><span class="n">columns</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">RangeIndex</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">columns</span><span class="p">))</span>
-                <span class="n">r</span> <span class="o">=</span> <span class="n">r</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">dtypes</span><span class="o">.</span><span class="n">map</span><span class="p">(</span><span class="k">lambda</span> <span class="n">dtype</span><span class="p">:</span> <span class="n">wider</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">dtype</span><span class="p">,</span> <span class="n">dtype</span><span class="p">))</span><span class="o">.</span><span class="n">reset_index</span><span class="p">(</span><span class="n">drop</span><span class="o">=</span><span class="kc">True</span><span class="p">))</span>
-                <span class="n">r</span><span class="o">.</span><span class="n">columns</span> <span class="o">=</span> <span class="n">columns</span>
-        <span class="k">elif</span> <span class="n">r</span><span class="o">.</span><span class="n">dtype</span> <span class="ow">in</span> <span class="n">wider</span><span class="p">:</span>
-            <span class="n">r</span> <span class="o">=</span> <span class="n">r</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">wider</span><span class="p">[</span><span class="n">r</span><span class="o">.</span><span class="n">dtype</span><span class="p">])</span>
+        <span class="n">r</span> <span class="o">=</span> <span class="n">_widen_float_returns</span><span class="p">(</span><span class="n">r</span><span class="p">)</span>
     <span class="n">cp</span> <span class="o">=</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">r</span><span class="p">)</span><span class="o">.</span><span class="n">cumprod</span><span class="p">()</span> <span class="o">*</span> <span class="n">start</span>
     <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
         <span class="k">return</span> <span class="n">cp</span>
@@ -3579,7 +3594,7 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    """</span>
     <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
         <span class="n">nperiods</span> <span class="o">=</span> <span class="n">infer_nperiods</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
-    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">returns</span><span class="p">,</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="n">nperiods</span><span class="p">)</span> <span class="o">-</span> <span class="mf">1.0</span></div>
+    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">_widen_float_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">),</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="n">nperiods</span><span class="p">)</span> <span class="o">-</span> <span class="mf">1.0</span></div>
 
 
 
