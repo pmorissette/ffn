@@ -40,8 +40,49 @@ def test_multi_year_returns_are_nan_with_less_history(start, attr):
 
 @pytest.mark.parametrize("years,attr", [(3, "three_year"), (5, "five_year"), (10, "ten_year")])
 def test_multi_year_returns_with_enough_history(years, attr):
+    # Like 1y, the window starts at the last price on or before its start date;
+    # the 10y start (Sat 2014-03-01) therefore uses Fri 2014-02-28.
     prices = _daily("2013-01-02", "2024-03-01")
-    start = prices.index[-1] - pd.DateOffset(years=years)
+    anchor = prices[: prices.index[-1] - pd.DateOffset(years=years)].index[-1]
     stats = ffn.PerformanceStats(prices)
 
-    assert np.isclose(getattr(stats, attr), ffn.calc_cagr(prices[start:]))
+    assert np.isclose(getattr(stats, attr), ffn.calc_cagr(prices[anchor:]))
+
+
+@pytest.mark.parametrize("years,attr,end", [(3, "three_year", "2024-10-31"), (5, "five_year", "2023-03-31"), (10, "ten_year", "2023-03-31")])
+def test_month_end_multi_year_returns_span_whole_months(years, attr, end):
+    # Business month-ends, +1% a month. Day-number anchors put each start on a weekend
+    # after that month's last business day (e.g. Sun 2021-10-31 after Fri Oct 29), and
+    # the first price after it is a month later, so the return skipped a month. Like
+    # 1y, start from the month-end price N years earlier.
+    index = pd.bdate_range(end=end, periods=12 * years + 1, freq="BME")
+    prices = pd.Series(100 * 1.01 ** np.arange(len(index)), index=index)
+    stats = ffn.PerformanceStats(prices)
+
+    assert np.isclose(getattr(stats, attr), stats.incep)
+    assert np.isclose(getattr(stats, attr), ffn.calc_cagr(prices))
+
+
+def test_three_year_return_with_exactly_three_years_of_month_ends():
+    # 36 monthly returns from 2021-11-30 to Fri 2024-11-29: 1y is reported, and 3y
+    # must be too, even though 2024-11-29 less three years is before the first price.
+    index = pd.bdate_range("2021-11-01", "2024-11-29", freq="BME")
+    prices = pd.Series(100 * 1.01 ** np.arange(len(index)), index=index)
+    stats = ffn.PerformanceStats(prices)
+
+    assert np.isclose(stats.one_year, 1.01**12 - 1)
+    assert np.isclose(stats.three_year, ffn.calc_cagr(prices))
+
+
+def test_daily_three_year_return_starting_on_a_weekend_uses_the_prior_close():
+    # Wed 2024-11-06 less three years is Sat 2021-11-06: start from Friday's close,
+    # as 1y does, so Monday's return stays in the window.
+    index = pd.bdate_range("2021-11-05", "2024-11-06")
+    returns = np.full(len(index), 0.0002)
+    returns[0] = 0.0
+    returns[1] = 0.05
+    prices = pd.Series(100 * np.cumprod(1 + returns), index=index)
+    stats = ffn.PerformanceStats(prices)
+
+    assert np.isclose(stats.three_year, ffn.calc_cagr(prices))
+    assert np.isclose(stats.three_year, stats.incep)

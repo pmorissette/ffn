@@ -585,9 +585,7 @@ class PerformanceStats:
 
             # annualize stat for over 1 year. len(yr) counts calendar-year bins, so
             # also require a price on or before the start of the window.
-            start = dp.index[-1] - pd.DateOffset(years=3)
-            if dp.index[0] <= start:
-                self.three_year = calc_cagr(dp[start:])
+            self.three_year = _lookback_cagr(dp, 3, typical_period)
 
         if typical_period < pd.Timedelta("367 days"):
             if len(yr) < 4:
@@ -602,16 +600,12 @@ class PerformanceStats:
         if typical_period < pd.Timedelta("1828 days"):
             if len(yr) < 5:
                 return
-            start = dp.index[-1] - pd.DateOffset(years=5)
-            if dp.index[0] <= start:
-                self.five_year = calc_cagr(dp[start:])
+            self.five_year = _lookback_cagr(dp, 5, typical_period)
 
         if typical_period < pd.Timedelta("3654 days"):
             if len(yr) < 10:
                 return
-            start = dp.index[-1] - pd.DateOffset(years=10)
-            if dp.index[0] <= start:
-                self.ten_year = calc_cagr(dp[start:])
+            self.ten_year = _lookback_cagr(dp, 10, typical_period)
 
         return
 
@@ -1530,6 +1524,25 @@ def _lookback_prices(prices, months):
         months_elapsed = prices.index.year * 12 + prices.index.month
         return prices[months_elapsed <= end.year * 12 + end.month - months]
     return prices[: end - pd.DateOffset(months=months)]
+
+
+def _lookback_cagr(prices, years, typical_period):
+    """
+    CAGR over a lookback of ``years`` ending at the last price, or NaN without enough history.
+
+    With at least yearly prices the window starts at the same anchor as the 3m, 6m and
+    1y lookbacks: the last price on or before its start (see :func:`_lookback_prices`).
+    Sparser prices keep the first price on or after the start.
+    """
+    if typical_period < pd.Timedelta("367 days"):
+        anchor = _lookback_prices(prices, 12 * years)
+        if len(anchor) == 0:
+            return np.nan
+        return calc_cagr(prices.iloc[len(anchor) - 1 :])
+    start = prices.index[-1] - pd.DateOffset(years=years)
+    if prices.index[0] > start:
+        return np.nan
+    return calc_cagr(prices[start:])
 
 
 def calc_mtd(daily_prices, monthly_prices):
