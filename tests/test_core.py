@@ -5379,6 +5379,23 @@ def test_deannualize():
     assert np.allclose(res, np.power(1.05, 1 / 252.0) - 1)
 
 
+def test_deannualize_intraday_float32_rates():
+    periods = 252 * 390 * 60
+    rates = pd.DataFrame(
+        {"positive": [0.04, np.nan], "negative": [-0.02, -1.0]},
+        index=pd.Index(["first", "second"], name="observation"),
+        dtype="float32",
+    )
+    period_returns = ffn.deannualize(rates, periods)
+
+    # Compound in double precision to recover the quoted annual rates.
+    restored = np.expm1(np.log1p(period_returns.iloc[0].astype("float64")) * periods)
+    pd.testing.assert_series_equal(restored, rates.iloc[0], check_dtype=False, rtol=1e-6, atol=0)
+    assert period_returns.index.equals(rates.index)
+    assert pd.isna(period_returns.loc["second", "positive"])
+    assert period_returns.loc["second", "negative"] == -1.0
+
+
 def test_to_excess_returns(df):
     """Verify scalar risk-free rates preserve existing excess-return behavior."""
     rf = 0.05

@@ -1293,6 +1293,34 @@ def to_log_returns(prices):
     return np.log(prices / prices.shift(1))
 
 
+def _widen_float_returns(returns):
+    """Promote low-precision returns before forming a gross return."""
+    if isinstance(returns, pd.DataFrame):
+        # Cast by position to preserve duplicate or unhashable column labels.
+        dtypes = returns.dtypes
+        wider = dtypes.map(_wide_return_dtype)
+        if dtypes.equals(wider):
+            return returns
+        columns = returns.columns
+        frame = returns.copy(deep=False)
+        frame.columns = pd.RangeIndex(len(columns))
+        frame = frame.astype(wider.reset_index(drop=True))
+        frame.columns = columns
+        return frame
+
+    dtype = getattr(returns, "dtype", None)
+    target = _wide_return_dtype(dtype)
+    return returns.astype(target) if target != dtype else returns
+
+
+def _wide_return_dtype(dtype):
+    if isinstance(dtype, pd.Float32Dtype):
+        return pd.Float64Dtype()
+    if isinstance(dtype, np.dtype) and dtype.kind == "f" and dtype.itemsize < 8:
+        return np.dtype("float64")
+    return dtype
+
+
 def to_price_index(returns, start=100):
     """
     Returns a price index given a series of returns.
@@ -1319,21 +1347,8 @@ def to_price_index(returns, start=100):
     Formula is: start, start * cumprod(1+r)
     """
     r = returns.replace(to_replace=np.nan, value=0)
-    # Small stored returns can disappear when one is added in their input dtype.
     if not r.empty:
-        # Binary input can retain either byte order in a pandas column.
-        wider = dict.fromkeys(map(np.dtype, ("<f2", ">f2", "<f4", ">f4")), "float64")
-        wider[pd.Float32Dtype()] = "Float64"
-        if isinstance(r, pd.DataFrame):
-            dtypes = r.dtypes
-            if dtypes.isin(wider).any():
-                # Cast by position so duplicate or unhashable labels do not affect the conversion.
-                columns = r.columns
-                r.columns = pd.RangeIndex(len(columns))
-                r = r.astype(dtypes.map(lambda dtype: wider.get(dtype, dtype)).reset_index(drop=True))
-                r.columns = columns
-        elif r.dtype in wider:
-            r = r.astype(wider[r.dtype])
+        r = _widen_float_returns(r)
     cp = (1 + r).cumprod() * start
     if len(returns) == 0:
         return cp
@@ -2968,7 +2983,7 @@ def deannualize(returns, nperiods):
     """
     if nperiods is None:
         nperiods = infer_nperiods(returns)
-    return np.power(1 + returns, 1.0 / nperiods) - 1.0
+    return np.power(1 + _widen_float_returns(returns), 1.0 / nperiods) - 1.0
 
 
 def infer_freq(data):
