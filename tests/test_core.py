@@ -1027,6 +1027,19 @@ def test_calc_inv_vol_weights_object_regression_204(df):
     aae(actual["C"], 0.318, 3)
 
 
+@mark.parametrize("dtype", [np.dtype("float16"), np.dtype("float16").newbyteorder("S")])
+def test_calc_inv_vol_weights_preserves_half_precision_dispersion(dtype):
+    # The second asset has three times the volatility, so its allocation is one quarter.
+    moves = np.array([-1, 1] * 16) * 2.0**-13
+    returns = pd.DataFrame({0: moves.astype(dtype), 1: 3 * moves, 2: np.zeros_like(moves)})
+    returns.columns = ["asset", "asset", "constant"]
+    original = returns.copy()
+    expected = pd.Series([0.75, 0.25, np.nan], index=returns.columns)
+
+    pd.testing.assert_series_equal(returns.calc_inv_vol_weights(), expected)
+    pd.testing.assert_frame_equal(returns, original)
+
+
 @mark.parametrize("dtype", ["float32", "float64", "Float32", "Float64", "object"])
 @mark.parametrize("constant", [0.0, 0.1])
 def test_calc_inv_vol_weights_excludes_constant_columns(dtype, constant):
