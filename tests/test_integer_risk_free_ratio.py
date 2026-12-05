@@ -27,3 +27,45 @@ def test_integer_annual_risk_free_return(calculate, denominator, risk_free, as_f
     else:
         assert actual == pytest.approx(expected)
         pd.testing.assert_series_equal(prices, original)
+
+
+def _daily_prices():
+    index = pd.bdate_range("2020-01-01", "2022-12-30")
+    returns = np.random.default_rng(0).normal(0.0004, 0.01, len(index))
+    return pd.Series(100 * np.cumprod(1 + returns), index=index, name="asset")
+
+
+@pytest.mark.parametrize("risk_free", [0, 1, np.int64(0), np.int64(1)])
+def test_performance_stats_integer_annual_risk_free_rate(risk_free):
+    # An integer is an annual rate like the equal float, not a risk-free price series.
+    prices = _daily_prices()
+    original = prices.copy(deep=True)
+
+    expected = ffn.PerformanceStats(prices, rf=float(risk_free))
+    for stats in (ffn.PerformanceStats(prices, rf=risk_free), ffn.calc_perf_stats(prices, risk_free_rate=risk_free)):
+        pd.testing.assert_series_equal(stats.stats, expected.stats)
+        assert stats.to_csv() == expected.to_csv()
+        assert "Risk-free rate" in stats.to_csv()
+
+    stats = ffn.calc_stats(prices)
+    stats.set_riskfree_rate(risk_free)
+    pd.testing.assert_series_equal(stats.stats, expected.stats)
+    pd.testing.assert_series_equal(prices, original)
+
+
+@pytest.mark.parametrize("risk_free", [0, 1, np.int64(1)])
+def test_group_stats_integer_annual_risk_free_rate(risk_free):
+    prices = pd.concat([_daily_prices(), _daily_prices().rename("other") * 1.5], axis=1)
+
+    expected = ffn.calc_stats(prices)
+    expected.set_riskfree_rate(float(risk_free))
+    stats = ffn.calc_stats(prices)
+    stats.set_riskfree_rate(risk_free)
+
+    pd.testing.assert_frame_equal(stats.stats, expected.stats)
+    assert stats.to_csv() == expected.to_csv()
+
+    # The integer rate is kept when a date range rebuilds the children.
+    stats.set_date_range("2021-01-01")
+    expected.set_date_range("2021-01-01")
+    pd.testing.assert_frame_equal(stats.stats, expected.stats)
