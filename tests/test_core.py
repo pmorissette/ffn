@@ -352,6 +352,71 @@ def test_to_returns_df(df):
     aae(actual["C"].iloc[9], 0.004, 3)
 
 
+@mark.parametrize("method", ["to_returns", "to_log_returns"])
+@mark.parametrize("dtype", [np.dtype("float16"), np.dtype("float16").newbyteorder("S")])
+def test_adjacent_half_precision_price_returns(method, dtype):
+    prices = pd.Series([100, 100.0625, 100, np.nan, 0.5, 60000], dtype=dtype, name="asset")
+    # Derive the two legs from the stored price change, before rounding the result.
+    up, down = 0.0625 / 100, -0.0625 / 100.0625
+    if method == "to_log_returns":
+        up, down = math.log1p(up), math.log1p(down)
+        large = math.log(120000)
+    else:
+        large = np.inf  # The finite simple return exceeds the float16 output range.
+    expected = pd.Series([np.nan, up, down, np.nan, np.nan, large], dtype="float16", name="asset")
+    pd.testing.assert_series_equal(getattr(prices, method)(), expected, check_exact=True)
+
+    neighbor = pd.Series([1, 2, 4, 8, 16, 32], name="asset")
+    frame = pd.concat([prices, neighbor], axis=1)
+    frame.attrs["observations"] = np.array([1, 2])
+    original = frame.copy()
+    wide = pd.Series([np.nan] + [math.log(2) if method == "to_log_returns" else 1.0] * 5, name="asset")
+    result = getattr(ffn, method)(frame)
+    pd.testing.assert_frame_equal(result, pd.concat([expected, wide], axis=1), check_exact=True)
+    # Match the installed pandas version's metadata propagation for frame arithmetic.
+    reference_attrs = (frame / frame.shift(1)).attrs
+    assert result.attrs.keys() == reference_attrs.keys()
+    np.testing.assert_array_equal(result.attrs.get("observations"), reference_attrs.get("observations"))
+    np.testing.assert_array_equal(frame.attrs["observations"], [1, 2])
+    pd.testing.assert_frame_equal(frame, original)
+
+
+@mark.parametrize("method", ["to_returns", "to_log_returns"])
+def test_adjacent_half_precision_returns_preserve_frame_metadata(method):
+    class Quotes(pd.DataFrame):
+        _metadata = ("market",)
+
+        @property
+        def _constructor(self):
+            return Quotes
+
+    missing = object()
+    observations = []
+    for native in (True, False):
+        prices = Quotes({"asset": np.array([100, 100.0625], dtype="float16"), "benchmark": [100.0, 105.0]})
+        prices.market = "NYSE"
+        if native:
+            ratio = prices / prices.shift(1)
+            result = np.log(ratio) if method == "to_log_returns" else ratio - 1
+        else:
+            result = getattr(prices, method)()
+        result.index.name = "session"
+        result.columns.name = "instrument"
+        observations.append((type(result), getattr(result, "market", missing), prices.index.name, prices.columns.name))
+    assert observations[0] == observations[1]
+
+
+@mark.parametrize("method", ["to_returns", "to_log_returns"])
+@mark.filterwarnings("error::pandas.errors.PerformanceWarning")
+def test_adjacent_half_precision_returns_allow_benchmark_column(method):
+    prices = pd.DataFrame(np.tile(np.array([[100], [100.0625]], dtype="float16"), (1, 100)))
+    result = getattr(prices, method)()
+    result["benchmark"] = [np.nan, 0.0]
+    change = 0.0625 / 100
+    expected = math.log1p(change) if method == "to_log_returns" else change
+    assert (result.iloc[1, :100] == np.float16(expected)).all()
+
+
 def test_to_log_returns_ts(ts):
     data = ts
     actual = data.to_log_returns()
