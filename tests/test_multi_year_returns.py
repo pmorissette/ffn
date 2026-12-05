@@ -23,6 +23,17 @@ def test_three_year_needs_three_years_of_history():
     assert not np.isnan(stats.incep)
 
 
+def test_sparse_prices_need_three_years_of_history():
+    # Four calendar-year bins and a typical gap over a year, with no price
+    # old enough to start a three-year lookback.
+    index = pd.to_datetime(["2021-12-31", "2022-01-01", "2023-02-01", "2024-03-07"])
+    prices = pd.Series([100.0, 110.0, 121.0, 133.1], index=index)
+    stats = ffn.PerformanceStats(prices)
+
+    assert np.isnan(stats.three_year)
+    assert np.isfinite(stats.incep)
+
+
 @pytest.mark.parametrize(
     "start,attr",
     [
@@ -55,7 +66,7 @@ def test_month_end_multi_year_returns_span_whole_months(years, attr, end):
     # after that month's last business day (e.g. Sun 2021-10-31 after Fri Oct 29), and
     # the first price after it is a month later, so the return skipped a month. Like
     # 1y, start from the month-end price N years earlier.
-    index = pd.bdate_range(end=end, periods=12 * years + 1, freq="BME")
+    index = pd.bdate_range(end=end, periods=12 * years + 1, freq=pd.offsets.BMonthEnd())
     prices = pd.Series(100 * 1.01 ** np.arange(len(index)), index=index)
     stats = ffn.PerformanceStats(prices)
 
@@ -66,7 +77,7 @@ def test_month_end_multi_year_returns_span_whole_months(years, attr, end):
 def test_three_year_return_with_exactly_three_years_of_month_ends():
     # 36 monthly returns from 2021-11-30 to Fri 2024-11-29: 1y is reported, and 3y
     # must be too, even though 2024-11-29 less three years is before the first price.
-    index = pd.bdate_range("2021-11-01", "2024-11-29", freq="BME")
+    index = pd.bdate_range("2021-11-01", "2024-11-29", freq=pd.offsets.BMonthEnd())
     prices = pd.Series(100 * 1.01 ** np.arange(len(index)), index=index)
     stats = ffn.PerformanceStats(prices)
 
