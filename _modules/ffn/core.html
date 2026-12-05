@@ -1034,9 +1034,7 @@ window.runMermaid = runMermaid;</script>
 
             <span class="c1"># annualize stat for over 1 year. len(yr) counts calendar-year bins, so</span>
             <span class="c1"># also require a price on or before the start of the window.</span>
-            <span class="n">start</span> <span class="o">=</span> <span class="n">dp</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">-</span> <span class="n">pd</span><span class="o">.</span><span class="n">DateOffset</span><span class="p">(</span><span class="n">years</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
-            <span class="k">if</span> <span class="n">dp</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">&lt;=</span> <span class="n">start</span><span class="p">:</span>
-                <span class="bp">self</span><span class="o">.</span><span class="n">three_year</span> <span class="o">=</span> <span class="n">calc_cagr</span><span class="p">(</span><span class="n">dp</span><span class="p">[</span><span class="n">start</span><span class="p">:])</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">three_year</span> <span class="o">=</span> <span class="n">_lookback_cagr</span><span class="p">(</span><span class="n">dp</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="n">typical_period</span><span class="p">)</span>
 
         <span class="k">if</span> <span class="n">typical_period</span> <span class="o">&lt;</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timedelta</span><span class="p">(</span><span class="s2">"367 days"</span><span class="p">):</span>
             <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">yr</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">4</span><span class="p">:</span>
@@ -1051,16 +1049,12 @@ window.runMermaid = runMermaid;</script>
         <span class="k">if</span> <span class="n">typical_period</span> <span class="o">&lt;</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timedelta</span><span class="p">(</span><span class="s2">"1828 days"</span><span class="p">):</span>
             <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">yr</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">5</span><span class="p">:</span>
                 <span class="k">return</span>
-            <span class="n">start</span> <span class="o">=</span> <span class="n">dp</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">-</span> <span class="n">pd</span><span class="o">.</span><span class="n">DateOffset</span><span class="p">(</span><span class="n">years</span><span class="o">=</span><span class="mi">5</span><span class="p">)</span>
-            <span class="k">if</span> <span class="n">dp</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">&lt;=</span> <span class="n">start</span><span class="p">:</span>
-                <span class="bp">self</span><span class="o">.</span><span class="n">five_year</span> <span class="o">=</span> <span class="n">calc_cagr</span><span class="p">(</span><span class="n">dp</span><span class="p">[</span><span class="n">start</span><span class="p">:])</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">five_year</span> <span class="o">=</span> <span class="n">_lookback_cagr</span><span class="p">(</span><span class="n">dp</span><span class="p">,</span> <span class="mi">5</span><span class="p">,</span> <span class="n">typical_period</span><span class="p">)</span>
 
         <span class="k">if</span> <span class="n">typical_period</span> <span class="o">&lt;</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timedelta</span><span class="p">(</span><span class="s2">"3654 days"</span><span class="p">):</span>
             <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">yr</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">10</span><span class="p">:</span>
                 <span class="k">return</span>
-            <span class="n">start</span> <span class="o">=</span> <span class="n">dp</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">-</span> <span class="n">pd</span><span class="o">.</span><span class="n">DateOffset</span><span class="p">(</span><span class="n">years</span><span class="o">=</span><span class="mi">10</span><span class="p">)</span>
-            <span class="k">if</span> <span class="n">dp</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">&lt;=</span> <span class="n">start</span><span class="p">:</span>
-                <span class="bp">self</span><span class="o">.</span><span class="n">ten_year</span> <span class="o">=</span> <span class="n">calc_cagr</span><span class="p">(</span><span class="n">dp</span><span class="p">[</span><span class="n">start</span><span class="p">:])</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">ten_year</span> <span class="o">=</span> <span class="n">_lookback_cagr</span><span class="p">(</span><span class="n">dp</span><span class="p">,</span> <span class="mi">10</span><span class="p">,</span> <span class="n">typical_period</span><span class="p">)</span>
 
         <span class="k">return</span>
 
@@ -2052,6 +2046,25 @@ window.runMermaid = runMermaid;</script>
         <span class="n">months_elapsed</span> <span class="o">=</span> <span class="n">prices</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">year</span> <span class="o">*</span> <span class="mi">12</span> <span class="o">+</span> <span class="n">prices</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">month</span>
         <span class="k">return</span> <span class="n">prices</span><span class="p">[</span><span class="n">months_elapsed</span> <span class="o">&lt;=</span> <span class="n">end</span><span class="o">.</span><span class="n">year</span> <span class="o">*</span> <span class="mi">12</span> <span class="o">+</span> <span class="n">end</span><span class="o">.</span><span class="n">month</span> <span class="o">-</span> <span class="n">months</span><span class="p">]</span>
     <span class="k">return</span> <span class="n">prices</span><span class="p">[:</span> <span class="n">end</span> <span class="o">-</span> <span class="n">pd</span><span class="o">.</span><span class="n">DateOffset</span><span class="p">(</span><span class="n">months</span><span class="o">=</span><span class="n">months</span><span class="p">)]</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_lookback_cagr</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">years</span><span class="p">,</span> <span class="n">typical_period</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    CAGR over a lookback of ``years`` ending at the last price, or NaN without enough history.</span>
+
+<span class="sd">    With at least yearly prices the window starts at the same anchor as the 3m, 6m and</span>
+<span class="sd">    1y lookbacks: the last price on or before its start (see :func:`_lookback_prices`).</span>
+<span class="sd">    Sparser prices keep the first price on or after the start.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="n">typical_period</span> <span class="o">&lt;</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timedelta</span><span class="p">(</span><span class="s2">"367 days"</span><span class="p">):</span>
+        <span class="n">anchor</span> <span class="o">=</span> <span class="n">_lookback_prices</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="mi">12</span> <span class="o">*</span> <span class="n">years</span><span class="p">)</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">anchor</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+        <span class="k">return</span> <span class="n">calc_cagr</span><span class="p">(</span><span class="n">prices</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="nb">len</span><span class="p">(</span><span class="n">anchor</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span> <span class="p">:])</span>
+    <span class="n">start</span> <span class="o">=</span> <span class="n">prices</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">-</span> <span class="n">pd</span><span class="o">.</span><span class="n">DateOffset</span><span class="p">(</span><span class="n">years</span><span class="o">=</span><span class="n">years</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">prices</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">&gt;</span> <span class="n">start</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+    <span class="k">return</span> <span class="n">calc_cagr</span><span class="p">(</span><span class="n">prices</span><span class="p">[</span><span class="n">start</span><span class="p">:])</span>
 
 
 <div class="viewcode-block" id="calc_mtd">
