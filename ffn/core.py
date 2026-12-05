@@ -120,8 +120,8 @@ def _quote_csv_field(text, sep):
 
 def _scalar_rate(rf):
     """Store integer annual risk-free rates as floats so they are not read as prices."""
-    # bool is an int subclass but not a rate; leave it on its existing path.
-    if isinstance(rf, (int, np.integer)) and not isinstance(rf, bool):
+    # Booleans and NumPy durations also subclass integers.
+    if isinstance(rf, (int, np.integer)) and not isinstance(rf, (bool, np.timedelta64)):
         return float(rf)
     return rf
 

@@ -69,3 +69,16 @@ def test_group_stats_integer_annual_risk_free_rate(risk_free):
     stats.set_date_range("2021-01-01")
     expected.set_date_range("2021-01-01")
     pd.testing.assert_frame_equal(stats.stats, expected.stats)
+
+
+@pytest.mark.parametrize("risk_free", [True, np.timedelta64(1, "ns")])
+def test_stats_do_not_coerce_non_rate_integer_subclasses(risk_free):
+    prices = _daily_prices().iloc[:5]
+    with pytest.raises((AttributeError, TypeError)):
+        ffn.PerformanceStats(prices, rf=risk_free)
+
+    for stats in (ffn.PerformanceStats(prices), ffn.GroupStats(prices)):
+        original = stats.to_csv()
+        with pytest.raises((AttributeError, TypeError)):
+            stats.set_riskfree_rate(risk_free)
+        assert stats.to_csv() == original
