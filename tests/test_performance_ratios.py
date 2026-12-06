@@ -131,6 +131,22 @@ def test_start_row_one_day_early_keeps_data_frequency(freq, daily):
             assert np.isclose(getattr(stats, name), getattr(plain, name), equal_nan=True)
 
 
+@pytest.mark.parametrize(
+    "index",
+    [pd.date_range("2020-01-01", periods=60, freq="2D"), pd.bdate_range("2020-01-06", periods=60, freq="C", weekmask="Mon Wed Fri")],
+    ids=["every-second-day", "monday-wednesday-friday"],
+)
+def test_two_day_spacing_gates_every_daily_statistic(index):
+    """Prices two days apart are not daily, so daily skew and kurtosis stay missing with the rest."""
+    prices = pd.Series(100 * np.cumprod(1 + 0.02 * np.sin(np.arange(60))), index=index, name="asset")
+
+    stats = ffn.PerformanceStats(prices)
+
+    for name in ("daily_mean", "daily_vol", "daily_sharpe", "daily_sortino", "daily_skew", "daily_kurt", "best_day", "worst_day"):
+        assert np.isnan(getattr(stats, name)), name
+    assert np.isfinite(stats.monthly_skew)
+
+
 @pytest.mark.parametrize("start", ["2024-01-04", "2024-01-05"])
 @pytest.mark.parametrize("annualization_factor", [None, 365])
 def test_short_business_day_series_keeps_daily_stats(start, annualization_factor):
