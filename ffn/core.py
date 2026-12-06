@@ -447,7 +447,7 @@ class PerformanceStats:
         if len(r) < 4:
             return
 
-        if typical_period <= pd.Timedelta("2 days"):
+        if typical_period < pd.Timedelta("2 days"):
             self.daily_skew = r.skew()
 
             # if all zero/nan kurt fails division by zero
