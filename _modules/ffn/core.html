@@ -562,6 +562,14 @@ window.runMermaid = runMermaid;</script>
     <span class="k">return</span> <span class="n">text</span>
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_scalar_rate</span><span class="p">(</span><span class="n">rf</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Store integer annual risk-free rates as floats so they are not read as prices."""</span>
+    <span class="c1"># Booleans and NumPy durations also subclass integers.</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">integer</span><span class="p">))</span> <span class="ow">and</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="p">(</span><span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">timedelta64</span><span class="p">)):</span>
+        <span class="k">return</span> <span class="nb">float</span><span class="p">(</span><span class="n">rf</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">rf</span>
+
+
 <span class="k">def</span><span class="w"> </span><span class="nf">_validate_prices_index</span><span class="p">(</span><span class="n">prices</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Require datetime price indexes to be monotonic increasing."""</span>
     <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="p">(</span><span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">))</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">prices</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DatetimeIndex</span><span class="p">)</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">prices</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">is_monotonic_increasing</span><span class="p">:</span>
@@ -617,8 +625,8 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">            return is available.</span>
 <span class="sd">            MTD and YTD use the last observed daily price's month and year, even when later</span>
 <span class="sd">            dates contain only unavailable prices.</span>
-<span class="sd">        * rf (float, np.floating, Series): `Risk-free rate &lt;https://www.investopedia.com/terms/r/risk-freerate.asp&gt;`_ used in various calculation. Should be</span>
-<span class="sd">            expressed as a yearly (annualized) return if it is a floating scalar. Otherwise</span>
+<span class="sd">        * rf (int, float, np.integer, np.floating, Series): `Risk-free rate &lt;https://www.investopedia.com/terms/r/risk-freerate.asp&gt;`_ used in various calculation. Should be</span>
+<span class="sd">            expressed as a yearly (annualized) return if it is a scalar. Otherwise</span>
 <span class="sd">            rf should be a *price* series — it is converted internally with</span>
 <span class="sd">            to_returns(). Note this differs from calc_sharpe and</span>
 <span class="sd">            calc_sortino_ratio, which take rf as a return series. Passing a</span>
@@ -657,7 +665,7 @@ window.runMermaid = runMermaid;</script>
         <span class="bp">self</span><span class="o">.</span><span class="n">_start</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">prices</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_end</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">prices</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
 
-        <span class="bp">self</span><span class="o">.</span><span class="n">rf</span> <span class="o">=</span> <span class="n">rf</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">rf</span> <span class="o">=</span> <span class="n">_scalar_rate</span><span class="p">(</span><span class="n">rf</span><span class="p">)</span>
         <span class="c1"># None means "infer from data"; a numeric value means "user-provided"</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_annualization_factor_override</span> <span class="o">=</span> <span class="n">annualization_factor</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">annualization_factor</span> <span class="o">=</span> <span class="n">TRADING_DAYS_PER_YEAR</span> <span class="k">if</span> <span class="n">annualization_factor</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">annualization_factor</span>
@@ -675,12 +683,12 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        the original range.</span>
 
 <span class="sd">        Args:</span>
-<span class="sd">            * rf (float, np.floating, Series): Annual `risk-free rate &lt;https://www.investopedia.com/terms/r/risk-freerate.asp&gt;`_,</span>
+<span class="sd">            * rf (int, float, np.integer, np.floating, Series): Annual `risk-free rate &lt;https://www.investopedia.com/terms/r/risk-freerate.asp&gt;`_,</span>
 <span class="sd">                or a risk-free *price* series (not returns)</span>
 <span class="sd">        """</span>
         <span class="c1"># Recalculate off-object so a rejected risk-free input cannot leave stale state.</span>
         <span class="n">updated</span> <span class="o">=</span> <span class="n">copy</span><span class="o">.</span><span class="n">copy</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span>
-        <span class="n">updated</span><span class="o">.</span><span class="n">rf</span> <span class="o">=</span> <span class="n">rf</span>
+        <span class="n">updated</span><span class="o">.</span><span class="n">rf</span> <span class="o">=</span> <span class="n">_scalar_rate</span><span class="p">(</span><span class="n">rf</span><span class="p">)</span>
         <span class="n">updated</span><span class="o">.</span><span class="n">_update</span><span class="p">(</span><span class="n">updated</span><span class="o">.</span><span class="n">_current_prices</span><span class="p">)</span>
         <span class="c1"># Commit removed fields as well as recalculated values after the staged update succeeds.</span>
         <span class="bp">self</span><span class="o">.</span><span class="vm">__dict__</span><span class="o">.</span><span class="n">clear</span><span class="p">()</span>
@@ -1515,7 +1523,7 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        this GroupStats object.</span>
 
 <span class="sd">        Args:</span>
-<span class="sd">            * rf (float, np.floating, Series): Annual risk-free rate or risk-free rate *price*</span>
+<span class="sd">            * rf (int, float, np.integer, np.floating, Series): Annual risk-free rate or risk-free rate *price*</span>
 <span class="sd">                series (not returns)</span>
 <span class="sd">        """</span>
 
@@ -1773,7 +1781,7 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        * prices: Expects a price series</span>
 
 <span class="sd">    """</span>
-    <span class="k">return</span> <span class="n">prices</span> <span class="o">/</span> <span class="n">prices</span><span class="o">.</span><span class="n">shift</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span></div>
+    <span class="k">return</span> <span class="n">_adjacent_price_returns</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">log</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span></div>
 
 
 
@@ -1789,9 +1797,47 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        * prices: Expects a price series</span>
 
 <span class="sd">    """</span>
-    <span class="c1"># Take the log of the ratio directly to retain small positive ratios.</span>
-    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">prices</span> <span class="o">/</span> <span class="n">prices</span><span class="o">.</span><span class="n">shift</span><span class="p">(</span><span class="mi">1</span><span class="p">))</span></div>
+    <span class="k">return</span> <span class="n">_adjacent_price_returns</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">log</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span></div>
 
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_adjacent_price_returns</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">log</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">finish</span><span class="p">(</span><span class="n">ratio</span><span class="p">):</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">ratio</span><span class="p">)</span> <span class="k">if</span> <span class="n">log</span> <span class="k">else</span> <span class="n">ratio</span> <span class="o">-</span> <span class="mi">1</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">is_half</span><span class="p">(</span><span class="n">dtype</span><span class="p">):</span>
+        <span class="k">return</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">dtype</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">dtype</span><span class="p">)</span> <span class="ow">and</span> <span class="n">dtype</span><span class="o">.</span><span class="n">type</span> <span class="ow">is</span> <span class="n">np</span><span class="o">.</span><span class="n">float16</span>
+
+    <span class="n">ratio</span> <span class="o">=</span> <span class="n">prices</span> <span class="o">/</span> <span class="n">prices</span><span class="o">.</span><span class="n">shift</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">):</span>
+        <span class="n">positions</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">flatnonzero</span><span class="p">([</span><span class="n">is_half</span><span class="p">(</span><span class="n">dtype</span><span class="p">)</span> <span class="k">for</span> <span class="n">dtype</span> <span class="ow">in</span> <span class="n">prices</span><span class="o">.</span><span class="n">dtypes</span><span class="p">])</span>
+        <span class="n">selection</span> <span class="o">=</span> <span class="p">(</span><span class="nb">slice</span><span class="p">(</span><span class="kc">None</span><span class="p">),</span> <span class="n">positions</span><span class="p">)</span> <span class="k">if</span> <span class="n">positions</span><span class="o">.</span><span class="n">size</span> <span class="k">else</span> <span class="kc">None</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">selection</span> <span class="o">=</span> <span class="nb">slice</span><span class="p">(</span><span class="kc">None</span><span class="p">)</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">)</span> <span class="ow">and</span> <span class="n">is_half</span><span class="p">(</span><span class="n">prices</span><span class="o">.</span><span class="n">dtype</span><span class="p">)</span> <span class="k">else</span> <span class="kc">None</span>
+    <span class="k">if</span> <span class="n">selection</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="nb">len</span><span class="p">(</span><span class="n">prices</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">2</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">finish</span><span class="p">(</span><span class="n">ratio</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">replace_half</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">values</span><span class="p">):</span>
+        <span class="c1"># The first row has no predecessor. Update the remaining cells in place</span>
+        <span class="c1"># so the native frame keeps its column storage, including duplicate labels.</span>
+        <span class="n">rows</span> <span class="o">=</span> <span class="nb">slice</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+        <span class="n">target</span> <span class="o">=</span> <span class="p">(</span><span class="n">rows</span><span class="p">,</span> <span class="n">positions</span><span class="p">)</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">)</span> <span class="k">else</span> <span class="n">rows</span>
+        <span class="n">index</span> <span class="o">=</span> <span class="n">data</span><span class="o">.</span><span class="n">index</span>
+        <span class="n">data</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="n">target</span><span class="p">]</span> <span class="o">=</span> <span class="n">values</span>
+        <span class="c1"># pandas copy-on-write can replace a Series index during assignment.</span>
+        <span class="n">data</span><span class="o">.</span><span class="n">index</span> <span class="o">=</span> <span class="n">index</span>
+
+    <span class="k">if</span> <span class="n">log</span><span class="p">:</span>
+        <span class="c1"># A positive half-precision quotient may already have rounded to zero.</span>
+        <span class="n">replace_half</span><span class="p">(</span><span class="n">ratio</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">float16</span><span class="p">(</span><span class="mi">1</span><span class="p">))</span>
+    <span class="n">result</span> <span class="o">=</span> <span class="n">finish</span><span class="p">(</span><span class="n">ratio</span><span class="p">)</span>
+    <span class="n">values</span> <span class="o">=</span> <span class="n">prices</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="n">selection</span><span class="p">]</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">dtype</span><span class="o">=</span><span class="s2">"float64"</span><span class="p">)</span>
+    <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">divide</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">,</span> <span class="n">invalid</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+        <span class="n">quotient</span> <span class="o">=</span> <span class="n">values</span><span class="p">[</span><span class="mi">1</span><span class="p">:]</span> <span class="o">/</span> <span class="n">values</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
+    <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">over</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+        <span class="n">corrected</span> <span class="o">=</span> <span class="n">finish</span><span class="p">(</span><span class="n">quotient</span><span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="s2">"float16"</span><span class="p">)</span>
+    <span class="n">replace_half</span><span class="p">(</span><span class="n">result</span><span class="p">,</span> <span class="n">corrected</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">result</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_widen_float_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">target_dtype</span><span class="p">):</span>
@@ -1924,7 +1970,7 @@ window.runMermaid = runMermaid;</script>
 
 <span class="sd">    Args:</span>
 <span class="sd">        * prices (Series): Series of prices. A DatetimeIndex must be monotonic increasing.</span>
-<span class="sd">        * risk_free_rate (float, np.floating, Series): Annual risk-free rate or risk-free rate price series</span>
+<span class="sd">        * risk_free_rate (int, float, np.integer, np.floating, Series): Annual risk-free rate or risk-free rate price series</span>
 <span class="sd">        * annualization_factor (int): Annualizing factor. Default is 252 (trading days)</span>
 
 <span class="sd">    Raises:</span>

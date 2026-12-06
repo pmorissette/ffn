@@ -267,7 +267,7 @@ return is available.
 MTD and YTD use the last observed daily price’s month and year, even when later
 dates contain only unavailable prices.</p></li>
 <li><p><strong>rf</strong> (<em>*</em>) – <p><a class="reference external" href="https://www.investopedia.com/terms/r/risk-freerate.asp">Risk-free rate</a> used in various calculation. Should be
-expressed as a yearly (annualized) return if it is a floating scalar. Otherwise
+expressed as a yearly (annualized) return if it is a scalar. Otherwise
 rf should be a <em>price</em> series — it is converted internally with
 to_returns(). Note this differs from calc_sharpe and
 calc_sortino_ratio, which take rf as a return series. Passing a
