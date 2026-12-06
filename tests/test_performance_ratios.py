@@ -147,6 +147,39 @@ def test_two_day_spacing_gates_every_daily_statistic(index):
     assert np.isfinite(stats.monthly_skew)
 
 
+_TWO_RETURNS_STD = np.std([0.1, -0.05], ddof=1)
+
+
+@pytest.mark.parametrize(
+    "dates,expected",
+    [
+        (
+            ["2021-01-31", "2021-02-28", "2021-03-31"],
+            {"best_month": 0.1, "worst_month": -0.05, "monthly_mean": 0.025 * 12, "monthly_vol": _TWO_RETURNS_STD * np.sqrt(12)},
+        ),
+        (
+            ["2021-03-31", "2021-06-30", "2021-09-30"],
+            {"three_month": -0.05, "six_month": 0.045},
+        ),
+        (
+            ["2019-12-31", "2020-12-31", "2021-12-31"],
+            {"one_year": -0.05, "best_year": 0.1, "worst_year": -0.05, "yearly_mean": 0.025, "yearly_vol": _TWO_RETURNS_STD, "win_year_perc": 0.5},
+        ),
+    ],
+    ids=["monthly", "quarterly", "yearly"],
+)
+def test_three_prices_keep_monthly_and_yearly_statistics(dates, expected):
+    """Only daily skew and kurtosis need four rows; the monthly and yearly blocks have their own gates."""
+    prices = pd.Series([100.0, 110.0, 104.5], index=pd.DatetimeIndex(dates), name="asset")
+
+    stats = ffn.PerformanceStats(prices)
+
+    for name, value in expected.items():
+        assert getattr(stats, name) == pytest.approx(value), name
+    assert np.isnan(stats.daily_skew)
+    assert np.isnan(stats.daily_kurt)
+
+
 @pytest.mark.parametrize("start", ["2024-01-04", "2024-01-05"])
 @pytest.mark.parametrize("annualization_factor", [None, 365])
 def test_short_business_day_series_keeps_daily_stats(start, annualization_factor):
