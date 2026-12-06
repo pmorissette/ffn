@@ -2402,14 +2402,43 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    the frame's *columns*, so a date-indexed benchmark silently produces an</span>
 <span class="sd">    all-NaN frame the size of the calendar plus the column labels. Subtract</span>
 <span class="sd">    along the index whenever the two arguments have different shapes.</span>
+
+<span class="sd">    A frame with repeated dates, such as a bootstrap sample, is paired with a</span>
+<span class="sd">    Series of unique dates one column at a time, as Series arithmetic does:</span>
+<span class="sd">    aligning the whole frame cannot reindex repeated labels.</span>
 <span class="sd">    """</span>
     <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">)</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">_has_unaligned_repeated_dates</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">):</span>
+            <span class="k">return</span> <span class="n">_diff_frame_columns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">column</span><span class="p">:</span> <span class="n">column</span> <span class="o">-</span> <span class="n">benchmark_returns</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">returns</span><span class="o">.</span><span class="n">sub</span><span class="p">(</span><span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="s2">"index"</span><span class="p">)</span>
 
     <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">)</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">_has_unaligned_repeated_dates</span><span class="p">(</span><span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">returns</span><span class="p">):</span>
+            <span class="k">return</span> <span class="n">_diff_frame_columns</span><span class="p">(</span><span class="n">benchmark_returns</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">column</span><span class="p">:</span> <span class="n">returns</span> <span class="o">-</span> <span class="n">column</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">benchmark_returns</span><span class="o">.</span><span class="n">rsub</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="s2">"index"</span><span class="p">)</span>
 
     <span class="k">return</span> <span class="n">returns</span> <span class="o">-</span> <span class="n">benchmark_returns</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_has_unaligned_repeated_dates</span><span class="p">(</span><span class="n">frame</span><span class="p">,</span> <span class="n">series</span><span class="p">):</span>
+    <span class="c1"># Repeated dates on both sides would pair many-to-many and inflate the sample; keep rejecting them.</span>
+    <span class="k">return</span> <span class="ow">not</span> <span class="n">frame</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">is_unique</span> <span class="ow">and</span> <span class="n">series</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">is_unique</span> <span class="ow">and</span> <span class="n">frame</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">frame</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">equals</span><span class="p">(</span><span class="n">series</span><span class="o">.</span><span class="n">index</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_diff_frame_columns</span><span class="p">(</span><span class="n">frame</span><span class="p">,</span> <span class="n">subtract</span><span class="p">):</span>
+    <span class="n">differences</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="k">for</span> <span class="n">position</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">frame</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]):</span>
+        <span class="n">column</span> <span class="o">=</span> <span class="n">frame</span><span class="o">.</span><span class="n">iloc</span><span class="p">[:,</span> <span class="n">position</span><span class="p">]</span>
+        <span class="c1"># Series arithmetic requires a hashable name, unlike frame column labels.</span>
+        <span class="n">column</span><span class="o">.</span><span class="n">name</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="n">differences</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">subtract</span><span class="p">(</span><span class="n">column</span><span class="p">))</span>
+
+    <span class="c1"># All differences share the same joined index. Assemble their arrays so pandas</span>
+    <span class="c1"># does not need to compare column metadata, which can contain NumPy arrays.</span>
+    <span class="n">first</span> <span class="o">=</span> <span class="n">differences</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+    <span class="n">result</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">({</span><span class="n">i</span><span class="p">:</span> <span class="n">diff</span><span class="o">.</span><span class="n">array</span> <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">diff</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">differences</span><span class="p">)},</span> <span class="n">index</span><span class="o">=</span><span class="n">first</span><span class="o">.</span><span class="n">index</span><span class="p">)</span>
+    <span class="n">result</span><span class="o">.</span><span class="n">columns</span> <span class="o">=</span> <span class="n">frame</span><span class="o">.</span><span class="n">columns</span>
+    <span class="k">return</span> <span class="n">result</span><span class="o">.</span><span class="n">__finalize__</span><span class="p">(</span><span class="n">first</span><span class="p">)</span>
 
 
 <div class="viewcode-block" id="calc_information_ratio">
