@@ -1704,16 +1704,18 @@ def drawdown_details(drawdown, index_type=pd.DatetimeIndex):
     start = drawdown.index.take(start)
     end = drawdown.index.take(end)
 
+    local_clock = isinstance(start, pd.DatetimeIndex) and start.tz is not None
     result = []
 
     for first, last, value in zip(start.array, end.array, minimum):
         if index_type is pd.DatetimeIndex:
-            elapsed = last - first
-            if getattr(first, "tzinfo", None) is not None:
-                # Count days on the local clock, as for a naive index: the lost hour of a
-                # daylight saving change would otherwise drop a day from the episode.
-                elapsed = last.tz_localize(None) - first.tz_localize(None)
-            result.append((first, last, elapsed.days, value))
+            days = (last - first).days
+            if local_clock:
+                local_days = (last.tz_localize(None) - first.tz_localize(None)).days
+                # During a repeated hour, a later instant can have an earlier local time.
+                if local_days >= 0 or days < 0:
+                    days = local_days
+            result.append((first, last, days, value))
         else:
             result.append((first, last, (last - first), value))
 
