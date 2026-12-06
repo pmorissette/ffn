@@ -1794,12 +1794,12 @@ window.runMermaid = runMermaid;</script>
 
 
 
-<span class="k">def</span><span class="w"> </span><span class="nf">_widen_float_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">):</span>
-<span class="w">    </span><span class="sd">"""Promote low-precision returns before forming a gross return."""</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_widen_float_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">target_dtype</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Promote return columns according to the precision needed by the operation."""</span>
     <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">):</span>
         <span class="c1"># Cast by position to preserve duplicate or unhashable column labels.</span>
         <span class="n">dtypes</span> <span class="o">=</span> <span class="n">returns</span><span class="o">.</span><span class="n">dtypes</span>
-        <span class="n">wider</span> <span class="o">=</span> <span class="n">dtypes</span><span class="o">.</span><span class="n">map</span><span class="p">(</span><span class="n">_wide_return_dtype</span><span class="p">)</span>
+        <span class="n">wider</span> <span class="o">=</span> <span class="n">dtypes</span><span class="o">.</span><span class="n">map</span><span class="p">(</span><span class="n">target_dtype</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">dtypes</span><span class="o">.</span><span class="n">equals</span><span class="p">(</span><span class="n">wider</span><span class="p">):</span>
             <span class="k">return</span> <span class="n">returns</span>
         <span class="n">columns</span> <span class="o">=</span> <span class="n">returns</span><span class="o">.</span><span class="n">columns</span>
@@ -1810,7 +1810,7 @@ window.runMermaid = runMermaid;</script>
         <span class="k">return</span> <span class="n">frame</span>
 
     <span class="n">dtype</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="s2">"dtype"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
-    <span class="n">target</span> <span class="o">=</span> <span class="n">_wide_return_dtype</span><span class="p">(</span><span class="n">dtype</span><span class="p">)</span>
+    <span class="n">target</span> <span class="o">=</span> <span class="n">target_dtype</span><span class="p">(</span><span class="n">dtype</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">returns</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">target</span><span class="p">)</span> <span class="k">if</span> <span class="n">target</span> <span class="o">!=</span> <span class="n">dtype</span> <span class="k">else</span> <span class="n">returns</span>
 
 
@@ -1851,7 +1851,7 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    """</span>
     <span class="n">r</span> <span class="o">=</span> <span class="n">returns</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="n">to_replace</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span> <span class="n">value</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
     <span class="k">if</span> <span class="ow">not</span> <span class="n">r</span><span class="o">.</span><span class="n">empty</span><span class="p">:</span>
-        <span class="n">r</span> <span class="o">=</span> <span class="n">_widen_float_returns</span><span class="p">(</span><span class="n">r</span><span class="p">)</span>
+        <span class="n">r</span> <span class="o">=</span> <span class="n">_widen_float_returns</span><span class="p">(</span><span class="n">r</span><span class="p">,</span> <span class="n">_wide_return_dtype</span><span class="p">)</span>
     <span class="n">cp</span> <span class="o">=</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">r</span><span class="p">)</span><span class="o">.</span><span class="n">cumprod</span><span class="p">()</span> <span class="o">*</span> <span class="n">start</span>
     <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
         <span class="k">return</span> <span class="n">cp</span>
@@ -2564,6 +2564,12 @@ window.runMermaid = runMermaid;</script>
 
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_volatility_dtype</span><span class="p">(</span><span class="n">dtype</span><span class="p">):</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">dtype</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">dtype</span><span class="p">)</span> <span class="ow">and</span> <span class="n">dtype</span><span class="o">.</span><span class="n">type</span> <span class="ow">is</span> <span class="n">np</span><span class="o">.</span><span class="n">float16</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">dtype</span><span class="p">(</span><span class="s2">"float64"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">dtype</span>
+
+
 <div class="viewcode-block" id="calc_inv_vol_weights">
 <a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_inv_vol_weights">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">calc_inv_vol_weights</span><span class="p">(</span><span class="n">returns</span><span class="p">):</span>
@@ -2580,8 +2586,9 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    Returns:</span>
 <span class="sd">        Series {col_name: weight}</span>
 <span class="sd">    """</span>
-    <span class="c1"># calc vols</span>
-    <span class="n">vol</span> <span class="o">=</span> <span class="p">(</span><span class="mf">1.0</span> <span class="o">/</span> <span class="n">pd</span><span class="o">.</span><span class="n">to_numeric</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">std</span><span class="p">(</span><span class="n">ddof</span><span class="o">=</span><span class="mi">1</span><span class="p">)))</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span>
+    <span class="c1"># Small, varying float16 returns can have a variance that rounds to zero.</span>
+    <span class="n">sample</span> <span class="o">=</span> <span class="n">_widen_float_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">_volatility_dtype</span><span class="p">)</span>
+    <span class="n">vol</span> <span class="o">=</span> <span class="p">(</span><span class="mf">1.0</span> <span class="o">/</span> <span class="n">pd</span><span class="o">.</span><span class="n">to_numeric</span><span class="p">(</span><span class="n">sample</span><span class="o">.</span><span class="n">std</span><span class="p">(</span><span class="n">ddof</span><span class="o">=</span><span class="mi">1</span><span class="p">)))</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span>
     <span class="c1"># Detect exact constants independently of std's dtype-dependent rounding residue.</span>
     <span class="n">vol</span><span class="p">[</span><span class="n">returns</span><span class="o">.</span><span class="n">max</span><span class="p">()</span> <span class="o">==</span> <span class="n">returns</span><span class="o">.</span><span class="n">min</span><span class="p">()]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
     <span class="n">vol</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">isinf</span><span class="p">(</span><span class="n">vol</span><span class="p">)]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
@@ -3607,7 +3614,7 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    """</span>
     <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
         <span class="n">nperiods</span> <span class="o">=</span> <span class="n">infer_nperiods</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
-    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">_widen_float_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">),</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="n">nperiods</span><span class="p">)</span> <span class="o">-</span> <span class="mf">1.0</span></div>
+    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">_widen_float_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">_wide_return_dtype</span><span class="p">),</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="n">nperiods</span><span class="p">)</span> <span class="o">-</span> <span class="mf">1.0</span></div>
 
 
 
