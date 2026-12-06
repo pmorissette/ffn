@@ -5517,6 +5517,23 @@ def test_to_excess_returns_dataframe_with_repeated_dates(rows):
         ffn.to_excess_returns(returns, risk_free.iloc[[0, 1, 1]])
 
 
+@mark.parametrize("labels", [["asset", "asset"], [["asset"], ["other"]]], ids=["duplicate", "unhashable"])
+def test_to_excess_returns_repeated_dates_preserve_frame_metadata(labels):
+    dates = pd.date_range("2025-01-01", periods=3)
+    columns = pd.Index(labels, name="asset", tupleize_cols=False)
+    returns = pd.DataFrame([[0.02, 0.07], [0.03, 0.05], [0.06, 0.03]], index=dates[[2, 0, 2]], columns=columns)
+    returns.attrs["weights"] = np.array([1, 2])
+    risk_free = pd.Series([0.01, 0.02], index=dates[:2])
+
+    actual = returns.to_excess_returns(risk_free)
+
+    expected = pd.DataFrame([[0.02, 0.04], [np.nan, np.nan], [np.nan, np.nan], [np.nan, np.nan]], index=dates[[0, 1, 2, 2]], columns=columns)
+    pd.testing.assert_frame_equal(actual, expected)
+    np.testing.assert_array_equal(actual.attrs["weights"], [1, 2])
+    np.testing.assert_array_equal(returns.attrs["weights"], [1, 2])
+    pd.testing.assert_index_equal(returns.columns, columns)
+
+
 def test_to_excess_returns_dataframe_risk_free_preserves_column_alignment():
     """Keep native column broadcasting when the risk-free input is a DataFrame."""
     returns = pd.Series([0.1, 0.2, -0.1, 0.3])

@@ -1837,9 +1837,19 @@ def _has_unaligned_repeated_dates(frame, series):
 
 
 def _diff_frame_columns(frame, subtract):
-    # Every column shares the frame's index, so each difference has the same joined index.
-    differences = [subtract(column) for _, column in frame.items()]
-    return pd.concat(differences, axis=1, keys=range(len(differences))).set_axis(frame.columns, axis=1)
+    differences = []
+    for position in range(frame.shape[1]):
+        column = frame.iloc[:, position]
+        # Series arithmetic requires a hashable name, unlike frame column labels.
+        column.name = None
+        differences.append(subtract(column))
+
+    # All differences share the same joined index. Assemble their arrays so pandas
+    # does not need to compare column metadata, which can contain NumPy arrays.
+    first = differences[0]
+    result = pd.DataFrame({i: diff.array for i, diff in enumerate(differences)}, index=first.index)
+    result.columns = frame.columns
+    return result.__finalize__(first)
 
 
 def calc_information_ratio(returns, benchmark_returns):
