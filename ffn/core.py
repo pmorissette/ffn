@@ -1270,7 +1270,7 @@ def to_returns(prices):
         * prices: Expects a price series
 
     """
-    return prices / prices.shift(1) - 1
+    return _adjacent_price_returns(prices, log=False)
 
 
 def to_log_returns(prices):
@@ -1283,8 +1283,46 @@ def to_log_returns(prices):
         * prices: Expects a price series
 
     """
-    # Take the log of the ratio directly to retain small positive ratios.
-    return np.log(prices / prices.shift(1))
+    return _adjacent_price_returns(prices, log=True)
+
+
+def _adjacent_price_returns(prices, *, log):
+    def finish(ratio):
+        return np.log(ratio) if log else ratio - 1
+
+    def is_half(dtype):
+        return isinstance(dtype, np.dtype) and dtype.type is np.float16
+
+    ratio = prices / prices.shift(1)
+    if isinstance(prices, pd.DataFrame):
+        positions = np.flatnonzero([is_half(dtype) for dtype in prices.dtypes])
+        selection = (slice(None), positions) if positions.size else None
+    else:
+        selection = slice(None) if isinstance(prices, pd.Series) and is_half(prices.dtype) else None
+    if selection is None or len(prices) < 2:
+        return finish(ratio)
+
+    def replace_half(data, values):
+        # The first row has no predecessor. Update the remaining cells in place
+        # so the native frame keeps its column storage, including duplicate labels.
+        rows = slice(1, None)
+        target = (rows, positions) if isinstance(data, pd.DataFrame) else rows
+        index = data.index
+        data.iloc[target] = values
+        # pandas copy-on-write can replace a Series index during assignment.
+        data.index = index
+
+    if log:
+        # A positive half-precision quotient may already have rounded to zero.
+        replace_half(ratio, np.float16(1))
+    result = finish(ratio)
+    values = prices.iloc[selection].to_numpy(dtype="float64")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        quotient = values[1:] / values[:-1]
+    with np.errstate(over="ignore"):
+        corrected = finish(quotient).astype("float16")
+    replace_half(result, corrected)
+    return result
 
 
 def _widen_float_returns(returns, target_dtype):
