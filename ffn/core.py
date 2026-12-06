@@ -1859,14 +1859,43 @@ def _diff_returns(returns, benchmark_returns):
     the frame's *columns*, so a date-indexed benchmark silently produces an
     all-NaN frame the size of the calendar plus the column labels. Subtract
     along the index whenever the two arguments have different shapes.
+
+    A frame with repeated dates, such as a bootstrap sample, is paired with a
+    Series of unique dates one column at a time, as Series arithmetic does:
+    aligning the whole frame cannot reindex repeated labels.
     """
     if isinstance(returns, pd.DataFrame) and isinstance(benchmark_returns, pd.Series):
+        if _has_unaligned_repeated_dates(returns, benchmark_returns):
+            return _diff_frame_columns(returns, lambda column: column - benchmark_returns)
         return returns.sub(benchmark_returns, axis="index")
 
     if isinstance(returns, pd.Series) and isinstance(benchmark_returns, pd.DataFrame):
+        if _has_unaligned_repeated_dates(benchmark_returns, returns):
+            return _diff_frame_columns(benchmark_returns, lambda column: returns - column)
         return benchmark_returns.rsub(returns, axis="index")
 
     return returns - benchmark_returns
+
+
+def _has_unaligned_repeated_dates(frame, series):
+    # Repeated dates on both sides would pair many-to-many and inflate the sample; keep rejecting them.
+    return not frame.index.is_unique and series.index.is_unique and frame.shape[1] > 0 and not frame.index.equals(series.index)
+
+
+def _diff_frame_columns(frame, subtract):
+    differences = []
+    for position in range(frame.shape[1]):
+        column = frame.iloc[:, position]
+        # Series arithmetic requires a hashable name, unlike frame column labels.
+        column.name = None
+        differences.append(subtract(column))
+
+    # All differences share the same joined index. Assemble their arrays so pandas
+    # does not need to compare column metadata, which can contain NumPy arrays.
+    first = differences[0]
+    result = pd.DataFrame({i: diff.array for i, diff in enumerate(differences)}, index=first.index)
+    result.columns = frame.columns
+    return result.__finalize__(first)
 
 
 def calc_information_ratio(returns, benchmark_returns):

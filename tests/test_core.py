@@ -5415,6 +5415,25 @@ def test_calc_information_ratio_series_with_dataframe_benchmark():
     pd.testing.assert_series_equal(actual, expected)
 
 
+@mark.parametrize("rows", [[0, 1, 1, 2], [2, 1, 0, 1]], ids=["sorted", "bootstrap-order"])
+def test_calc_information_ratio_with_repeated_dates(rows):
+    """Pair a benchmark Series by date with a frame whose dates repeat, in either argument order."""
+    dates = pd.to_datetime(["2025-01-02", "2025-01-03", "2025-01-06"])
+    observed = pd.DataFrame({"a": [0.01, 0.02, -0.01], "b": [0.03, -0.02, 0.04]}, index=dates)
+    returns = observed.iloc[rows]
+    benchmark = pd.Series([0.001, 0.002, 0.003], index=dates)
+    difference = pd.DataFrame({"a": [0.009, 0.018, 0.018, -0.013], "b": [0.029, -0.022, -0.022, 0.037]})
+    expected = difference.mean() / difference.std(ddof=1)
+
+    pd.testing.assert_series_equal(returns.calc_information_ratio(benchmark), expected)
+    pd.testing.assert_series_equal(benchmark.calc_information_ratio(returns), -expected)
+
+    # Each column matches the Series path, which already pairs repeated dates.
+    for column in returns:
+        assert returns.calc_prob_mom(benchmark)[column] == approx(returns[column].calc_prob_mom(benchmark))
+        assert benchmark.calc_prob_mom(returns)[column] == approx(benchmark.calc_prob_mom(returns[column]))
+
+
 def test_calc_deflated_sharpe_ratio_zero_dispersion():
     sharpes = [0.5, 1.0, 1.5, 2.0]
 
@@ -5547,6 +5566,50 @@ def test_to_excess_returns_partial_series_risk_free():
 
     pd.testing.assert_frame_equal(ffn.to_excess_returns(returns, risk_free), expected)
     pd.testing.assert_frame_equal(returns.to_excess_returns(risk_free), expected)
+
+
+@mark.parametrize("rows", [[0, 1, 1, 2], [2, 1, 0, 1]], ids=["sorted", "bootstrap-order"])
+def test_to_excess_returns_dataframe_with_repeated_dates(rows):
+    """Pair a risk-free Series by date with a frame whose dates repeat, as in a bootstrap sample."""
+    dates = pd.to_datetime(["2025-01-02", "2025-01-03", "2025-01-06"])
+    observed = pd.DataFrame({"a": [0.01, 0.02, -0.01], "b": [0.03, -0.02, 0.04]}, index=dates)
+    # Rows drawn with replacement repeat the second date.
+    returns = observed.iloc[rows]
+    risk_free = pd.Series([0.001, 0.002, 0.003], index=dates)
+    # Series arithmetic pairs each column's dates in sorted order.
+    expected = pd.DataFrame(
+        {"a": [0.009, 0.018, 0.018, -0.013], "b": [0.029, -0.022, -0.022, 0.037]},
+        index=dates[[0, 1, 1, 2]],
+    )
+
+    pd.testing.assert_frame_equal(ffn.to_excess_returns(returns, risk_free), expected)
+    pd.testing.assert_frame_equal(returns.to_excess_returns(risk_free), expected)
+
+    expected_sharpe = expected.mean() / expected.std(ddof=1)
+    pd.testing.assert_series_equal(ffn.calc_sharpe(returns, rf=risk_free, annualize=False), expected_sharpe)
+    expected_sortino = expected.mean() / np.sqrt((expected.clip(upper=0.0) ** 2).mean())
+    pd.testing.assert_series_equal(ffn.calc_sortino_ratio(returns, rf=risk_free, annualize=False), expected_sortino)
+
+    # Repeated risk-free dates would pair many-to-many and inflate the sample.
+    with raises(ValueError):
+        ffn.to_excess_returns(returns, risk_free.iloc[[0, 1, 1]])
+
+
+@mark.parametrize("labels", [["asset", "asset"], [["asset"], ["other"]]], ids=["duplicate", "unhashable"])
+def test_to_excess_returns_repeated_dates_preserve_frame_metadata(labels):
+    dates = pd.date_range("2025-01-01", periods=3)
+    columns = pd.Index(labels, name="asset", tupleize_cols=False)
+    returns = pd.DataFrame([[0.02, 0.07], [0.03, 0.05], [0.06, 0.03]], index=dates[[2, 0, 2]], columns=columns)
+    returns.attrs["weights"] = np.array([1, 2])
+    risk_free = pd.Series([0.01, 0.02], index=dates[:2])
+
+    actual = returns.to_excess_returns(risk_free)
+
+    expected = pd.DataFrame([[0.02, 0.04], [np.nan, np.nan], [np.nan, np.nan], [np.nan, np.nan]], index=dates[[0, 1, 2, 2]], columns=columns)
+    pd.testing.assert_frame_equal(actual, expected)
+    np.testing.assert_array_equal(actual.attrs["weights"], [1, 2])
+    np.testing.assert_array_equal(returns.attrs["weights"], [1, 2])
+    pd.testing.assert_index_equal(returns.columns, columns)
 
 
 def test_to_excess_returns_dataframe_risk_free_preserves_column_alignment():
@@ -7104,6 +7167,26 @@ def test_resample_returns_duplicate_labels():
     pd.testing.assert_frame_equal(sample_stats, expected)
     np.testing.assert_array_equal(sample_sizes.to_numpy(dtype=int), np.full((8, 2), 3))
     pd.testing.assert_frame_equal(returns, original)
+
+
+@mark.parametrize("metric", [ffn.calc_sharpe, ffn.calc_sortino_ratio], ids=["sharpe", "sortino"])
+def test_resample_returns_dataframe_with_risk_free_series(metric):
+    """Bootstrapped frame ratios against a risk-free Series match each column resampled alone."""
+    index = pd.date_range("2025-01-01", periods=6, freq="B")
+    returns = pd.DataFrame(
+        {"a": [0.01, -0.02, 0.03, 0.005, -0.01, 0.02], "b": [0.02, 0.01, -0.03, 0.04, 0.0, -0.005]},
+        index=index,
+    )
+    risk_free = pd.Series([0.001, 0.0012, 0.0008, 0.001, 0.0011, 0.0009], index=index)
+
+    def statistic(sample):
+        return metric(sample, rf=risk_free, annualize=False)
+
+    # Six draws from six rows repeat a date in each of these seeded trials.
+    actual = ffn.resample_returns(returns, statistic, seed=0, num_trials=4)
+    for column in returns:
+        expected = ffn.resample_returns(returns[column], statistic, seed=0, num_trials=4)
+        np.testing.assert_allclose(actual[column].to_numpy(dtype=float), expected.to_numpy(dtype=float))
 
 
 @mark.parametrize("seed_type", [int, np.int64])
