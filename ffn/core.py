@@ -1287,12 +1287,12 @@ def to_log_returns(prices):
     return np.log(prices / prices.shift(1))
 
 
-def _widen_float_returns(returns):
-    """Promote low-precision returns before forming a gross return."""
+def _widen_float_returns(returns, target_dtype):
+    """Promote return columns according to the precision needed by the operation."""
     if isinstance(returns, pd.DataFrame):
         # Cast by position to preserve duplicate or unhashable column labels.
         dtypes = returns.dtypes
-        wider = dtypes.map(_wide_return_dtype)
+        wider = dtypes.map(target_dtype)
         if dtypes.equals(wider):
             return returns
         columns = returns.columns
@@ -1303,7 +1303,7 @@ def _widen_float_returns(returns):
         return frame
 
     dtype = getattr(returns, "dtype", None)
-    target = _wide_return_dtype(dtype)
+    target = target_dtype(dtype)
     return returns.astype(target) if target != dtype else returns
 
 
@@ -1342,7 +1342,7 @@ def to_price_index(returns, start=100):
     """
     r = returns.replace(to_replace=np.nan, value=0)
     if not r.empty:
-        r = _widen_float_returns(r)
+        r = _widen_float_returns(r, _wide_return_dtype)
     cp = (1 + r).cumprod() * start
     if len(returns) == 0:
         return cp
@@ -1997,6 +1997,12 @@ def asfreq_actual(series, freq, method="ffill", how="end", normalize=False):
     return series.loc[dates.array]
 
 
+def _volatility_dtype(dtype):
+    if isinstance(dtype, np.dtype) and dtype.type is np.float16:
+        return np.dtype("float64")
+    return dtype
+
+
 def calc_inv_vol_weights(returns):
     """
     Calculates weights proportional to inverse volatility of each column.
@@ -2011,8 +2017,9 @@ def calc_inv_vol_weights(returns):
     Returns:
         Series {col_name: weight}
     """
-    # calc vols
-    vol = (1.0 / pd.to_numeric(returns.std(ddof=1))).astype(float)
+    # Small, varying float16 returns can have a variance that rounds to zero.
+    sample = _widen_float_returns(returns, _volatility_dtype)
+    vol = (1.0 / pd.to_numeric(sample.std(ddof=1))).astype(float)
     # Detect exact constants independently of std's dtype-dependent rounding residue.
     vol[returns.max() == returns.min()] = np.nan
     vol[np.isinf(vol)] = np.nan
@@ -2996,7 +3003,7 @@ def deannualize(returns, nperiods):
     """
     if nperiods is None:
         nperiods = infer_nperiods(returns)
-    return np.power(1 + _widen_float_returns(returns), 1.0 / nperiods) - 1.0
+    return np.power(1 + _widen_float_returns(returns, _wide_return_dtype), 1.0 / nperiods) - 1.0
 
 
 def infer_freq(data):
