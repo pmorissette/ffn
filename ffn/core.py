@@ -118,6 +118,14 @@ def _quote_csv_field(text, sep):
     return text
 
 
+def _scalar_rate(rf):
+    """Store integer annual risk-free rates as floats so they are not read as prices."""
+    # Booleans and NumPy durations also subclass integers.
+    if isinstance(rf, (int, np.integer)) and not isinstance(rf, (bool, np.timedelta64)):
+        return float(rf)
+    return rf
+
+
 def _validate_prices_index(prices):
     """Require datetime price indexes to be monotonic increasing."""
     if isinstance(prices, (pd.Series, pd.DataFrame)) and isinstance(prices.index, pd.DatetimeIndex) and not prices.index.is_monotonic_increasing:
@@ -171,8 +179,8 @@ class PerformanceStats:
             return is available.
             MTD and YTD use the last observed daily price's month and year, even when later
             dates contain only unavailable prices.
-        * rf (float, np.floating, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ used in various calculation. Should be
-            expressed as a yearly (annualized) return if it is a floating scalar. Otherwise
+        * rf (int, float, np.integer, np.floating, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ used in various calculation. Should be
+            expressed as a yearly (annualized) return if it is a scalar. Otherwise
             rf should be a *price* series — it is converted internally with
             to_returns(). Note this differs from calc_sharpe and
             calc_sortino_ratio, which take rf as a return series. Passing a
@@ -211,7 +219,7 @@ class PerformanceStats:
         self._start = self.prices.index[0]
         self._end = self.prices.index[-1]
 
-        self.rf = rf
+        self.rf = _scalar_rate(rf)
         # None means "infer from data"; a numeric value means "user-provided"
         self._annualization_factor_override = annualization_factor
         self.annualization_factor = TRADING_DAYS_PER_YEAR if annualization_factor is None else annualization_factor
@@ -227,12 +235,12 @@ class PerformanceStats:
         the original range.
 
         Args:
-            * rf (float, np.floating, Series): Annual `risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_,
+            * rf (int, float, np.integer, np.floating, Series): Annual `risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_,
                 or a risk-free *price* series (not returns)
         """
         # Recalculate off-object so a rejected risk-free input cannot leave stale state.
         updated = copy.copy(self)
-        updated.rf = rf
+        updated.rf = _scalar_rate(rf)
         updated._update(updated._current_prices)
         # Commit removed fields as well as recalculated values after the staged update succeeds.
         self.__dict__.clear()
@@ -1040,7 +1048,7 @@ class GroupStats(dict):
         this GroupStats object.
 
         Args:
-            * rf (float, np.floating, Series): Annual risk-free rate or risk-free rate *price*
+            * rf (int, float, np.integer, np.floating, Series): Annual risk-free rate or risk-free rate *price*
                 series (not returns)
         """
 
@@ -1447,7 +1455,7 @@ def calc_perf_stats(prices, risk_free_rate=0.0, annualization_factor=252):
 
     Args:
         * prices (Series): Series of prices. A DatetimeIndex must be monotonic increasing.
-        * risk_free_rate (float, np.floating, Series): Annual risk-free rate or risk-free rate price series
+        * risk_free_rate (int, float, np.integer, np.floating, Series): Annual risk-free rate or risk-free rate price series
         * annualization_factor (int): Annualizing factor. Default is 252 (trading days)
 
     Raises:
