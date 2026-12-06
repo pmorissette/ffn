@@ -1708,7 +1708,12 @@ def drawdown_details(drawdown, index_type=pd.DatetimeIndex):
 
     for first, last, value in zip(start.array, end.array, minimum):
         if index_type is pd.DatetimeIndex:
-            result.append((first, last, (last - first).days, value))
+            elapsed = last - first
+            if getattr(first, "tzinfo", None) is not None:
+                # Count days on the local clock, as for a naive index: the lost hour of a
+                # daylight saving change would otherwise drop a day from the episode.
+                elapsed = last.tz_localize(None) - first.tz_localize(None)
+            result.append((first, last, elapsed.days, value))
         else:
             result.append((first, last, (last - first), value))
 

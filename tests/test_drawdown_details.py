@@ -188,3 +188,26 @@ def test_drawdown_details_preserves_timestamp_and_duration_types(index_kind):
 
     pd.testing.assert_frame_equal(ffn.drawdown_details(drawdown, index_type=index_type), expected, check_exact=True)
     pd.testing.assert_series_equal(drawdown, original)
+
+
+@pytest.mark.parametrize(
+    "timezone, dip_start, recovery",
+    [
+        ("America/New_York", "2021-03-10", "2021-03-17"),  # clocks go forward on 2021-03-14
+        ("Europe/London", "2021-03-24", "2021-03-31"),  # clocks go forward on 2021-03-28
+        ("Australia/Sydney", "2021-09-29", "2021-10-06"),  # clocks go forward on 2021-10-03
+        ("America/New_York", "2021-11-03", "2021-11-10"),  # clocks go back on 2021-11-07
+    ],
+)
+def test_drawdown_details_counts_calendar_days_across_daylight_saving_changes(timezone, dip_start, recovery):
+    index = pd.date_range(pd.Timestamp(dip_start) - pd.Timedelta(days=2), periods=14)
+    prices = pd.Series(np.where((index >= dip_start) & (index < recovery), 95.0, 100.0), index=index, name="asset")
+    aware = prices.tz_localize(timezone)
+
+    result = ffn.drawdown_details(aware.to_drawdown_series())
+
+    # The episode runs from the first day under water to the recovery day, seven calendar days.
+    assert result["Start"].tolist() == [pd.Timestamp(dip_start, tz=timezone)]
+    assert result["End"].tolist() == [pd.Timestamp(recovery, tz=timezone)]
+    assert result["Length"].tolist() == [7]
+    assert ffn.PerformanceStats(aware).avg_drawdown_days == ffn.PerformanceStats(prices).avg_drawdown_days == 7
