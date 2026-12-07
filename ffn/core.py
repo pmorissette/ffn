@@ -522,17 +522,14 @@ class PerformanceStats:
                 arr = np.array(list(self.return_table[idx].values()))
                 self.return_table[idx][13] = np.prod(arr + 1) - 1
 
+        # The 3m, 6m and monthly-moment gates guard only their own statistics; the
+        # yearly block that follows applies its own length gates.
         if typical_period < pd.Timedelta("93 days"):
             denom = _lookback_prices(dp, 3)
-            if len(denom) == 0:
-                return
+            if len(denom) > 0:
+                self.three_month = dp.iloc[-1] / denom.iloc[-1] - 1
 
-            self.three_month = dp.iloc[-1] / denom.iloc[-1] - 1
-
-        if typical_period < pd.Timedelta("32 days"):
-            if len(mr) < 4:
-                return
-
+        if typical_period < pd.Timedelta("32 days") and len(mr) >= 4:
             self.monthly_skew = mr.skew()
 
             # if all zero/nan kurt fails division by zero
@@ -541,10 +538,8 @@ class PerformanceStats:
 
         if typical_period < pd.Timedelta("185 days"):
             denom = _lookback_prices(dp, 6)
-            if len(denom) == 0:
-                return
-
-            self.six_month = dp.iloc[-1] / denom.iloc[-1] - 1
+            if len(denom) > 0:
+                self.six_month = dp.iloc[-1] / denom.iloc[-1] - 1
 
         # Will calculate yearly figures only if the input data has at least yearly frequency or higher (e.g monthly)
         # Rather < 367 days than <= 366 days in case of data taken at different hours of the days
