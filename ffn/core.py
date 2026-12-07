@@ -444,10 +444,9 @@ class PerformanceStats:
         with np.errstate(invalid="ignore", divide="ignore"):
             self.calmar = np.divide(self.cagr, np.abs(self.max_drawdown))
 
-        if len(r) < 4:
-            return
-
-        if typical_period < pd.Timedelta("2 days"):
+        # Daily skew and kurtosis need four daily rows; shorter series still reach
+        # the monthly and yearly statistics, which apply their own length gates.
+        if typical_period < pd.Timedelta("2 days") and len(r) >= 4:
             self.daily_skew = r.skew()
 
             # if all zero/nan kurt fails division by zero
