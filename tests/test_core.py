@@ -140,6 +140,23 @@ def test_mtd_ytd_first_period_with_late_start(calculator, frequency, dtype):
     pd.testing.assert_series_equal(calculator(prices, prices.resample(frequency).last()), expected)
 
 
+@mark.parametrize("calculator,frequency", [(ffn.calc_mtd, ffn.core._MonthEnd), (ffn.calc_ytd, ffn.core._YearEnd)])
+@mark.parametrize("dtype", ["float16", "float64", "Float64"])
+def test_mtd_ytd_first_period_with_late_start_series(calculator, frequency, dtype):
+    """Each Series matches the same column of a DataFrame."""
+    prices = pd.DataFrame(
+        {"late": [np.nan, 100, 90], "complete": [50, 45, 55], "single": [np.nan, np.nan, 80], "trailing": [40, 60, np.nan]},
+        index=pd.date_range("2024-03-01", periods=3),
+        dtype=dtype,
+    )
+    period_prices = prices.resample(frequency).last()
+    # The late asset starts at 100; one quote or a missing close stays undefined.
+    endpoints = pd.Series([90, 55, np.nan, np.nan], index=prices.columns, dtype=dtype)
+    expected = endpoints / pd.array([100, 50, 1, 1], dtype=dtype) - 1
+    actual = pd.Series({column: calculator(prices[column], period_prices[column]) for column in prices.columns}, dtype=dtype)
+    pd.testing.assert_series_equal(actual, expected)
+
+
 @mark.skipif(Version(pd.__version__) >= Version("3"), reason="pandas 3 removed use_inf_as_na")
 def test_first_period_keeps_infinite_endpoint_with_inf_as_na():
     prices = pd.DataFrame({"infinite": [np.inf, 80, 90], "late": [np.nan, 100, 90]}, index=pd.date_range("2024-03-01", periods=3))
