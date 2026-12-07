@@ -1535,7 +1535,7 @@ def _calc_current_period_return(daily_prices, period_prices):
                     if not observed.empty:
                         baselines[column] = observed.iloc[0]
                 first_price = pd.Series(baselines, index=first_price.index, dtype=first_price.dtype, name=first_price.name)
-        elif isinstance(daily_prices, pd.Series) and len(daily_prices) > 1:
+        elif isinstance(daily_prices, pd.Series) and len(daily_prices) > 1 and pd.api.types.is_scalar(first_price) and pd.isna(first_price):
             # Apply the same baseline rule to a Series as to each DataFrame column.
             leading = daily_prices.iloc[:1]
             if (leading.isna() & ~leading.isin([np.inf, -np.inf])).iloc[0]:
