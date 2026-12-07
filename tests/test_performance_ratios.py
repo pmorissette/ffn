@@ -180,6 +180,45 @@ def test_three_prices_keep_monthly_and_yearly_statistics(dates, expected):
     assert np.isnan(stats.daily_kurt)
 
 
+@pytest.mark.parametrize(
+    "dates,values,expected,missing",
+    [
+        (
+            # Apr 26 less three months precedes the first price; three monthly returns remain.
+            ["2024-01-31", "2024-02-29", "2024-03-29", "2024-04-26"],
+            [100.0, 110.0, 104.5, 114.95],
+            {"monthly_skew": -np.sqrt(3)},
+            ("three_month", "six_month"),
+        ),
+        (
+            # No price six months before Feb 29, but the returns span two calendar years.
+            ["2023-11-30", "2023-12-31", "2024-01-31", "2024-02-29"],
+            [100.0, 110.0, 104.5, 99.275],
+            {"three_month": -0.00725, "best_year": -0.0975, "worst_year": -0.0975, "yearly_mean": -0.0975, "yearly_sortino": -1.0, "win_year_perc": 0.0},
+            ("six_month", "one_year", "yearly_vol"),
+        ),
+        (
+            # Too short for 3m, 6m and monthly skew, yet it has a 2024 return.
+            ["2023-11-30", "2023-12-29", "2024-01-31"],
+            [100.0, 110.0, 104.5],
+            {"best_year": -0.05, "worst_year": -0.05, "yearly_mean": -0.05, "yearly_sortino": -1.0, "win_year_perc": 0.0},
+            ("three_month", "six_month", "monthly_skew", "one_year", "yearly_vol"),
+        ),
+    ],
+    ids=["three-month", "six-month", "monthly-skew"],
+)
+def test_short_lookbacks_keep_later_statistics(dates, values, expected, missing):
+    """The 3m, 6m and monthly skew gates guard only their own statistics."""
+    prices = pd.Series(values, index=pd.DatetimeIndex(dates), name="asset")
+
+    stats = ffn.PerformanceStats(prices)
+
+    for name, value in expected.items():
+        assert getattr(stats, name) == pytest.approx(value), name
+    for name in missing:
+        assert np.isnan(getattr(stats, name)), name
+
+
 @pytest.mark.parametrize("start", ["2024-01-04", "2024-01-05"])
 @pytest.mark.parametrize("annualization_factor", [None, 365])
 def test_short_business_day_series_keeps_daily_stats(start, annualization_factor):
