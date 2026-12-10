@@ -3683,7 +3683,7 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        (1 + returns) ** (1 / (durations / one_year)) - 1</span>
 
 <span class="sd">    """</span>
-    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="mf">1.0</span> <span class="o">+</span> <span class="n">returns</span><span class="p">,</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="p">(</span><span class="n">durations</span> <span class="o">/</span> <span class="n">one_year</span><span class="p">))</span> <span class="o">-</span> <span class="mf">1.0</span></div>
+    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="mf">1.0</span> <span class="o">+</span> <span class="n">_widen_float_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">_wide_return_dtype</span><span class="p">),</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="p">(</span><span class="n">durations</span> <span class="o">/</span> <span class="n">one_year</span><span class="p">))</span> <span class="o">-</span> <span class="mf">1.0</span></div>
 
 
 
