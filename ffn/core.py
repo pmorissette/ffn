@@ -3075,7 +3075,7 @@ def annualize(returns, durations, one_year=365.0):
         (1 + returns) ** (1 / (durations / one_year)) - 1
 
     """
-    return np.power(1.0 + returns, 1.0 / (durations / one_year)) - 1.0
+    return np.power(1.0 + _widen_float_returns(returns, _wide_return_dtype), 1.0 / (durations / one_year)) - 1.0
 
 
 def deannualize(returns, nperiods):
