@@ -4338,6 +4338,22 @@ def test_annualize():
     assert ffn.annualize(0.1, 60) == (1.1 ** (1.0 / (60.0 / 365)) - 1)
 
 
+def test_annualize_preserves_intraday_float32_returns():
+    minutes_per_day = 24 * 60
+    expected = pd.Series(
+        [0.02, -0.02, np.nan, -1.0],
+        index=pd.Index(["gain", "loss", "missing", "wiped_out"], name="observation"),
+        name="returns",
+    )
+    minute_returns = expected.copy()
+    minute_returns.iloc[:2] = np.expm1(np.log1p(expected.iloc[:2]) / (365 * minutes_per_day))
+    minute_returns = minute_returns.astype("float32")
+
+    result = ffn.annualize(minute_returns, 1 / minutes_per_day)
+
+    pd.testing.assert_series_equal(result, expected, check_dtype=False, rtol=1e-6, atol=0)
+
+
 def test_calc_sortino_ratio(df):
     rf = 0
     p = 1
