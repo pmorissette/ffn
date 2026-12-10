@@ -2492,7 +2492,11 @@ def calc_clusters(returns, n=None, plot=False):
     # scale down to 2 dimensions using MDS
     # (multi-dimensional scaling) using the
     # dissimilarity matrix
-    mds = sklearn.manifold.MDS(dissimilarity="precomputed")
+    if Version(sklearn.__version__) >= Version("1.8"):
+        # Keep random initialization after scikit-learn 1.10 changes the default.
+        mds = sklearn.manifold.MDS(metric="precomputed", init="random")
+    else:
+        mds = sklearn.manifold.MDS(dissimilarity="precomputed")
     xy = mds.fit_transform(diss)
 
     def routine(k):
