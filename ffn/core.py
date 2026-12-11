@@ -3624,14 +3624,18 @@ def calc_deflated_sharpe_ratio(returns, trial_sharpe_ratios, rf=0.0, nperiods=No
           is greater than zero, or ``NaN`` when the statistic is undefined.
 
     Raises:
-        * ValueError: If nperiods cannot be inferred and is needed to deannualize
-            the trial Sharpe ratios or to convert a non-zero scalar risk-free rate.
+        * ValueError: If annualized trial Sharpe ratios lack a finite, positive
+            nperiods, or a non-zero scalar risk-free rate requires a frequency
+            that cannot be inferred.
             Supply nperiods explicitly, or pass per-period trial Sharpe ratios
             with annualized_trials=False and no scalar risk-free rate.
 
     """
     if nperiods is None:
         nperiods = infer_nperiods(returns)
+
+    if annualized_trials and nperiods is not None and (not np.isfinite(nperiods) or nperiods <= 0):
+        raise ValueError("nperiods must be finite and positive for annualized trial Sharpe ratios. Set annualized_trials=False for per-period trial Sharpe ratios.")
 
     # Work in per-period terms; annualization cancels in the ratio below
     sr = calc_sharpe(returns, rf=rf, nperiods=nperiods, annualize=False)

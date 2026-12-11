@@ -5319,6 +5319,20 @@ def test_calc_deflated_sharpe_ratio_requires_frequency_for_annualized_trials(df)
     assert ffn.calc_deflated_sharpe_ratio(returns, per_period, annualized_trials=False) == approx(expected, rel=1e-9)
 
 
+@mark.parametrize("nperiods", [np.nan, np.inf, -np.inf, 0, -1])
+def test_calc_deflated_sharpe_ratio_rejects_invalid_trial_frequency(nperiods):
+    """Validate annualized trial scores before converting a risk-free rate."""
+    returns = pd.Series([0.02, -0.01, 0.015, 0.03, -0.02, 0.012, 0.008, 0.018])
+
+    with raises(ValueError, match="nperiods.*annualized_trials=False"):
+        returns.calc_deflated_sharpe_ratio([0, 1, 2], nperiods=nperiods)
+
+    # A per-period risk-free series and per-period trial scores need no conversion.
+    rf = pd.Series(0.0, index=returns.index)
+    actual = returns.calc_deflated_sharpe_ratio([0, 1, 2], rf=rf, nperiods=nperiods, annualized_trials=False)
+    assert actual == approx(0.2698120560681526, rel=1e-13)
+
+
 def test_calc_deflated_sharpe_ratio_nonfinite_calculated_trials():
     trial_returns = pd.DataFrame(
         {
