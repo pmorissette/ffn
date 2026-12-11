@@ -48,3 +48,28 @@ def test_asfreq_actual_uses_last_observation_of_period(timestamps, expected_posi
 
     for result in [ffn.asfreq_actual(prices, ffn.core._MonthEnd), prices.to_monthly()]:
         assert_equal(result, expected)
+
+
+@pytest.mark.parametrize("freq", ["24h", "48h", pd.Timedelta(days=1)])
+def test_asfreq_actual_preserves_fixed_intervals_across_dst(freq):
+    index = pd.date_range("2021-11-05 16:00", periods=6, freq="D", tz="America/New_York")
+    prices = pd.Series(range(len(index)), index=index)
+    dates = index.to_series().asfreq(freq, method="ffill")
+
+    pd.testing.assert_series_equal(ffn.asfreq_actual(prices, freq), prices.loc[dates.array])
+
+
+def test_asfreq_actual_preserves_order_when_local_date_goes_backwards():
+    # The clock moves from 00:01 on November 1 back to 23:01 on October 31.
+    utc = pd.to_datetime(["2009-11-01 01:15", "2009-11-01 03:00", "2009-11-01 03:10", "2009-11-02 04:10"], utc=True)
+    index = utc.tz_convert("America/Goose_Bay")
+    prices = pd.Series(range(len(index)), index=index)
+
+    pd.testing.assert_series_equal(ffn.asfreq_actual(prices, "D"), prices.iloc[[0, 2]])
+
+
+@pytest.mark.parametrize("timestamp", [pd.Timestamp.min, pd.Timestamp.max])
+def test_asfreq_actual_preserves_timestamp_bounds(timestamp):
+    prices = pd.Series([1.0], index=pd.DatetimeIndex([timestamp]))
+
+    pd.testing.assert_series_equal(ffn.asfreq_actual(prices, "D"), prices, check_freq=False)
