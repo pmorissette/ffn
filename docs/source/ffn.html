@@ -1373,7 +1373,11 @@ the round-trip <code class="docutils literal notranslate"><span class="pre">to_r
 non-missing returns.</p>
 <p>Prepending <code class="docutils literal notranslate"><span class="pre">start</span></code> requires a DatetimeIndex or RangeIndex to derive
 a baseline label. Other index types raise TypeError in this case;
-they remain supported when the first row is entirely missing.</p>
+they remain supported when the first row is entirely missing.
+For a timezone-aware calendar-day frequency, the baseline follows the
+local return grid when the preceding local time exists and is unambiguous.
+Otherwise the baseline uses elapsed days. An elapsed frequency such as
+<code class="docutils literal notranslate"><span class="pre">24h</span></code> follows its fixed-hour grid.</p>
 <p>Formula is: start, start * cumprod(1+r)</p>
 </dd></dl>
 
