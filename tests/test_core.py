@@ -6,6 +6,7 @@ import math
 import random
 import matplotlib
 from io import BytesIO
+from zoneinfo import ZoneInfo
 from matplotlib.colors import LogNorm
 from pytest import approx, fixture, mark, param, raises, warns
 from numpy.testing import assert_almost_equal as aae
@@ -774,8 +775,11 @@ def test_to_price_index_supported_baselines_preserve_first_return(index, baselin
         ("2024-10-27 09:30", "Europe/London", "D", "2024-10-26 09:30+01:00", True),
         ("2024-11-02 15:00", "America/New_York", "-2D", "2024-11-04 15:00-05:00", False),
         ("2024-03-11 00:00", "America/New_York", "24h", "2024-03-09 23:00-05:00", False),
+        ("2024-03-11 02:30", "America/New_York", "D", "2024-03-10 01:30-05:00", False),
+        ("2024-03-11 02:30", ZoneInfo("America/New_York"), "D", "2024-03-10 01:30-05:00", False),
+        ("2024-11-04 01:30", "America/New_York", "D", "2024-11-03 01:30-05:00", False),
     ],
-    ids=["spring", "inferred-fall", "descending-two-days", "elapsed"],
+    ids=["spring", "inferred-fall", "descending-two-days", "elapsed", "missing-local-time", "missing-zoneinfo-time", "ambiguous-local-time"],
 )
 def test_to_price_index_baseline_across_dst(first, zone, freq, baseline, inferred):
     """The predecessor matches the return grid so alignment retains its first return."""

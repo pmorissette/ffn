@@ -1379,8 +1379,9 @@ def to_price_index(returns, start=100):
     a baseline label. Other index types raise TypeError in this case;
     they remain supported when the first row is entirely missing.
     For a timezone-aware calendar-day frequency, the baseline follows the
-    local return grid when the preceding local time is unambiguous.
-    An elapsed frequency such as ``24h`` follows its fixed-hour grid.
+    local return grid when the preceding local time exists and is unambiguous.
+    Otherwise the baseline uses elapsed days. An elapsed frequency such as
+    ``24h`` follows its fixed-hour grid.
 
     Formula is: start, start * cumprod(1+r)
     """
@@ -1409,12 +1410,14 @@ def to_price_index(returns, start=100):
             frequency = _infer_freq_str(cp.index)
         if frequency is not None:
             offset = pd.tseries.frequencies.to_offset(frequency)
-            baseline = start_index - offset
-            # Older pandas subtracts Day offsets as elapsed hours across DST.
-            if isinstance(offset, pd.offsets.Day) and start_index.tz is not None and start_index.utcoffset() != baseline.utcoffset():
+            calendar_day = isinstance(offset, pd.offsets.Day) and start_index.tz is not None
+            # Establish an elapsed fallback before attempting the local grid.
+            baseline = start_index - (pd.offsets.Hour(24 * offset.n) if calendar_day else offset)
+            if calendar_day and start_index.utcoffset() != baseline.utcoffset():
                 local = start_index.tz_localize(None) - offset
                 local_baseline = local.tz_localize(start_index.tz, ambiguous="NaT", nonexistent="NaT")
-                if pd.notna(local_baseline):
+                # Older pandas can shift nonexistent times with ZoneInfo.
+                if pd.notna(local_baseline) and local_baseline.tz_localize(None) == local:
                     baseline = local_baseline
             start_index = baseline
         elif len(cp.index) > 1:
