@@ -4,6 +4,7 @@ import os
 import random
 import warnings
 from collections import defaultdict as _defaultdict
+from datetime import timedelta
 from math import comb as _comb
 
 import matplotlib
@@ -2076,7 +2077,35 @@ def asfreq_actual(series, freq, method="ffill", how="end", normalize=False):
     that date will be used instead of the 31st.
     """
     # Resample the index itself so timezones and user labels remain untouched.
-    dates = series.index.to_series().asfreq(freq=freq, method=method, how=how, normalize=normalize)
+    index = series.index
+    dates = index.to_series()
+    if (
+        method in ("ffill", "pad")
+        and freq is not None
+        and not isinstance(freq, (timedelta, np.timedelta64))
+        and isinstance(index, pd.DatetimeIndex)
+        and len(index)
+        and index.is_monotonic_increasing
+        and index.is_unique
+    ):
+        # pandas anchors the period ends at the first timestamp's clock time, so a later
+        # close on a period's last day (intraday bars, UTC closes moving with daylight
+        # saving) would fall after its anchor. Key each day's last timestamp by its local
+        # date when the periods are whole days. Parse freq once so deprecated aliases warn once.
+        freq = pd.tseries.frequencies.to_offset(freq)
+        # A fixed interval such as 24h can cross DST at a different local clock time than D.
+        if isinstance(freq, pd.offsets.Day) or not isinstance(freq, pd.offsets.Tick):
+            try:
+                days = (index.tz_localize(None) if index.tz is not None else index).normalize()
+                period_end = days[0] + freq
+                use_days = days.is_monotonic_increasing and period_end == period_end.normalize()
+            except (ValueError, OverflowError):
+                # The calendar conversion can overflow near the timestamp bounds.
+                use_days = False
+            if use_days:
+                last = ~days.duplicated(keep="last")
+                dates = pd.Series(index[last], index=days[last])
+    dates = dates.asfreq(freq=freq, method=method, how=how, normalize=normalize)
     return series.loc[dates.array]
 
 
