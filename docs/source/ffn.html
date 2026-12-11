@@ -586,8 +586,9 @@ is greater than zero, or <code class="docutils literal notranslate"><span class=
 </p>
 </dd>
 <dt class="field-odd">Raises<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>* ValueError</strong> – If nperiods cannot be inferred and is needed to deannualize
-    the trial Sharpe ratios or to convert a non-zero scalar risk-free rate.
+<dd class="field-odd"><p><strong>* ValueError</strong> – If annualized trial Sharpe ratios lack a finite, positive
+    nperiods, or a non-zero scalar risk-free rate requires a frequency
+    that cannot be inferred.
     Supply nperiods explicitly, or pass per-period trial Sharpe ratios
     with annualized_trials=False and no scalar risk-free rate.</p>
 </dd>

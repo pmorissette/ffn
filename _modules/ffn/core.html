@@ -4268,14 +4268,18 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">          is greater than zero, or ``NaN`` when the statistic is undefined.</span>
 
 <span class="sd">    Raises:</span>
-<span class="sd">        * ValueError: If nperiods cannot be inferred and is needed to deannualize</span>
-<span class="sd">            the trial Sharpe ratios or to convert a non-zero scalar risk-free rate.</span>
+<span class="sd">        * ValueError: If annualized trial Sharpe ratios lack a finite, positive</span>
+<span class="sd">            nperiods, or a non-zero scalar risk-free rate requires a frequency</span>
+<span class="sd">            that cannot be inferred.</span>
 <span class="sd">            Supply nperiods explicitly, or pass per-period trial Sharpe ratios</span>
 <span class="sd">            with annualized_trials=False and no scalar risk-free rate.</span>
 
 <span class="sd">    """</span>
     <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
         <span class="n">nperiods</span> <span class="o">=</span> <span class="n">infer_nperiods</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">annualized_trials</span> <span class="ow">and</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="p">(</span><span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">nperiods</span><span class="p">)</span> <span class="ow">or</span> <span class="n">nperiods</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"nperiods must be finite and positive for annualized trial Sharpe ratios. Set annualized_trials=False for per-period trial Sharpe ratios."</span><span class="p">)</span>
 
     <span class="c1"># Work in per-period terms; annualization cancels in the ratio below</span>
     <span class="n">sr</span> <span class="o">=</span> <span class="n">calc_sharpe</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">rf</span><span class="o">=</span><span class="n">rf</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="n">nperiods</span><span class="p">,</span> <span class="n">annualize</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
