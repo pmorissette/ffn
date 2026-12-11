@@ -1378,6 +1378,10 @@ def to_price_index(returns, start=100):
     Prepending ``start`` requires a DatetimeIndex or RangeIndex to derive
     a baseline label. Other index types raise TypeError in this case;
     they remain supported when the first row is entirely missing.
+    For a timezone-aware calendar-day frequency, the baseline follows the
+    local return grid when the preceding local time exists and is unambiguous.
+    Otherwise the baseline uses elapsed days. An elapsed frequency such as
+    ``24h`` follows its fixed-hour grid.
 
     Formula is: start, start * cumprod(1+r)
     """
@@ -1405,7 +1409,17 @@ def to_price_index(returns, start=100):
         if frequency is None and len(cp.index) >= 3:
             frequency = _infer_freq_str(cp.index)
         if frequency is not None:
-            start_index -= pd.tseries.frequencies.to_offset(frequency)
+            offset = pd.tseries.frequencies.to_offset(frequency)
+            calendar_day = isinstance(offset, pd.offsets.Day) and start_index.tz is not None
+            # Establish an elapsed fallback before attempting the local grid.
+            baseline = start_index - (pd.offsets.Hour(24 * offset.n) if calendar_day else offset)
+            if calendar_day and start_index.utcoffset() != baseline.utcoffset():
+                local = start_index.tz_localize(None) - offset
+                local_baseline = local.tz_localize(start_index.tz, ambiguous="NaT", nonexistent="NaT")
+                # Older pandas can shift nonexistent times with ZoneInfo.
+                if pd.notna(local_baseline) and local_baseline.tz_localize(None) == local:
+                    baseline = local_baseline
+            start_index = baseline
         elif len(cp.index) > 1:
             start_index -= cp.index[1] - cp.index[0]
         else:
