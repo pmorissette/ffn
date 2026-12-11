@@ -767,6 +767,31 @@ def test_to_price_index_supported_baselines_preserve_first_return(index, baselin
             pd.testing.assert_series_equal(returns, original)
 
 
+@mark.parametrize(
+    "first, zone, freq, baseline, inferred",
+    [
+        ("2024-03-11 00:00", "America/New_York", "D", "2024-03-10 00:00-05:00", False),
+        ("2024-10-27 09:30", "Europe/London", "D", "2024-10-26 09:30+01:00", True),
+        ("2024-11-02 15:00", "America/New_York", "-2D", "2024-11-04 15:00-05:00", False),
+        ("2024-03-11 00:00", "America/New_York", "24h", "2024-03-09 23:00-05:00", False),
+    ],
+    ids=["spring", "inferred-fall", "descending-two-days", "elapsed"],
+)
+def test_to_price_index_baseline_across_dst(first, zone, freq, baseline, inferred):
+    """The predecessor matches the return grid so alignment retains its first return."""
+    index = pd.date_range(first, periods=4, freq=freq, tz=zone)
+    if inferred:
+        index = pd.DatetimeIndex(list(index))
+    returns = pd.Series([0.10, -0.05, 0.0, 0.02], index=index, name="asset")
+    grid = index.insert(0, pd.Timestamp(baseline).tz_convert(zone))
+
+    prices = returns.to_price_index()
+
+    pd.testing.assert_index_equal(prices.index, grid)
+    np.testing.assert_allclose(prices, [100.0, 110.0, 104.5, 104.5, 106.59])
+    np.testing.assert_allclose(prices.reindex(grid).to_returns().iloc[1:], returns, atol=1e-12)
+
+
 def test_rebase(df):
     data = df
     actual = data.rebase()
