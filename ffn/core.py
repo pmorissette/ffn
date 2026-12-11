@@ -2076,7 +2076,20 @@ def asfreq_actual(series, freq, method="ffill", how="end", normalize=False):
     that date will be used instead of the 31st.
     """
     # Resample the index itself so timezones and user labels remain untouched.
-    dates = series.index.to_series().asfreq(freq=freq, method=method, how=how, normalize=normalize)
+    index = series.index
+    dates = index.to_series()
+    if method in ("ffill", "pad") and freq is not None and isinstance(index, pd.DatetimeIndex) and len(index) and index.is_monotonic_increasing and index.is_unique:
+        # pandas anchors the period ends at the first timestamp's clock time, so a later
+        # close on a period's last day (intraday bars, UTC closes moving with daylight
+        # saving) would fall after its anchor. Key each day's last timestamp by its local
+        # date when the periods are whole days. Parse freq once so deprecated aliases warn once.
+        freq = pd.tseries.frequencies.to_offset(freq)
+        days = (index.tz_localize(None) if index.tz is not None else index).normalize()
+        period_end = days[0] + freq
+        if period_end == period_end.normalize():
+            last = ~days.duplicated(keep="last")
+            dates = pd.Series(index[last], index=days[last])
+    dates = dates.asfreq(freq=freq, method=method, how=how, normalize=normalize)
     return series.loc[dates.array]
 
 
