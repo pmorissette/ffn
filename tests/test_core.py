@@ -8177,3 +8177,11 @@ def test_group_chart_frequency_label_matches_sample(freq, stride, title, expecte
         pd.testing.assert_series_equal(prices, before)
     finally:
         plt.close("all")
+
+
+@mark.parametrize("dtype", ["Int64", "Float64"])
+def test_rescale_nullable_missing_slice(dtype):
+    frame = pd.DataFrame({"missing": [None, None, None], "prices": [2, None, 6]}, dtype=dtype)
+    expected = pd.DataFrame({"missing": [np.nan] * 3, "prices": [-1.0, np.nan, 1.0]})
+    pd.testing.assert_frame_equal(frame.rescale(min=-1, max=1), expected)
+    pd.testing.assert_series_equal(frame["missing"].rescale(), expected["missing"])

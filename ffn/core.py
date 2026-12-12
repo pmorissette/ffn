@@ -3076,6 +3076,10 @@ def rescale(x, min=0.0, max=1.0, axis=0):
     """
 
     def innerfn(x, min, max):
+        # Nullable numeric reductions return pd.NA for an entirely missing slice.
+        if isinstance(x.dtype, pd.api.extensions.ExtensionDtype) and pd.api.types.is_numeric_dtype(x.dtype):
+            if not x.count():
+                return pd.Series(np.nan, index=x.index, name=x.name)
         return pd.Series(np.interp(x, [np.min(x), np.max(x)], [min, max]), index=x.index, name=x.name)
 
     if isinstance(x, pd.DataFrame):
