@@ -76,6 +76,30 @@ def test_sharpe_preserves_quiet_dispersion():
         assert actual == expected
 
 
+@pytest.mark.parametrize("calculate", [ffn.calc_sharpe, ffn.calc_sortino_ratio])
+@pytest.mark.parametrize("rf", [0.0, 0.01])
+@pytest.mark.parametrize("as_frame", [False, True])
+def test_half_precision_returns_preserve_small_losses(calculate, rf, as_frame):
+    # Each move fits in float16, but the squared loss rounds to zero.
+    moves = np.array([-1, 2, 0, 1]) * 2.0**-13
+    returns = pd.Series(moves, dtype="float16", name="asset")
+    if as_frame:
+        returns = pd.concat([returns, pd.Series(-moves, name="asset")], axis=1)
+    original = returns.copy()
+
+    excess = returns.astype(float) - ((1 + rf) ** (1 / 252) - 1)
+    risk = excess.std(ddof=1) if calculate is ffn.calc_sharpe else np.sqrt((excess.clip(upper=0) ** 2).mean())
+    expected = excess.mean() / risk
+    actual = calculate(returns, rf=rf, nperiods=252, annualize=False)
+
+    if as_frame:
+        pd.testing.assert_series_equal(actual, expected)
+        pd.testing.assert_frame_equal(returns, original)
+    else:
+        assert actual == pytest.approx(expected)
+        pd.testing.assert_series_equal(returns, original)
+
+
 @pytest.mark.parametrize("dtype", ["int8", "int16", "int32", "int64", "Int8", "Int16", "Int32", "Int64"])
 @pytest.mark.parametrize("as_frame", [False, True])
 def test_sharpe_integer_dispersion_does_not_overflow(dtype, as_frame):

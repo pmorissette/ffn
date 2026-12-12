@@ -3352,7 +3352,8 @@ def to_excess_returns(returns, rf, nperiods=None):
     Given a series of returns, it will return the excess returns over rf.
 
     A Series risk-free return is aligned to the return index. For DataFrame
-    returns, it is subtracted from every column by date.
+    returns, it is subtracted from every column by date. Float16 returns
+    are promoted to float64 before subtraction to preserve small excess returns.
 
     Args:
         * returns (Series, DataFrame): Returns
@@ -3374,6 +3375,8 @@ def to_excess_returns(returns, rf, nperiods=None):
     else:
         _rf = rf
 
+    # Small float16 moves can lose the rate adjustment or square to zero in risk ratios.
+    returns = _widen_float_returns(returns, _volatility_dtype)
     if isinstance(_rf, pd.Series):
         return _diff_returns(returns, _rf)
 
