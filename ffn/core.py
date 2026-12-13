@@ -295,6 +295,10 @@ class PerformanceStats:
 
     def _calculate(self, obj):
         # default values
+        # Infer each date range afresh: a range without an inferable frequency uses the
+        # default factor, not one inferred for a range selected earlier.
+        if self._annualization_factor_override is None:
+            self.annualization_factor = TRADING_DAYS_PER_YEAR
         self.daily_mean = np.nan
         self.daily_vol = np.nan
         self.daily_sharpe = np.nan

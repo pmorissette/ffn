@@ -6755,6 +6755,34 @@ def test_performance_stats_date_range_reset_uses_observed_endpoints():
     assert stats.total_return == 110.0 / 100.0 - 1
 
 
+def test_performance_stats_date_range_infers_annualization_factor_per_range():
+    """A range without an inferable frequency does not reuse an earlier range's factor."""
+    weekly = pd.date_range("2024-01-05", periods=4, freq="W-FRI")
+    # A missing weekday, as on a market holiday, leaves no inferable frequency.
+    daily = pd.bdate_range("2024-02-12", "2024-02-23").drop(pd.Timestamp("2024-02-19"))
+    prices = pd.Series(
+        [100.0, 102.0, 101.0, 104.0, 105.0, 103.0, 106.0, 104.0, 107.0, 108.0, 106.0, 109.0, 110.0],
+        index=weekly.append(daily),
+        name="asset",
+    )
+    original = ffn.PerformanceStats(prices)
+    stats = ffn.PerformanceStats(prices)
+
+    stats.set_date_range(weekly[0], weekly[-1])
+    assert stats.annualization_factor == 52
+    stats.set_date_range(daily[0], daily[-1])
+
+    returns = prices.loc[daily[0] :].pct_change().dropna()
+    assert stats.daily_vol == approx(returns.std(ddof=1) * np.sqrt(252))
+    assert stats.daily_mean == approx(returns.mean() * 252)
+    assert stats.annualization_factor == 252
+    pd.testing.assert_series_equal(stats.stats, ffn.PerformanceStats(prices.loc[daily[0] :]).stats)
+
+    stats.set_date_range()
+    assert stats.annualization_factor == original.annualization_factor
+    pd.testing.assert_series_equal(stats.stats, original.stats)
+
+
 @fixture(params=["aware-prices", "aware-riskfree", "nonnumeric", "index"])
 def rejected_range_inputs(request):
     """A sparse report skips RF ratios; its first two daily prices reach rejection."""
