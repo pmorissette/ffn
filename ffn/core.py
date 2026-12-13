@@ -201,8 +201,8 @@ class PerformanceStats:
 
     Attributes:
         * name: Name, derived from price series name
-        * return_table (DataFrame): A table of monthly returns with
-            YTD figures as well.
+        * return_table (DataFrame): Monthly returns and price-based YTD returns.
+            Missing monthly returns within the reporting range are NaN.
         * lookback_returns (Series): Returns for different
             lookback periods (1m, 3m, 6m, ytd...)
         * stats (Series): A series that contains all the stats
@@ -465,6 +465,9 @@ class PerformanceStats:
         if len(mr) < 2:
             return
 
+        # Use the same annual endpoints for the return table and yearly statistics.
+        yr = yp.to_returns()
+
         # Calendar bins belong to the asset's timezone, not the RF series' storage timezone.
         # Keep self.rf unchanged for callers and rebuilds; convert before selecting endpoints.
         periodic_rf = self.rf
@@ -500,32 +503,22 @@ class PerformanceStats:
             # Preserve NumPy scalar precision when populating the return table.
             for idx, value in zip(mr.index, mr.array):
                 if idx.year not in self.return_table:
-                    self.return_table[idx.year] = {
-                        1: 0,
-                        2: 0,
-                        3: 0,
-                        4: 0,
-                        5: 0,
-                        6: 0,
-                        7: 0,
-                        8: 0,
-                        9: 0,
-                        10: 0,
-                        11: 0,
-                        12: 0,
-                    }
-                if not pd.isna(value):
-                    self.return_table[idx.year][idx.month] = value
+                    # Keep zero padding only for months outside the reporting range.
+                    self.return_table[idx.year] = dict.fromkeys(range(1, 13), 0)
+                self.return_table[idx.year][idx.month] = np.nan if pd.isna(value) else value
             # add first month
             fidx = mr.index[0]
             try:
                 self.return_table[fidx.year][fidx.month] = float(mp.iloc[0]) / dp.iloc[0] - 1
             except ZeroDivisionError:
                 self.return_table[fidx.year][fidx.month] = 0
-            # calculate the YTD values
-            for idx in self.return_table:
-                arr = np.array(list(self.return_table[idx].values()))
-                self.return_table[idx][13] = np.prod(arr + 1) - 1
+
+            # Compounding known months drops price changes across gaps. For the first
+            # year and years after an empty year, use calc_ytd's daily baseline.
+            for i, (idx, value) in enumerate(zip(yr.index, yr.array)):
+                if pd.isna(value) and pd.notna(yp.iloc[i]):
+                    value = calc_ytd(dp.loc[:idx], yp.iloc[: i + 1])
+                self.return_table[idx.year][13] = np.nan if pd.isna(value) else value
 
         # The 3m, 6m and monthly-moment gates guard only their own statistics; the
         # yearly block that follows applies its own length gates.
@@ -548,7 +541,6 @@ class PerformanceStats:
 
         # Will calculate yearly figures only if the input data has at least yearly frequency or higher (e.g monthly)
         # Rather < 367 days than <= 366 days in case of data taken at different hours of the days
-        yr = yp.to_returns()
         if typical_period < pd.Timedelta("367 days"):
             self.yearly_returns = yr
 
