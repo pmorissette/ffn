@@ -86,7 +86,8 @@ def test_return_table_preserves_complete_year_precision(dtype):
     monthly_prices = prices.iloc[1:].to_numpy(dtype=dtype.lower())
     monthly_returns = monthly_prices / prices.iloc[:-1].to_numpy(dtype=dtype.lower()) - 1
     monthly_returns = np.array([float(prices.iloc[1]) / prices.iloc[0] - 1, *monthly_returns[1:]])
-    expected_values = np.append(monthly_returns, np.prod(1 + monthly_returns) - 1)
+    ytd_return = prices.iloc[-1] / prices.iloc[0] - 1
+    expected_values = np.append(monthly_returns, ytd_return)
     expected = pd.DataFrame([expected_values], index=[2023], columns=stats.return_table.columns)
     pd.testing.assert_frame_equal(stats.return_table, expected, check_exact=True)
 
