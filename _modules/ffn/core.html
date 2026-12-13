@@ -647,8 +647,8 @@ window.runMermaid = runMermaid;</script>
 
 <span class="sd">    Attributes:</span>
 <span class="sd">        * name: Name, derived from price series name</span>
-<span class="sd">        * return_table (DataFrame): A table of monthly returns with</span>
-<span class="sd">            YTD figures as well.</span>
+<span class="sd">        * return_table (DataFrame): Monthly returns and price-based YTD returns.</span>
+<span class="sd">            Missing monthly returns within the reporting range are NaN.</span>
 <span class="sd">        * lookback_returns (Series): Returns for different</span>
 <span class="sd">            lookback periods (1m, 3m, 6m, ytd...)</span>
 <span class="sd">        * stats (Series): A series that contains all the stats</span>
@@ -914,6 +914,9 @@ window.runMermaid = runMermaid;</script>
         <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">mr</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">2</span><span class="p">:</span>
             <span class="k">return</span>
 
+        <span class="c1"># Use the same annual endpoints for the return table and yearly statistics.</span>
+        <span class="n">yr</span> <span class="o">=</span> <span class="n">yp</span><span class="o">.</span><span class="n">to_returns</span><span class="p">()</span>
+
         <span class="c1"># Calendar bins belong to the asset's timezone, not the RF series' storage timezone.</span>
         <span class="c1"># Keep self.rf unchanged for callers and rebuilds; convert before selecting endpoints.</span>
         <span class="n">periodic_rf</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">rf</span>
@@ -949,32 +952,22 @@ window.runMermaid = runMermaid;</script>
             <span class="c1"># Preserve NumPy scalar precision when populating the return table.</span>
             <span class="k">for</span> <span class="n">idx</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">mr</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="n">mr</span><span class="o">.</span><span class="n">array</span><span class="p">):</span>
                 <span class="k">if</span> <span class="n">idx</span><span class="o">.</span><span class="n">year</span> <span class="ow">not</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">return_table</span><span class="p">:</span>
-                    <span class="bp">self</span><span class="o">.</span><span class="n">return_table</span><span class="p">[</span><span class="n">idx</span><span class="o">.</span><span class="n">year</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span>
-                        <span class="mi">1</span><span class="p">:</span> <span class="mi">0</span><span class="p">,</span>
-                        <span class="mi">2</span><span class="p">:</span> <span class="mi">0</span><span class="p">,</span>
-                        <span class="mi">3</span><span class="p">:</span> <span class="mi">0</span><span class="p">,</span>
-                        <span class="mi">4</span><span class="p">:</span> <span class="mi">0</span><span class="p">,</span>
-                        <span class="mi">5</span><span class="p">:</span> <span class="mi">0</span><span class="p">,</span>
-                        <span class="mi">6</span><span class="p">:</span> <span class="mi">0</span><span class="p">,</span>
-                        <span class="mi">7</span><span class="p">:</span> <span class="mi">0</span><span class="p">,</span>
-                        <span class="mi">8</span><span class="p">:</span> <span class="mi">0</span><span class="p">,</span>
-                        <span class="mi">9</span><span class="p">:</span> <span class="mi">0</span><span class="p">,</span>
-                        <span class="mi">10</span><span class="p">:</span> <span class="mi">0</span><span class="p">,</span>
-                        <span class="mi">11</span><span class="p">:</span> <span class="mi">0</span><span class="p">,</span>
-                        <span class="mi">12</span><span class="p">:</span> <span class="mi">0</span><span class="p">,</span>
-                    <span class="p">}</span>
-                <span class="k">if</span> <span class="ow">not</span> <span class="n">pd</span><span class="o">.</span><span class="n">isna</span><span class="p">(</span><span class="n">value</span><span class="p">):</span>
-                    <span class="bp">self</span><span class="o">.</span><span class="n">return_table</span><span class="p">[</span><span class="n">idx</span><span class="o">.</span><span class="n">year</span><span class="p">][</span><span class="n">idx</span><span class="o">.</span><span class="n">month</span><span class="p">]</span> <span class="o">=</span> <span class="n">value</span>
+                    <span class="c1"># Keep zero padding only for months outside the reporting range.</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">return_table</span><span class="p">[</span><span class="n">idx</span><span class="o">.</span><span class="n">year</span><span class="p">]</span> <span class="o">=</span> <span class="nb">dict</span><span class="o">.</span><span class="n">fromkeys</span><span class="p">(</span><span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">13</span><span class="p">),</span> <span class="mi">0</span><span class="p">)</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">return_table</span><span class="p">[</span><span class="n">idx</span><span class="o">.</span><span class="n">year</span><span class="p">][</span><span class="n">idx</span><span class="o">.</span><span class="n">month</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span> <span class="k">if</span> <span class="n">pd</span><span class="o">.</span><span class="n">isna</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="k">else</span> <span class="n">value</span>
             <span class="c1"># add first month</span>
             <span class="n">fidx</span> <span class="o">=</span> <span class="n">mr</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
             <span class="k">try</span><span class="p">:</span>
                 <span class="bp">self</span><span class="o">.</span><span class="n">return_table</span><span class="p">[</span><span class="n">fidx</span><span class="o">.</span><span class="n">year</span><span class="p">][</span><span class="n">fidx</span><span class="o">.</span><span class="n">month</span><span class="p">]</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">mp</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span> <span class="o">/</span> <span class="n">dp</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">-</span> <span class="mi">1</span>
             <span class="k">except</span> <span class="ne">ZeroDivisionError</span><span class="p">:</span>
                 <span class="bp">self</span><span class="o">.</span><span class="n">return_table</span><span class="p">[</span><span class="n">fidx</span><span class="o">.</span><span class="n">year</span><span class="p">][</span><span class="n">fidx</span><span class="o">.</span><span class="n">month</span><span class="p">]</span> <span class="o">=</span> <span class="mi">0</span>
-            <span class="c1"># calculate the YTD values</span>
-            <span class="k">for</span> <span class="n">idx</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">return_table</span><span class="p">:</span>
-                <span class="n">arr</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="nb">list</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">return_table</span><span class="p">[</span><span class="n">idx</span><span class="p">]</span><span class="o">.</span><span class="n">values</span><span class="p">()))</span>
-                <span class="bp">self</span><span class="o">.</span><span class="n">return_table</span><span class="p">[</span><span class="n">idx</span><span class="p">][</span><span class="mi">13</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">prod</span><span class="p">(</span><span class="n">arr</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span>
+
+            <span class="c1"># Compounding known months drops price changes across gaps. For the first</span>
+            <span class="c1"># year and years after an empty year, use calc_ytd's daily baseline.</span>
+            <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="p">(</span><span class="n">idx</span><span class="p">,</span> <span class="n">value</span><span class="p">)</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="nb">zip</span><span class="p">(</span><span class="n">yr</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="n">yr</span><span class="o">.</span><span class="n">array</span><span class="p">)):</span>
+                <span class="k">if</span> <span class="n">pd</span><span class="o">.</span><span class="n">isna</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="ow">and</span> <span class="n">pd</span><span class="o">.</span><span class="n">notna</span><span class="p">(</span><span class="n">yp</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="n">i</span><span class="p">]):</span>
+                    <span class="n">value</span> <span class="o">=</span> <span class="n">calc_ytd</span><span class="p">(</span><span class="n">dp</span><span class="o">.</span><span class="n">loc</span><span class="p">[:</span><span class="n">idx</span><span class="p">],</span> <span class="n">yp</span><span class="o">.</span><span class="n">iloc</span><span class="p">[:</span> <span class="n">i</span> <span class="o">+</span> <span class="mi">1</span><span class="p">])</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">return_table</span><span class="p">[</span><span class="n">idx</span><span class="o">.</span><span class="n">year</span><span class="p">][</span><span class="mi">13</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span> <span class="k">if</span> <span class="n">pd</span><span class="o">.</span><span class="n">isna</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="k">else</span> <span class="n">value</span>
 
         <span class="c1"># The 3m, 6m and monthly-moment gates guard only their own statistics; the</span>
         <span class="c1"># yearly block that follows applies its own length gates.</span>
@@ -997,7 +990,6 @@ window.runMermaid = runMermaid;</script>
 
         <span class="c1"># Will calculate yearly figures only if the input data has at least yearly frequency or higher (e.g monthly)</span>
         <span class="c1"># Rather &lt; 367 days than &lt;= 366 days in case of data taken at different hours of the days</span>
-        <span class="n">yr</span> <span class="o">=</span> <span class="n">yp</span><span class="o">.</span><span class="n">to_returns</span><span class="p">()</span>
         <span class="k">if</span> <span class="n">typical_period</span> <span class="o">&lt;</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timedelta</span><span class="p">(</span><span class="s2">"367 days"</span><span class="p">):</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">yearly_returns</span> <span class="o">=</span> <span class="n">yr</span>
 
