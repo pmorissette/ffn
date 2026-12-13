@@ -450,6 +450,7 @@ window.runMermaid = runMermaid;</script>
 <span class="kn">from</span><span class="w"> </span><span class="nn">collections</span><span class="w"> </span><span class="kn">import</span> <span class="n">defaultdict</span> <span class="k">as</span> <span class="n">_defaultdict</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">datetime</span><span class="w"> </span><span class="kn">import</span> <span class="n">timedelta</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">comb</span> <span class="k">as</span> <span class="n">_comb</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">zoneinfo</span><span class="w"> </span><span class="kn">import</span> <span class="n">ZoneInfo</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">matplotlib</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -577,17 +578,50 @@ window.runMermaid = runMermaid;</script>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"prices index must be monotonic increasing"</span><span class="p">)</span>
 
 
-<span class="k">def</span><span class="w"> </span><span class="nf">_resolve_date_bound</span><span class="p">(</span><span class="n">bound</span><span class="p">,</span> <span class="n">default</span><span class="p">,</span> <span class="n">index</span><span class="p">):</span>
-<span class="w">    </span><span class="sd">"""Parse a date-range bound and align it to any timezone on ``index``."""</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_resolve_date_bound</span><span class="p">(</span><span class="n">bound</span><span class="p">,</span> <span class="n">default</span><span class="p">,</span> <span class="n">index</span><span class="p">,</span> <span class="n">period_end</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Parse a date-range bound and align it to any timezone on ``index``.</span>
+
+<span class="sd">    With ``period_end``, a string without a UTC offset resolves to the end of the period it</span>
+<span class="sd">    names, as in pandas string slicing: ``"2022"`` ends with 2022 and ``"2022-03-30"`` ends</span>
+<span class="sd">    with that day, including prices stamped later in the day.</span>
+<span class="sd">    """</span>
     <span class="k">if</span> <span class="n">bound</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
         <span class="k">return</span> <span class="n">default</span>
     <span class="n">resolved</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">to_datetime</span><span class="p">(</span><span class="n">bound</span><span class="p">)</span>
+    <span class="n">calendar_end</span> <span class="o">=</span> <span class="kc">False</span>
+    <span class="n">matched_period</span> <span class="o">=</span> <span class="kc">False</span>
+    <span class="k">if</span> <span class="n">period_end</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">bound</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">resolved</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timestamp</span><span class="p">)</span> <span class="ow">and</span> <span class="n">resolved</span><span class="o">.</span><span class="n">tzinfo</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">period</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Period</span><span class="p">(</span><span class="n">bound</span><span class="p">)</span>
+            <span class="c1"># Time-only strings use different default dates in the two parsers.</span>
+            <span class="n">matched_period</span> <span class="o">=</span> <span class="n">period</span><span class="o">.</span><span class="n">start_time</span> <span class="o">==</span> <span class="n">resolved</span>
+        <span class="k">except</span> <span class="ne">ValueError</span><span class="p">:</span>
+            <span class="c1"># Keep an instant such as "today", which names no period.</span>
+            <span class="k">pass</span>
+    <span class="k">if</span> <span class="n">matched_period</span><span class="p">:</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">resolved</span> <span class="o">=</span> <span class="n">period</span><span class="o">.</span><span class="n">end_time</span>
+        <span class="k">except</span> <span class="n">pd</span><span class="o">.</span><span class="n">errors</span><span class="o">.</span><span class="n">OutOfBoundsDatetime</span><span class="p">:</span>
+            <span class="c1"># A period with a representable start can run past the timestamp limit.</span>
+            <span class="k">return</span> <span class="n">default</span>
+        <span class="n">calendar_end</span> <span class="o">=</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">period</span><span class="o">.</span><span class="n">freq</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">offsets</span><span class="o">.</span><span class="n">Day</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">period</span><span class="o">.</span><span class="n">freq</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">offsets</span><span class="o">.</span><span class="n">Tick</span><span class="p">)</span>
     <span class="n">index_tz</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">index</span><span class="p">,</span> <span class="s2">"tz"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
     <span class="k">if</span> <span class="n">index_tz</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">resolved</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timestamp</span><span class="p">):</span>
-        <span class="k">if</span> <span class="n">resolved</span><span class="o">.</span><span class="n">tzinfo</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-            <span class="n">resolved</span> <span class="o">=</span> <span class="n">resolved</span><span class="o">.</span><span class="n">tz_localize</span><span class="p">(</span><span class="n">index_tz</span><span class="p">)</span>
-        <span class="k">else</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">resolved</span><span class="o">.</span><span class="n">tzinfo</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">resolved</span> <span class="o">=</span> <span class="n">resolved</span><span class="o">.</span><span class="n">tz_convert</span><span class="p">(</span><span class="n">index_tz</span><span class="p">)</span>
+        <span class="k">elif</span> <span class="n">calendar_end</span><span class="p">:</span>
+            <span class="c1"># pandas 1.5 honors ambiguous and nonexistent only when ZoneInfo is passed by name.</span>
+            <span class="n">zone</span> <span class="o">=</span> <span class="n">index_tz</span><span class="o">.</span><span class="n">key</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">index_tz</span><span class="p">,</span> <span class="n">ZoneInfo</span><span class="p">)</span> <span class="ow">and</span> <span class="n">index_tz</span><span class="o">.</span><span class="n">key</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">index_tz</span>
+            <span class="n">resolved</span> <span class="o">=</span> <span class="n">resolved</span><span class="o">.</span><span class="n">tz_localize</span><span class="p">(</span><span class="n">zone</span><span class="p">,</span> <span class="n">ambiguous</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">nonexistent</span><span class="o">=</span><span class="s2">"shift_backward"</span><span class="p">)</span><span class="o">.</span><span class="n">tz_convert</span><span class="p">(</span><span class="n">index_tz</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">resolved</span> <span class="o">=</span> <span class="n">resolved</span><span class="o">.</span><span class="n">tz_localize</span><span class="p">(</span><span class="n">index_tz</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">matched_period</span> <span class="ow">and</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">index</span><span class="p">,</span> <span class="s2">"unit"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span> <span class="o">==</span> <span class="s2">"ns"</span> <span class="ow">and</span> <span class="n">resolved</span><span class="o">.</span><span class="n">unit</span> <span class="o">==</span> <span class="s2">"us"</span><span class="p">:</span>
+        <span class="c1"># pandas 3 reports calendar period ends at microsecond precision.</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">resolved</span> <span class="o">+=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timedelta</span><span class="p">(</span><span class="n">nanoseconds</span><span class="o">=</span><span class="mi">999</span><span class="p">)</span>
+        <span class="k">except</span> <span class="n">pd</span><span class="o">.</span><span class="n">errors</span><span class="o">.</span><span class="n">OutOfBoundsDatetime</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">resolved</span> <span class="o">&gt;</span> <span class="n">default</span><span class="p">:</span>
+                <span class="k">return</span> <span class="n">default</span>
     <span class="k">return</span> <span class="n">resolved</span>
 
 
@@ -1071,14 +1105,15 @@ window.runMermaid = runMermaid;</script>
 
 <span class="sd">        Args:</span>
 <span class="sd">            * start (date): start date</span>
-<span class="sd">            * end (end): end date</span>
+<span class="sd">            * end (date): end date. A string such as ``"2022"`` or ``"2022-03-30"``</span>
+<span class="sd">                includes the whole year or day it names, as pandas string slicing does.</span>
 
 <span class="sd">        Raises:</span>
 <span class="sd">            * ValueError: If the selected range has no usable price.</span>
 
 <span class="sd">        """</span>
         <span class="n">start</span> <span class="o">=</span> <span class="n">_resolve_date_bound</span><span class="p">(</span><span class="n">start</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_start</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">prices</span><span class="o">.</span><span class="n">index</span><span class="p">)</span>
-        <span class="n">end</span> <span class="o">=</span> <span class="n">_resolve_date_bound</span><span class="p">(</span><span class="n">end</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_end</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">prices</span><span class="o">.</span><span class="n">index</span><span class="p">)</span>
+        <span class="n">end</span> <span class="o">=</span> <span class="n">_resolve_date_bound</span><span class="p">(</span><span class="n">end</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_end</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">prices</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="n">period_end</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
         <span class="n">prices</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">prices</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">start</span><span class="p">:</span><span class="n">end</span><span class="p">]</span>
         <span class="k">if</span> <span class="n">prices</span><span class="o">.</span><span class="n">dropna</span><span class="p">()</span><span class="o">.</span><span class="n">empty</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"The selected date range contains no usable data."</span><span class="p">)</span>
@@ -1544,13 +1579,14 @@ window.runMermaid = runMermaid;</script>
 
 <span class="sd">        Args:</span>
 <span class="sd">            * start (date): start date</span>
-<span class="sd">            * end (end): end date</span>
+<span class="sd">            * end (date): end date. A string such as ``"2022"`` or ``"2022-03-30"``</span>
+<span class="sd">                includes the whole year or day it names, as pandas string slicing does.</span>
 
 <span class="sd">        Raises:</span>
 <span class="sd">            * ValueError: If any series has no usable price in the selected range.</span>
 <span class="sd">        """</span>
         <span class="n">start</span> <span class="o">=</span> <span class="n">_resolve_date_bound</span><span class="p">(</span><span class="n">start</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_start</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_prices_full</span><span class="o">.</span><span class="n">index</span><span class="p">)</span>
-        <span class="n">end</span> <span class="o">=</span> <span class="n">_resolve_date_bound</span><span class="p">(</span><span class="n">end</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_end</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_prices_full</span><span class="o">.</span><span class="n">index</span><span class="p">)</span>
+        <span class="n">end</span> <span class="o">=</span> <span class="n">_resolve_date_bound</span><span class="p">(</span><span class="n">end</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_end</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_prices_full</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="n">period_end</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
         <span class="n">prices</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_prices</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">start</span><span class="p">:</span><span class="n">end</span><span class="p">]</span>
         <span class="n">full_prices</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_prices_full</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">start</span><span class="p">:</span><span class="n">end</span><span class="p">]</span>
         <span class="c1"># The shared calendar may be empty while every series still has usable data.</span>
