@@ -8032,6 +8032,68 @@ def test_group_charts_use_supplied_axes(kind, freq, ragged, flat_axes, statistic
     assert not plot_warnings
 
 
+def _new_york_closes_in_utc():
+    # 16:00 closes are 20:00 UTC in summer and 21:00 UTC once daylight saving ends.
+    local = pd.bdate_range("2023-09-01", "2024-02-29") + pd.Timedelta(hours=16)
+    return local.tz_localize("America/New_York").tz_convert("UTC")
+
+
+def _hourly_bars():
+    days = pd.bdate_range("2024-01-02", "2024-06-28")
+    return pd.DatetimeIndex([day + pd.Timedelta(hours=hour) for day in days for hour in range(10, 17)])
+
+
+@mark.parametrize("index", [param(_new_york_closes_in_utc(), id="utc-closes"), param(_hourly_bars(), id="hourly-bars")])
+@mark.parametrize("freq", [ffn.core._MonthEnd, "W-FRI"])
+def test_group_chart_periods_use_last_price_of_each_period(index, freq, chart_pyplot):
+    x = np.arange(len(index))
+    prices = pd.DataFrame({"A": 100 + x + np.sin(x), "B": 80 + 0.5 * x + np.cos(x / 3)}, index=index)
+    stats = prices.calc_stats()
+    # Each period ends at the last price of its last day, as each series' PerformanceStats samples it.
+    closes = prices.groupby(prices.index.normalize()).last().asfreq(freq, method="ffill")
+    returns = (closes / closes.shift(1) - 1).dropna()
+
+    np.testing.assert_array_equal(stats._get_series(freq).to_numpy(), closes.to_numpy())
+    for column in prices.columns:
+        np.testing.assert_array_equal(stats[column]._get_series(freq).to_numpy(), closes[column].to_numpy())
+
+    _, axes = chart_pyplot.subplots(2, 2)
+    stats.plot_scatter_matrix(freq=freq, ax=axes)
+    np.testing.assert_allclose(axes[1, 0].collections[0].get_offsets(), returns[["A", "B"]].to_numpy())
+
+
+@mark.parametrize("index", [param(_new_york_closes_in_utc(), id="utc-closes"), param(_hourly_bars(), id="hourly-bars")])
+@mark.parametrize(
+    "freq",
+    [
+        "bh" if ffn.core._PANDAS_TWO_TWO else "BH",
+        "24h",
+        pd.Timedelta(days=1),
+        param(pd.DateOffset(hours=24), id="elapsed-date-offset"),
+    ],
+)
+def test_group_chart_intraday_and_fixed_intervals_keep_native_alignment(index, freq):
+    x = np.arange(len(index))
+    prices = pd.DataFrame({"A": 100 + x + np.sin(x), "B": 80 + 0.5 * x + np.cos(x / 3)}, index=index)
+
+    pd.testing.assert_frame_equal(prices.calc_stats()._get_series(freq), prices.asfreq(freq, method="ffill"))
+
+
+@mark.parametrize("offset", [pd.offsets.BusinessHour, pd.offsets.CustomBusinessHour])
+def test_group_chart_preserves_overnight_business_hour_alignment(offset):
+    index = pd.date_range("2024-01-08 10:00", periods=60, freq="h")
+    prices = pd.DataFrame({"A": 100 + np.arange(len(index)), "B": 200 + 2 * np.arange(len(index))}, index=index)
+    freq = offset(start="23:00", end="02:00")
+    pd.testing.assert_frame_equal(prices.calc_stats()._get_series(freq), prices.asfreq(freq, method="ffill"))
+
+
+def test_group_chart_calendar_closes_preserve_integer_prices():
+    index = pd.bdate_range("2024-01-08", periods=15)
+    value = 2**53 + 1
+    prices = pd.DataFrame({"A": value + 2 * np.arange(len(index)), "B": value + 4 * np.arange(len(index))}, index=index)
+    pd.testing.assert_frame_equal(prices.calc_stats()._get_series("W-FRI"), prices.asfreq("W-FRI", method="ffill"), check_exact=True)
+
+
 @mark.parametrize("groups", [1, 2])
 @mark.parametrize("supplied_axes", [False, True])
 def test_group_histograms_preserve_grouped_axes(groups, supplied_axes, statistics_chart_prices, chart_pyplot):
