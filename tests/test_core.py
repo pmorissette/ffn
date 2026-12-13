@@ -4278,7 +4278,6 @@ def test_rescale_rows_preserve_metadata_sharing(surface, mutate_input):
         "infinite",
         "all-missing",
         "nullable",
-        "nullable-missing",
         "nullable-integer",
         "sparse",
         "object",
@@ -4300,9 +4299,6 @@ def test_rescale_preserves_fallback_results_warnings_and_errors(case, axis):
         data.iloc[:, :] = np.nan
     elif case in ("nullable", "object", "complex", "boolean"):
         data = data.astype({"nullable": "Float64", "object": "object", "complex": "complex128", "boolean": "bool"}[case])
-    elif case == "nullable-missing":
-        data = data.astype("Float64")
-        data.iloc[0, 1] = pd.NA
     elif case == "nullable-integer":
         data = data.astype("Int64")
     elif case == "sparse":
@@ -8181,7 +8177,10 @@ def test_group_chart_frequency_label_matches_sample(freq, stride, title, expecte
 
 @mark.parametrize("dtype", ["Int64", "Float64"])
 def test_rescale_nullable_missing_slice(dtype):
-    frame = pd.DataFrame({"missing": [None, None, None], "prices": [2, None, 6]}, dtype=dtype)
-    expected = pd.DataFrame({"missing": [np.nan] * 3, "prices": [-1.0, np.nan, 1.0]})
+    index = pd.Index(["open", "gap", "close"], name="observation")
+    frame = pd.DataFrame({"missing": [None, None, None], "prices": [2, None, 6]}, index=index, dtype=dtype)
+    expected = pd.DataFrame({"missing": [np.nan] * 3, "prices": [-1.0, np.nan, 1.0]}, index=index)
     pd.testing.assert_frame_equal(frame.rescale(min=-1, max=1), expected)
+    pd.testing.assert_frame_equal(frame.T.rescale(min=-1, max=1, axis=1), expected.T)
     pd.testing.assert_series_equal(frame["missing"].rescale(), expected["missing"])
+    pd.testing.assert_series_equal(frame["prices"].rescale(min=-1, max=1), expected["prices"])
