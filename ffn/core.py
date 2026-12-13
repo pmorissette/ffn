@@ -1346,25 +1346,31 @@ def _adjacent_price_returns(prices, *, log):
     def zero_pairs(current, previous):
         return (current.eq(0) & previous.eq(0)).to_numpy(dtype=bool, na_value=False)
 
+    def has_unmasked_nan(column):
+        dtype = column.dtype
+        # Replace masked gaps only, leaving IEEE NaNs visible to NumPy.
+        return isinstance(dtype, (pd.Float32Dtype, pd.Float64Dtype)) and np.isnan(column.to_numpy(dtype=dtype.numpy_dtype, na_value=0)).any()
+
     previous = prices.shift(1)
     ratio = prices / previous
-    nullable_float = (pd.Float32Dtype, pd.Float64Dtype)
-    # Older nullable division can leave 0/0 as an unmasked NaN.
-    if isinstance(ratio, pd.DataFrame):
-        for position, dtype in enumerate(ratio.dtypes):
-            if isinstance(dtype, nullable_float) and np.isnan(ratio.iloc[:, position].array).any():
+
+    if isinstance(prices, pd.DataFrame):
+        positions = []
+        for position, dtype in enumerate(prices.dtypes):
+            if isinstance(dtype, np.dtype):
+                if dtype.type is np.float16:
+                    positions.append(position)
+            # Older nullable division can leave 0/0 as an unmasked NaN.
+            elif has_unmasked_nan(ratio.iloc[:, position]):
                 missing = zero_pairs(prices.iloc[:, position], previous.iloc[:, position])
                 if missing.any():
                     ratio.iloc[missing, position] = pd.NA
-    elif isinstance(ratio, pd.Series) and isinstance(ratio.dtype, nullable_float) and np.isnan(ratio.array).any():
-        missing = zero_pairs(prices, previous)
-        if missing.any():
-            ratio.iloc[missing] = pd.NA
-
-    if isinstance(prices, pd.DataFrame):
-        positions = np.flatnonzero([is_half(dtype) for dtype in prices.dtypes])
-        selection = (slice(None), positions) if positions.size else None
+        selection = (slice(None), positions) if positions else None
     else:
+        if isinstance(ratio, pd.Series) and has_unmasked_nan(ratio):
+            missing = zero_pairs(prices, previous)
+            if missing.any():
+                ratio.iloc[missing] = pd.NA
         selection = slice(None) if isinstance(prices, pd.Series) and is_half(prices.dtype) else None
     if selection is None or len(prices) < 2:
         return finish(ratio)
