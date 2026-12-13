@@ -1263,7 +1263,8 @@ on the result (since the drawdown series is negative)</p>
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">to_excess_returns</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">rf</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">nperiods</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#to_excess_returns"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.to_excess_returns" title="Link to this definition">¶</a></dt>
 <dd><p>Given a series of returns, it will return the excess returns over rf.</p>
 <p>A Series risk-free return is aligned to the return index. For DataFrame
-returns, it is subtracted from every column by date.</p>
+returns, it is subtracted from every column by date. Float16 returns
+are promoted to float64 before subtraction to preserve small excess returns.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">

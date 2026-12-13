@@ -3979,7 +3979,8 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    Given a series of returns, it will return the excess returns over rf.</span>
 
 <span class="sd">    A Series risk-free return is aligned to the return index. For DataFrame</span>
-<span class="sd">    returns, it is subtracted from every column by date.</span>
+<span class="sd">    returns, it is subtracted from every column by date. Float16 returns</span>
+<span class="sd">    are promoted to float64 before subtraction to preserve small excess returns.</span>
 
 <span class="sd">    Args:</span>
 <span class="sd">        * returns (Series, DataFrame): Returns</span>
@@ -4001,6 +4002,8 @@ window.runMermaid = runMermaid;</script>
     <span class="k">else</span><span class="p">:</span>
         <span class="n">_rf</span> <span class="o">=</span> <span class="n">rf</span>
 
+    <span class="c1"># Small float16 moves can lose the rate adjustment or square to zero in risk ratios.</span>
+    <span class="n">returns</span> <span class="o">=</span> <span class="n">_widen_float_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">_volatility_dtype</span><span class="p">)</span>
     <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">_rf</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">):</span>
         <span class="k">return</span> <span class="n">_diff_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">_rf</span><span class="p">)</span>
 
