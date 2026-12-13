@@ -6852,6 +6852,17 @@ def test_set_date_range_string_end_in_repeated_local_hour(zone):
     pd.testing.assert_series_equal(stats.stats, ffn.PerformanceStats(prices.loc[:expected_end]).stats)
 
 
+@mark.parametrize("zone", ["America/Nuuk", param(ZoneInfo("America/Nuuk"), id="zoneinfo")])
+def test_set_date_range_string_end_in_missing_local_hour(zone):
+    dates = pd.date_range("2024-03-30 20:00", "2024-03-31 11:00", freq="h", tz=zone)
+    prices = pd.Series(np.linspace(100.0, 110.0, len(dates)), index=dates, name="asset")
+    stats = ffn.PerformanceStats(prices)
+
+    stats.set_date_range(end="2024-03-30")
+
+    assert stats.end == dates[dates.day == 30][-1]
+
+
 @fixture(params=["aware-prices", "aware-riskfree", "nonnumeric", "index"])
 def rejected_range_inputs(request):
     """A sparse report skips RF ratios; its first two daily prices reach rejection."""

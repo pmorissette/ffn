@@ -144,7 +144,7 @@ def _resolve_date_bound(bound, default, index, period_end=False):
     if bound is None:
         return default
     resolved = pd.to_datetime(bound)
-    ambiguous = "raise"
+    calendar_end = False
     matched_period = False
     if period_end and isinstance(bound, str) and isinstance(resolved, pd.Timestamp) and resolved.tzinfo is None:
         try:
@@ -160,18 +160,17 @@ def _resolve_date_bound(bound, default, index, period_end=False):
         except pd.errors.OutOfBoundsDatetime:
             # A period with a representable start can run past the timestamp limit.
             return default
-        # A day can end in a repeated local hour; its last instant is the later one.
-        if isinstance(period.freq, pd.offsets.Day) or not isinstance(period.freq, pd.offsets.Tick):
-            ambiguous = False
+        calendar_end = isinstance(period.freq, pd.offsets.Day) or not isinstance(period.freq, pd.offsets.Tick)
     index_tz = getattr(index, "tz", None)
     if index_tz is not None and isinstance(resolved, pd.Timestamp):
-        if resolved.tzinfo is None:
-            resolved = resolved.tz_localize(index_tz, ambiguous=ambiguous)
-            if ambiguous is False and isinstance(index_tz, ZoneInfo):
-                # pandas 1.5 ignores ambiguous=False with ZoneInfo.
-                resolved = resolved.replace(fold=1)
-        else:
+        if resolved.tzinfo is not None:
             resolved = resolved.tz_convert(index_tz)
+        elif calendar_end:
+            # pandas 1.5 honors ambiguous and nonexistent only when ZoneInfo is passed by name.
+            zone = index_tz.key if isinstance(index_tz, ZoneInfo) and index_tz.key is not None else index_tz
+            resolved = resolved.tz_localize(zone, ambiguous=False, nonexistent="shift_backward").tz_convert(index_tz)
+        else:
+            resolved = resolved.tz_localize(index_tz)
     if matched_period and getattr(index, "unit", None) == "ns" and resolved.unit == "us":
         # pandas 3 reports calendar period ends at microsecond precision.
         try:
