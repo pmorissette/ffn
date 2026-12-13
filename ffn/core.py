@@ -133,15 +133,32 @@ def _validate_prices_index(prices):
         raise ValueError("prices index must be monotonic increasing")
 
 
-def _resolve_date_bound(bound, default, index):
-    """Parse a date-range bound and align it to any timezone on ``index``."""
+def _resolve_date_bound(bound, default, index, period_end=False):
+    """Parse a date-range bound and align it to any timezone on ``index``.
+
+    With ``period_end``, a string without a UTC offset resolves to the end of the period it
+    names, as in pandas string slicing: ``"2022"`` ends with 2022 and ``"2022-03-30"`` ends
+    with that day, including prices stamped later in the day.
+    """
     if bound is None:
         return default
     resolved = pd.to_datetime(bound)
+    ambiguous = "raise"
+    if period_end and isinstance(bound, str) and isinstance(resolved, pd.Timestamp) and resolved.tzinfo is None:
+        try:
+            period = pd.Period(bound)
+        except ValueError:
+            # Keep an instant such as "today", which names no period.
+            pass
+        else:
+            resolved = period.end_time
+            # A day can end in a repeated local hour; its last instant is the later one.
+            if isinstance(period.freq, pd.offsets.Day) or not isinstance(period.freq, pd.offsets.Tick):
+                ambiguous = False
     index_tz = getattr(index, "tz", None)
     if index_tz is not None and isinstance(resolved, pd.Timestamp):
         if resolved.tzinfo is None:
-            resolved = resolved.tz_localize(index_tz)
+            resolved = resolved.tz_localize(index_tz, ambiguous=ambiguous)
         else:
             resolved = resolved.tz_convert(index_tz)
     return resolved
@@ -620,14 +637,15 @@ class PerformanceStats:
 
         Args:
             * start (date): start date
-            * end (end): end date
+            * end (date): end date. A string such as ``"2022"`` or ``"2022-03-30"``
+                includes the whole year or day it names, as pandas string slicing does.
 
         Raises:
             * ValueError: If the selected range has no usable price.
 
         """
         start = _resolve_date_bound(start, self._start, self.prices.index)
-        end = _resolve_date_bound(end, self._end, self.prices.index)
+        end = _resolve_date_bound(end, self._end, self.prices.index, period_end=True)
         prices = self.prices.loc[start:end]
         if prices.dropna().empty:
             raise ValueError("The selected date range contains no usable data.")
@@ -1066,13 +1084,14 @@ class GroupStats(dict):
 
         Args:
             * start (date): start date
-            * end (end): end date
+            * end (date): end date. A string such as ``"2022"`` or ``"2022-03-30"``
+                includes the whole year or day it names, as pandas string slicing does.
 
         Raises:
             * ValueError: If any series has no usable price in the selected range.
         """
         start = _resolve_date_bound(start, self._start, self._prices_full.index)
-        end = _resolve_date_bound(end, self._end, self._prices_full.index)
+        end = _resolve_date_bound(end, self._end, self._prices_full.index, period_end=True)
         prices = self._prices.loc[start:end]
         full_prices = self._prices_full.loc[start:end]
         # The shared calendar may be empty while every series still has usable data.

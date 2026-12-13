@@ -6779,6 +6779,66 @@ def test_performance_stats_date_range_infers_annualization_factor_per_range():
     pd.testing.assert_series_equal(stats.stats, original.stats)
 
 
+@mark.parametrize("grouped", [False, True], ids=["performance-stats", "group-stats"])
+@mark.parametrize(
+    ("hour", "tz", "start", "end"),
+    [
+        (0, None, "2020", "2022"),
+        (0, None, None, "2023-03"),
+        (16, None, "2022-02-01", "2022-03-30"),
+        (5, "UTC", "2022-02-01", "2022-03-30"),
+    ],
+    ids=["years", "month", "closing-time", "utc-bars"],
+)
+def test_set_date_range_string_end_includes_the_period_it_names(grouped, hour, tz, start, end):
+    """An end string selects the same prices as pandas string slicing, through the period it names."""
+    dates = pd.bdate_range("2019-01-02", "2023-06-30", tz=tz) + pd.Timedelta(hours=hour)
+    steps = np.arange(len(dates))
+    prices = pd.Series(100.0 * np.exp(0.0004 * steps + 0.05 * np.sin(steps / 7.0)), index=dates, name="asset")
+    other = (prices * 1.1).rename("other")
+    selected = prices.loc[start:end]
+    if grouped:
+        stats = ffn.GroupStats(prices, other)
+        expected = ffn.GroupStats(selected, other.loc[start:end])
+    else:
+        stats = ffn.PerformanceStats(prices)
+        expected = ffn.PerformanceStats(selected)
+
+    stats.set_date_range(start, end)
+
+    assert (stats["asset"] if grouped else stats).end == selected.index[-1]
+    if grouped:
+        pd.testing.assert_frame_equal(stats.stats, expected.stats)
+    else:
+        pd.testing.assert_series_equal(stats.stats, expected.stats)
+
+
+def test_set_date_range_end_is_not_widened_to_a_whole_day():
+    """Timestamps, dates and "today" are instants, and "2022-03-30 15:59" ends with that minute."""
+    dates = pd.bdate_range("2022-01-03", "2022-03-31") + pd.Timedelta(hours=16)
+    prices = pd.Series(np.linspace(100.0, 110.0, len(dates)), index=dates, name="asset")
+    stats = ffn.PerformanceStats(prices)
+
+    for end in (pd.Timestamp("2022-03-30"), pd.Timestamp("2022-03-30").date(), "2022-03-30 15:59"):
+        stats.set_date_range(end=end)
+        assert stats.end == pd.Timestamp("2022-03-29 16:00")
+
+    stats.set_date_range(end="today")
+    assert stats.end == dates[-1]
+
+
+def test_set_date_range_string_end_in_repeated_local_hour():
+    """Santiago repeats 23:00-24:00 on 2022-04-02; the day's end bound uses the later hour."""
+    dates = pd.date_range("2022-03-01", "2022-04-30", freq="D", tz="America/Santiago")
+    prices = pd.Series(np.linspace(100.0, 110.0, len(dates)), index=dates, name="asset")
+    stats = ffn.PerformanceStats(prices)
+
+    stats.set_date_range(end="2022-04-02")
+
+    assert stats.end == pd.Timestamp("2022-04-02", tz="America/Santiago")
+    pd.testing.assert_series_equal(stats.stats, ffn.PerformanceStats(prices.loc[: stats.end]).stats)
+
+
 @fixture(params=["aware-prices", "aware-riskfree", "nonnumeric", "index"])
 def rejected_range_inputs(request):
     """A sparse report skips RF ratios; its first two daily prices reach rejection."""
