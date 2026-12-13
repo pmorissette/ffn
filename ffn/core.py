@@ -6,6 +6,7 @@ import warnings
 from collections import defaultdict as _defaultdict
 from datetime import timedelta
 from math import comb as _comb
+from zoneinfo import ZoneInfo
 
 import matplotlib
 import numpy as np
@@ -144,23 +145,40 @@ def _resolve_date_bound(bound, default, index, period_end=False):
         return default
     resolved = pd.to_datetime(bound)
     ambiguous = "raise"
+    matched_period = False
     if period_end and isinstance(bound, str) and isinstance(resolved, pd.Timestamp) and resolved.tzinfo is None:
         try:
             period = pd.Period(bound)
+            # Time-only strings use different default dates in the two parsers.
+            matched_period = period.start_time == resolved
         except ValueError:
             # Keep an instant such as "today", which names no period.
             pass
-        else:
+    if matched_period:
+        try:
             resolved = period.end_time
-            # A day can end in a repeated local hour; its last instant is the later one.
-            if isinstance(period.freq, pd.offsets.Day) or not isinstance(period.freq, pd.offsets.Tick):
-                ambiguous = False
+        except pd.errors.OutOfBoundsDatetime:
+            # A period with a representable start can run past the timestamp limit.
+            return default
+        # A day can end in a repeated local hour; its last instant is the later one.
+        if isinstance(period.freq, pd.offsets.Day) or not isinstance(period.freq, pd.offsets.Tick):
+            ambiguous = False
     index_tz = getattr(index, "tz", None)
     if index_tz is not None and isinstance(resolved, pd.Timestamp):
         if resolved.tzinfo is None:
             resolved = resolved.tz_localize(index_tz, ambiguous=ambiguous)
+            if ambiguous is False and isinstance(index_tz, ZoneInfo):
+                # pandas 1.5 ignores ambiguous=False with ZoneInfo.
+                resolved = resolved.replace(fold=1)
         else:
             resolved = resolved.tz_convert(index_tz)
+    if matched_period and getattr(index, "unit", None) == "ns" and resolved.unit == "us":
+        # pandas 3 reports calendar period ends at microsecond precision.
+        try:
+            resolved += pd.Timedelta(nanoseconds=999)
+        except pd.errors.OutOfBoundsDatetime:
+            if resolved > default:
+                return default
     return resolved
 
 

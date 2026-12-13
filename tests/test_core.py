@@ -6823,20 +6823,33 @@ def test_set_date_range_end_is_not_widened_to_a_whole_day():
         stats.set_date_range(end=end)
         assert stats.end == pd.Timestamp("2022-03-29 16:00")
 
-    stats.set_date_range(end="today")
-    assert stats.end == dates[-1]
+    for end in ("today", "15:59", "2262"):
+        stats.set_date_range(end=end)
+        assert stats.end == dates[-1]
 
 
-def test_set_date_range_string_end_in_repeated_local_hour():
+def test_set_date_range_string_end_includes_the_last_nanosecond():
+    dates = pd.to_datetime(["2022-03-29 16:00:00.000000000", "2022-03-30 23:59:59.999999999", "2022-03-31 16:00:00.000000000"])
+    prices = pd.Series([100.0, 110.0, 120.0], index=dates, name="asset")
+    stats = ffn.PerformanceStats(prices)
+
+    stats.set_date_range(end="2022-03-30")
+
+    assert stats.end == dates[1]
+
+
+@mark.parametrize("zone", ["America/Santiago", param(ZoneInfo("America/Santiago"), id="zoneinfo")])
+def test_set_date_range_string_end_in_repeated_local_hour(zone):
     """Santiago repeats 23:00-24:00 on 2022-04-02; the day's end bound uses the later hour."""
-    dates = pd.date_range("2022-03-01", "2022-04-30", freq="D", tz="America/Santiago")
+    dates = pd.date_range("2022-04-02 22:00", "2022-04-03 12:00", freq="h", tz=zone)
     prices = pd.Series(np.linspace(100.0, 110.0, len(dates)), index=dates, name="asset")
     stats = ffn.PerformanceStats(prices)
+    expected_end = dates[dates.day == 2][-1]
 
     stats.set_date_range(end="2022-04-02")
 
-    assert stats.end == pd.Timestamp("2022-04-02", tz="America/Santiago")
-    pd.testing.assert_series_equal(stats.stats, ffn.PerformanceStats(prices.loc[: stats.end]).stats)
+    assert stats.end == expected_end
+    pd.testing.assert_series_equal(stats.stats, ffn.PerformanceStats(prices.loc[:expected_end]).stats)
 
 
 @fixture(params=["aware-prices", "aware-riskfree", "nonnumeric", "index"])
