@@ -1037,9 +1037,12 @@ class GroupStats(dict):
         # missing in one series are not silently dropped from the others
         if full_data is None:
             full_data = data
-        for c in data.columns:
-            prc = full_data[c].dropna()
-            self[c] = PerformanceStats(
+        # Key each series by its given name: pandas 3 stores a None name as NaN in a
+        # string column index, so the frame's labels would not match self._names.
+        for position, name in enumerate(self._names):
+            prc = full_data.iloc[:, position].dropna()
+            prc.name = name
+            self[name] = PerformanceStats(
                 prc,
                 rf=self._riskfree_rate,
                 annualization_factor=self._annualization_factor_override,
