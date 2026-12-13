@@ -459,6 +459,30 @@ def test_to_log_returns_df(df):
     aae(actual["C"].iloc[9], 0.004, 3)
 
 
+@mark.parametrize("dtype", ["Float32", "Float64", "Int64"])
+@mark.parametrize("log", [False, True], ids=["simple", "log"])
+def test_adjacent_returns_mask_nullable_zero_pairs(dtype, log):
+    """An undefined zero-to-zero return must drop out of a nullable sample."""
+    dates = pd.date_range("2024-01-01", periods=9)
+    prices = pd.Series([100, 102, 99, 0, 0, 5, None, 6, 8], dtype=dtype, index=dates, name="asset")
+    ratios = [np.nan, 102 / 100, 99 / 102, 0, np.nan, np.inf, np.nan, np.nan, 8 / 6]
+    with np.errstate(divide="ignore"):
+        expected = np.log(ratios) if log else np.array(ratios) - 1
+    expected = pd.Series(expected, index=dates, name="asset", dtype="Float32" if dtype == "Float32" else "Float64")
+    convert = ffn.to_log_returns if log else ffn.to_returns
+    neighbor = pd.Series(np.arange(1, 10, dtype=float), index=dates, name="asset")
+    frame = pd.concat([prices, neighbor], axis=1)
+    original = frame.copy(deep=True)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        result = convert(frame)
+        series_result = prices.to_log_returns() if log else prices.to_returns()
+        neighbor_result = convert(neighbor)
+    pd.testing.assert_series_equal(series_result, expected, rtol=1e-5)
+    pd.testing.assert_frame_equal(result, pd.concat([expected, neighbor_result], axis=1), rtol=1e-5)
+    assert result.iloc[:, 0].dropna().index.tolist() == [dates[i] for i in (1, 2, 3, 5, 8)]
+    pd.testing.assert_frame_equal(frame, original)
+
+
 def test_to_log_returns_preserves_dataframe_missing_gaps():
     """Require both adjacent prices before calculating each log return."""
     index = pd.date_range("2026-01-01", periods=4, freq="D")

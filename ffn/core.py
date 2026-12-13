@@ -1343,7 +1343,24 @@ def _adjacent_price_returns(prices, *, log):
     def is_half(dtype):
         return isinstance(dtype, np.dtype) and dtype.type is np.float16
 
-    ratio = prices / prices.shift(1)
+    def zero_pairs(current, previous):
+        return (current.eq(0) & previous.eq(0)).to_numpy(dtype=bool, na_value=False)
+
+    previous = prices.shift(1)
+    ratio = prices / previous
+    nullable_float = (pd.Float32Dtype, pd.Float64Dtype)
+    # Older nullable division can leave 0/0 as an unmasked NaN.
+    if isinstance(ratio, pd.DataFrame):
+        for position, dtype in enumerate(ratio.dtypes):
+            if isinstance(dtype, nullable_float) and np.isnan(ratio.iloc[:, position].array).any():
+                missing = zero_pairs(prices.iloc[:, position], previous.iloc[:, position])
+                if missing.any():
+                    ratio.iloc[missing, position] = pd.NA
+    elif isinstance(ratio, pd.Series) and isinstance(ratio.dtype, nullable_float) and np.isnan(ratio.array).any():
+        missing = zero_pairs(prices, previous)
+        if missing.any():
+            ratio.iloc[missing] = pd.NA
+
     if isinstance(prices, pd.DataFrame):
         positions = np.flatnonzero([is_half(dtype) for dtype in prices.dtypes])
         selection = (slice(None), positions) if positions.size else None
