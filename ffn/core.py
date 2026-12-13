@@ -1002,14 +1002,12 @@ class GroupStats(dict):
         # store original prices with each series' own calendar, and the
         # merged intersection used for cross-sectional views
         self._prices_full = merge(*prices)
+        if any(name is None for name in names):
+            # Pandas can coerce None to NaN beside string or numeric names.
+            self._prices_full.columns = pd.Index(names, dtype=object, name=self._prices_full.columns.name)
         self._prices = self._prices_full.dropna()
 
-        # proper ordering
-        self._prices = self._prices[self._names]
-        self._prices_full = self._prices_full[self._names]
-
-        # check for duplicate columns
-        if len(self._prices.columns) != len(set(self._prices.columns)):
+        if not self._prices_full.columns.is_unique:
             raise ValueError(
                 "One or more data series provided",
                 "have same name! Please provide unique names",
@@ -1037,8 +1035,7 @@ class GroupStats(dict):
         # missing in one series are not silently dropped from the others
         if full_data is None:
             full_data = data
-        # Key each series by its given name: pandas 3 stores a None name as NaN in a
-        # string column index, so the frame's labels would not match self._names.
+        # The merged frame keeps input order; key children by their original names.
         for position, name in enumerate(self._names):
             prc = full_data.iloc[:, position].dropna()
             prc.name = name
@@ -1062,6 +1059,9 @@ class GroupStats(dict):
         self.lookback_returns = pd.DataFrame({x.lookback_returns.name: x.lookback_returns for x in self.values()})
 
         self.stats = pd.DataFrame({x.name: x.stats for x in self.values()})
+        if None in self:
+            self.lookback_returns.columns = pd.Index(self, dtype=object)
+            self.stats.columns = pd.Index(self, dtype=object)
 
     def _get_default_plot_title(self, freq, kind):
         if freq is None:

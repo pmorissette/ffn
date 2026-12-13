@@ -13,7 +13,8 @@ def _prices():
 
 
 @pytest.mark.parametrize("unnamed_first", [True, False], ids=["unnamed-first", "unnamed-last"])
-def test_group_stats_keeps_an_unnamed_series(unnamed_first, capsys):
+@pytest.mark.parametrize("name", ["spy", 7], ids=["string-name", "integer-name"])
+def test_group_stats_keeps_an_unnamed_series(unnamed_first, name, capsys):
     """An unnamed Series keeps its own PerformanceStats next to named series and frames.
 
     pandas 3 stores a None label as NaN in a string column index, so the merged
@@ -22,17 +23,22 @@ def test_group_stats_keeps_an_unnamed_series(unnamed_first, capsys):
     prices = _prices()
     # Arithmetic on differently named Series, such as a portfolio, gives an unnamed Series.
     portfolio = prices["agg"] * 0.4 + prices["efa"] * 0.6
+    benchmark = prices["spy"].rename(name)
     assert portfolio.name is None
     if unnamed_first:
-        stats, position, header = ffn.GroupStats(portfolio, prices["spy"]), 0, "Stat,None,spy"
+        stats, position, header = ffn.GroupStats(portfolio, benchmark), 0, f"Stat,None,{name}"
     else:
-        stats, position, header = ffn.GroupStats(prices[["spy"]], portfolio), 1, "Stat,spy,None"
+        stats, position, header = ffn.GroupStats(benchmark.to_frame(), portfolio), 1, f"Stat,{name},None"
     expected = ffn.PerformanceStats(portfolio)
 
     for child in (stats[None], stats[position]):
         assert isinstance(child, ffn.PerformanceStats)
         assert child.name is None
         pd.testing.assert_series_equal(child.stats, expected.stats)
+
+    pd.testing.assert_series_equal(stats.prices[None], portfolio)
+    pd.testing.assert_series_equal(stats.stats[None], expected.stats)
+    pd.testing.assert_series_equal(stats.lookback_returns[None], expected.lookback_returns)
 
     csv = stats.to_csv().splitlines()
     assert csv[0] == header
