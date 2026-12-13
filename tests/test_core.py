@@ -8035,12 +8035,35 @@ def test_group_chart_periods_use_last_price_of_each_period(index, freq, chart_py
 
 
 @mark.parametrize("index", [param(_new_york_closes_in_utc(), id="utc-closes"), param(_hourly_bars(), id="hourly-bars")])
-@mark.parametrize("freq", ["bh" if ffn.core._PANDAS_TWO_TWO else "BH", "24h", pd.Timedelta(days=1)])
+@mark.parametrize(
+    "freq",
+    [
+        "bh" if ffn.core._PANDAS_TWO_TWO else "BH",
+        "24h",
+        pd.Timedelta(days=1),
+        param(pd.DateOffset(hours=24), id="elapsed-date-offset"),
+    ],
+)
 def test_group_chart_intraday_and_fixed_intervals_keep_native_alignment(index, freq):
     x = np.arange(len(index))
     prices = pd.DataFrame({"A": 100 + x + np.sin(x), "B": 80 + 0.5 * x + np.cos(x / 3)}, index=index)
 
     pd.testing.assert_frame_equal(prices.calc_stats()._get_series(freq), prices.asfreq(freq, method="ffill"))
+
+
+@mark.parametrize("offset", [pd.offsets.BusinessHour, pd.offsets.CustomBusinessHour])
+def test_group_chart_preserves_overnight_business_hour_alignment(offset):
+    index = pd.date_range("2024-01-08 10:00", periods=60, freq="h")
+    prices = pd.DataFrame({"A": 100 + np.arange(len(index)), "B": 200 + 2 * np.arange(len(index))}, index=index)
+    freq = offset(start="23:00", end="02:00")
+    pd.testing.assert_frame_equal(prices.calc_stats()._get_series(freq), prices.asfreq(freq, method="ffill"))
+
+
+def test_group_chart_calendar_closes_preserve_integer_prices():
+    index = pd.bdate_range("2024-01-08", periods=15)
+    value = 2**53 + 1
+    prices = pd.DataFrame({"A": value + 2 * np.arange(len(index)), "B": value + 4 * np.arange(len(index))}, index=index)
+    pd.testing.assert_frame_equal(prices.calc_stats()._get_series("W-FRI"), prices.asfreq("W-FRI", method="ffill"), check_exact=True)
 
 
 @mark.parametrize("groups", [1, 2])
