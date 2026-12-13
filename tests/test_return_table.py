@@ -5,6 +5,45 @@ import pytest
 import ffn
 
 
+@pytest.mark.parametrize("missing_may", [False, True])
+def test_return_table_ytd_includes_price_change_across_missing_month(missing_may):
+    index = pd.bdate_range("2022-12-01", "2023-12-29")
+    prices = pd.Series(100.0, index=index)
+    prices.loc["2023-01":] = 110.0
+    prices.loc["2023-05":] = 88.0
+    if missing_may:
+        prices = prices[index.month != 5]
+
+    stats = ffn.PerformanceStats(prices)
+    row = stats.return_table.loc[2023]
+
+    assert row["YTD"] == pytest.approx(88 / 100 - 1)
+    assert row["YTD"] == pytest.approx(stats.ytd)
+    assert row["YTD"] == pytest.approx(stats.yearly_returns.iloc[-1])
+    assert row["Jan"] == pytest.approx(0.1)
+    assert row["Jul"] == 0
+    if missing_may:
+        assert row[["May", "Jun"]].isna().all()
+        assert stats.monthly_returns.loc["2023-05":"2023-06"].isna().all()
+    else:
+        assert row["May"] == pytest.approx(-0.2)
+        assert row["Jun"] == 0
+
+
+def test_return_table_ytd_uses_first_daily_price_when_prior_year_is_missing():
+    prices = pd.Series(
+        [100, 110, 88, 200, 220, 180],
+        index=pd.to_datetime(["2021-02-01", "2021-02-28", "2021-04-30", "2023-01-03", "2023-01-31", "2023-02-28"]),
+        dtype="Float64",
+    )
+    stats = ffn.PerformanceStats(prices)
+
+    assert stats.return_table.loc[2021, "YTD"] == pytest.approx(88 / 100 - 1)
+    assert stats.return_table.loc[2022].isna().all()
+    assert stats.return_table.loc[2023, "YTD"] == pytest.approx(180 / 200 - 1)
+    assert stats.return_table.loc[2023, "YTD"] == pytest.approx(stats.ytd)
+
+
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
 @pytest.mark.parametrize("timezone", [None, "America/New_York"])
 def test_return_table_preserves_partial_years_and_missing_months(dtype, timezone):
@@ -21,9 +60,9 @@ def test_return_table_preserves_partial_years_and_missing_months(dtype, timezone
     expected = pd.DataFrame(
         [
             [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.25, 1, 1.5],
-            [-0.5, 0, 0, 0.25, 0, 0, 0, 0, 0, 0, 0, 0, -0.375],
-            [0] * 13,
-            [0, 0.25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.25],
+            [-0.5, np.nan, np.nan, 0.25] + [np.nan] * 8 + [100 / 250 - 1],
+            [np.nan] * 13,
+            [np.nan, 0.25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.25],
         ],
         index=[2022, 2023, 2024, 2025],
         columns=["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "YTD"],
