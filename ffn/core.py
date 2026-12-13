@@ -1215,7 +1215,19 @@ class GroupStats(dict):
 
         if freq == "y":
             freq = _YearEnd
-        return self.prices.asfreq(freq, "ffill")
+        prices = self.prices
+        # asfreq anchors period ends at the first timestamp's clock time, so a later close on
+        # a period's last day (intraday bars, UTC closes moving with daylight saving) would be
+        # skipped. For whole-day periods, sample each day's last price first, as PerformanceStats
+        # does. Fixed intervals and intraday offsets keep pandas' alignment, as in asfreq_actual.
+        if len(prices) and not isinstance(freq, (timedelta, np.timedelta64)):
+            freq = pd.tseries.frequencies.to_offset(freq)
+            if isinstance(freq, pd.offsets.Day) or not isinstance(freq, pd.offsets.Tick):
+                first = prices.index[0]
+                period_end = (first.tz_localize(None) if first.tz is not None else first).normalize() + freq
+                if period_end == period_end.normalize():
+                    prices = prices.resample("D").last().dropna()
+        return prices.asfreq(freq, "ffill")
 
     def to_csv(self, sep=",", path=None):
         """
