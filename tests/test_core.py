@@ -6779,6 +6779,90 @@ def test_performance_stats_date_range_infers_annualization_factor_per_range():
     pd.testing.assert_series_equal(stats.stats, original.stats)
 
 
+@mark.parametrize("grouped", [False, True], ids=["performance-stats", "group-stats"])
+@mark.parametrize(
+    ("hour", "tz", "start", "end"),
+    [
+        (0, None, "2020", "2022"),
+        (0, None, None, "2023-03"),
+        (16, None, "2022-02-01", "2022-03-30"),
+        (5, "UTC", "2022-02-01", "2022-03-30"),
+    ],
+    ids=["years", "month", "closing-time", "utc-bars"],
+)
+def test_set_date_range_string_end_includes_the_period_it_names(grouped, hour, tz, start, end):
+    """An end string selects the same prices as pandas string slicing, through the period it names."""
+    dates = pd.bdate_range("2019-01-02", "2023-06-30", tz=tz) + pd.Timedelta(hours=hour)
+    steps = np.arange(len(dates))
+    prices = pd.Series(100.0 * np.exp(0.0004 * steps + 0.05 * np.sin(steps / 7.0)), index=dates, name="asset")
+    other = (prices * 1.1).rename("other")
+    selected = prices.loc[start:end]
+    if grouped:
+        stats = ffn.GroupStats(prices, other)
+        expected = ffn.GroupStats(selected, other.loc[start:end])
+    else:
+        stats = ffn.PerformanceStats(prices)
+        expected = ffn.PerformanceStats(selected)
+
+    stats.set_date_range(start, end)
+
+    assert (stats["asset"] if grouped else stats).end == selected.index[-1]
+    if grouped:
+        pd.testing.assert_frame_equal(stats.stats, expected.stats)
+    else:
+        pd.testing.assert_series_equal(stats.stats, expected.stats)
+
+
+def test_set_date_range_end_is_not_widened_to_a_whole_day():
+    """Timestamps, dates and "today" are instants, and "2022-03-30 15:59" ends with that minute."""
+    dates = pd.bdate_range("2022-01-03", "2022-03-31") + pd.Timedelta(hours=16)
+    prices = pd.Series(np.linspace(100.0, 110.0, len(dates)), index=dates, name="asset")
+    stats = ffn.PerformanceStats(prices)
+
+    for end in (pd.Timestamp("2022-03-30"), pd.Timestamp("2022-03-30").date(), "2022-03-30 15:59"):
+        stats.set_date_range(end=end)
+        assert stats.end == pd.Timestamp("2022-03-29 16:00")
+
+    for end in ("today", "15:59", "2262"):
+        stats.set_date_range(end=end)
+        assert stats.end == dates[-1]
+
+
+def test_set_date_range_string_end_includes_the_last_nanosecond():
+    dates = pd.to_datetime(["2022-03-29 16:00:00.000000000", "2022-03-30 23:59:59.999999999", "2022-03-31 16:00:00.000000000"])
+    prices = pd.Series([100.0, 110.0, 120.0], index=dates, name="asset")
+    stats = ffn.PerformanceStats(prices)
+
+    stats.set_date_range(end="2022-03-30")
+
+    assert stats.end == dates[1]
+
+
+@mark.parametrize("zone", ["America/Santiago", param(ZoneInfo("America/Santiago"), id="zoneinfo")])
+def test_set_date_range_string_end_in_repeated_local_hour(zone):
+    """Santiago repeats 23:00-24:00 on 2022-04-02; the day's end bound uses the later hour."""
+    dates = pd.date_range("2022-04-02 22:00", "2022-04-03 12:00", freq="h", tz=zone)
+    prices = pd.Series(np.linspace(100.0, 110.0, len(dates)), index=dates, name="asset")
+    stats = ffn.PerformanceStats(prices)
+    expected_end = dates[dates.day == 2][-1]
+
+    stats.set_date_range(end="2022-04-02")
+
+    assert stats.end == expected_end
+    pd.testing.assert_series_equal(stats.stats, ffn.PerformanceStats(prices.loc[:expected_end]).stats)
+
+
+@mark.parametrize("zone", ["America/Nuuk", param(ZoneInfo("America/Nuuk"), id="zoneinfo")])
+def test_set_date_range_string_end_in_missing_local_hour(zone):
+    dates = pd.date_range("2024-03-30 20:00", "2024-03-31 11:00", freq="h", tz=zone)
+    prices = pd.Series(np.linspace(100.0, 110.0, len(dates)), index=dates, name="asset")
+    stats = ffn.PerformanceStats(prices)
+
+    stats.set_date_range(end="2024-03-30")
+
+    assert stats.end == dates[dates.day == 30][-1]
+
+
 @fixture(params=["aware-prices", "aware-riskfree", "nonnumeric", "index"])
 def rejected_range_inputs(request):
     """A sparse report skips RF ratios; its first two daily prices reach rejection."""

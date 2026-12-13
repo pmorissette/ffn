@@ -6,6 +6,7 @@ import warnings
 from collections import defaultdict as _defaultdict
 from datetime import timedelta
 from math import comb as _comb
+from zoneinfo import ZoneInfo
 
 import matplotlib
 import numpy as np
@@ -133,17 +134,50 @@ def _validate_prices_index(prices):
         raise ValueError("prices index must be monotonic increasing")
 
 
-def _resolve_date_bound(bound, default, index):
-    """Parse a date-range bound and align it to any timezone on ``index``."""
+def _resolve_date_bound(bound, default, index, period_end=False):
+    """Parse a date-range bound and align it to any timezone on ``index``.
+
+    With ``period_end``, a string without a UTC offset resolves to the end of the period it
+    names, as in pandas string slicing: ``"2022"`` ends with 2022 and ``"2022-03-30"`` ends
+    with that day, including prices stamped later in the day.
+    """
     if bound is None:
         return default
     resolved = pd.to_datetime(bound)
+    calendar_end = False
+    matched_period = False
+    if period_end and isinstance(bound, str) and isinstance(resolved, pd.Timestamp) and resolved.tzinfo is None:
+        try:
+            period = pd.Period(bound)
+            # Time-only strings use different default dates in the two parsers.
+            matched_period = period.start_time == resolved
+        except ValueError:
+            # Keep an instant such as "today", which names no period.
+            pass
+    if matched_period:
+        try:
+            resolved = period.end_time
+        except pd.errors.OutOfBoundsDatetime:
+            # A period with a representable start can run past the timestamp limit.
+            return default
+        calendar_end = isinstance(period.freq, pd.offsets.Day) or not isinstance(period.freq, pd.offsets.Tick)
     index_tz = getattr(index, "tz", None)
     if index_tz is not None and isinstance(resolved, pd.Timestamp):
-        if resolved.tzinfo is None:
-            resolved = resolved.tz_localize(index_tz)
-        else:
+        if resolved.tzinfo is not None:
             resolved = resolved.tz_convert(index_tz)
+        elif calendar_end:
+            # pandas 1.5 honors ambiguous and nonexistent only when ZoneInfo is passed by name.
+            zone = index_tz.key if isinstance(index_tz, ZoneInfo) and index_tz.key is not None else index_tz
+            resolved = resolved.tz_localize(zone, ambiguous=False, nonexistent="shift_backward").tz_convert(index_tz)
+        else:
+            resolved = resolved.tz_localize(index_tz)
+    if matched_period and getattr(index, "unit", None) == "ns" and resolved.unit == "us":
+        # pandas 3 reports calendar period ends at microsecond precision.
+        try:
+            resolved += pd.Timedelta(nanoseconds=999)
+        except pd.errors.OutOfBoundsDatetime:
+            if resolved > default:
+                return default
     return resolved
 
 
@@ -620,14 +654,15 @@ class PerformanceStats:
 
         Args:
             * start (date): start date
-            * end (end): end date
+            * end (date): end date. A string such as ``"2022"`` or ``"2022-03-30"``
+                includes the whole year or day it names, as pandas string slicing does.
 
         Raises:
             * ValueError: If the selected range has no usable price.
 
         """
         start = _resolve_date_bound(start, self._start, self.prices.index)
-        end = _resolve_date_bound(end, self._end, self.prices.index)
+        end = _resolve_date_bound(end, self._end, self.prices.index, period_end=True)
         prices = self.prices.loc[start:end]
         if prices.dropna().empty:
             raise ValueError("The selected date range contains no usable data.")
@@ -1066,13 +1101,14 @@ class GroupStats(dict):
 
         Args:
             * start (date): start date
-            * end (end): end date
+            * end (date): end date. A string such as ``"2022"`` or ``"2022-03-30"``
+                includes the whole year or day it names, as pandas string slicing does.
 
         Raises:
             * ValueError: If any series has no usable price in the selected range.
         """
         start = _resolve_date_bound(start, self._start, self._prices_full.index)
-        end = _resolve_date_bound(end, self._end, self._prices_full.index)
+        end = _resolve_date_bound(end, self._end, self._prices_full.index, period_end=True)
         prices = self._prices.loc[start:end]
         full_prices = self._prices_full.loc[start:end]
         # The shared calendar may be empty while every series still has usable data.
