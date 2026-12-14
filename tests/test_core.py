@@ -5,7 +5,7 @@ import warnings
 import math
 import random
 import matplotlib
-from io import BytesIO
+from io import BytesIO, StringIO
 from zoneinfo import ZoneInfo
 from matplotlib.colors import LogNorm
 from pytest import approx, fixture, mark, param, raises, warns
@@ -758,12 +758,12 @@ def test_to_price_index_reuses_leading_missing_baseline_for_any_index(index, as_
     [
         (pd.RangeIndex(2), -1),
         (pd.RangeIndex(5, 9, 2), 3),
-        (pd.RangeIndex(5, 1, -2), 7),
+        (pd.RangeIndex(5, 1, -2, name="session"), 7),
         (pd.date_range("2024-01-08", periods=2, freq="B"), pd.Timestamp("2024-01-05")),
         (pd.DatetimeIndex(["2024-01-08", "2024-01-09", "2024-01-10"]), pd.Timestamp("2024-01-07")),
         (pd.DatetimeIndex(["2024-01-08", "2024-01-11"]), pd.Timestamp("2024-01-05")),
         (pd.DatetimeIndex(["2024-01-08"]), pd.Timestamp("2024-01-07")),
-        (pd.date_range("2024-01-08", periods=2, tz="UTC"), pd.Timestamp("2024-01-07", tz="UTC")),
+        (pd.date_range("2024-01-08", periods=2, tz="UTC", name="trade_date"), pd.Timestamp("2024-01-07", tz="UTC")),
     ],
     ids=["range", "stepped-range", "descending-range", "business", "inferred", "irregular", "single", "timezone"],
 )
@@ -781,6 +781,7 @@ def test_to_price_index_supported_baselines_preserve_first_return(index, baselin
         assert prices.index.is_unique
         assert prices.index[0] == baseline
         assert prices.index[1:].equals(returns.index)
+        assert prices.index.name == returns.index.name
         actual = prices.to_numpy(dtype=float)
         assert np.allclose(actual, expected[:, None] if as_frame else expected)
         assert np.allclose(prices.to_returns().iloc[1:].to_numpy(dtype=float), returns.to_numpy(dtype=float))
@@ -790,6 +791,15 @@ def test_to_price_index_supported_baselines_preserve_first_return(index, baselin
         else:
             assert prices.name == returns.name
             pd.testing.assert_series_equal(returns, original)
+
+
+def test_to_price_index_preserves_csv_index_header(df):
+    prices = df.loc[:, ["AAPL", "MSFT"]].iloc[:8]
+    expected = prices.div(prices.iloc[0]) * 100
+    reconstructed = prices.to_returns().dropna().to_price_index()
+    exported = pd.read_csv(StringIO(reconstructed.to_csv()), index_col="Date", parse_dates=True)
+
+    pd.testing.assert_frame_equal(exported, expected)
 
 
 @mark.parametrize(

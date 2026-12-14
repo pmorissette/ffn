@@ -1502,10 +1502,11 @@ def to_price_index(returns, start=100):
     else:
         raise TypeError("Prepending a price baseline requires a DatetimeIndex or RangeIndex")
 
+    baseline_index = pd.Index([start_index], name=cp.index.name)
     if isinstance(cp, pd.DataFrame):
-        start_row = pd.DataFrame(start, columns=cp.columns, index=[start_index])
+        start_row = pd.DataFrame(start, columns=cp.columns, index=baseline_index)
     else:
-        start_row = pd.Series([start], index=[start_index], name=cp.name)
+        start_row = pd.Series([start], index=baseline_index, name=cp.name)
 
     return pd.concat([start_row, cp])
 
