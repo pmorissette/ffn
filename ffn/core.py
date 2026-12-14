@@ -1002,9 +1002,7 @@ class GroupStats(dict):
         # store original prices with each series' own calendar, and the
         # merged intersection used for cross-sectional views
         self._prices_full = merge(*prices)
-        if any(name is None for name in names):
-            # Pandas can coerce None to NaN beside string or numeric names.
-            self._prices_full.columns = pd.Index(names, dtype=object, name=self._prices_full.columns.name)
+        self._prices_full.columns = self._preserve_column_names(self._prices_full.columns, names)
         self._prices = self._prices_full.dropna()
 
         if not self._prices_full.columns.is_unique:
@@ -1019,6 +1017,20 @@ class GroupStats(dict):
         self._end = self._prices_full.last_valid_index()
         # calculate stats for entire series
         self._update(self._prices, self._prices_full)
+
+    @staticmethod
+    def _preserve_column_names(columns, names):
+        if columns.dtype.kind in "fc" and any(isinstance(name, (int, np.integer)) and int(name) != label for name, label in zip(names, columns.tolist())):
+            # Numeric indexes handle lookup and duplicates for NaN labels differently from object indexes.
+            has_numeric_nan = any(isinstance(name, (float, complex, np.floating, np.complexfloating)) and np.isnan(name) for name in names)
+            if not has_numeric_nan:
+                # NumPy comparisons can round the integer even on an object index.
+                names = [name.item() if isinstance(name, np.generic) and name.dtype.kind in "iufc" else name for name in names]
+                return pd.Index(names, dtype=object, name=columns.name)
+        if any(name is None for name in names):
+            # Pandas can convert None to NaN beside string or numeric names.
+            return pd.Index(names, dtype=object, name=columns.name)
+        return columns
 
     def __getitem__(self, key):
         if isinstance(key, int) and key not in self:
@@ -1055,13 +1067,12 @@ class GroupStats(dict):
         return stats
 
     def _update_stats(self):
-        # lookback returns dataframe
-        self.lookback_returns = pd.DataFrame({x.lookback_returns.name: x.lookback_returns for x in self.values()})
-
-        self.stats = pd.DataFrame({x.name: x.stats for x in self.values()})
-        if None in self:
-            self.lookback_returns.columns = pd.Index(self, dtype=object)
-            self.stats.columns = pd.Index(self, dtype=object)
+        lookback = {x.lookback_returns.name: x.lookback_returns for x in self.values()}
+        stats = {x.name: x.stats for x in self.values()}
+        self.lookback_returns = pd.DataFrame(lookback)
+        self.stats = pd.DataFrame(stats)
+        self.lookback_returns.columns = self._preserve_column_names(self.lookback_returns.columns, self if None in self else lookback)
+        self.stats.columns = self._preserve_column_names(self.stats.columns, self if None in self else stats)
 
     def _get_default_plot_title(self, freq, kind):
         if freq is None:
