@@ -75,6 +75,62 @@ def test_information_ratio_keeps_a_small_real_tracking_error():
     assert np.isclose(ffn.calc_information_ratio(benchmark + diff, benchmark), expected, rtol=1e-4)
 
 
+@pytest.mark.parametrize("byte_order", ["=", ">" if np.little_endian else "<"])
+def test_half_precision_tracking_error_uses_the_aligned_sample(byte_order):
+    dates = pd.bdate_range("2024-01-01", periods=5)
+    sample = np.array([-1, 2, 0, 1, 2048], dtype=float) * 2**-13
+    half = pd.Series(sample.astype(np.dtype("float16").newbyteorder(byte_order)), index=dates)
+    benchmark = pd.Series(np.zeros(4, dtype=np.float16), index=dates[:4])
+    wide = pd.DataFrame({"wide": np.array([-0.03125, 0.0625, -0.5, -0.75, 2048], dtype=np.float32)}, index=dates)
+    frame = pd.concat([half, wide], axis=1)
+    frame.columns = pd.Index(["asset", "asset"], name="strategies")
+
+    # The fifth return is unpaired. The first four have mean 0.5 and sample
+    # variance 5/3 in units of 2**-13. The t distribution uses three degrees of freedom.
+    ratio = 0.5 / np.sqrt(5 / 3)
+    probability = 0.7524873269701444
+    for metric, expected in [(ffn.calc_information_ratio, ratio), (ffn.calc_prob_mom, probability)]:
+        assert metric(half, benchmark) == pytest.approx(expected, rel=1e-12)
+        expected_frame = pd.Series([expected, metric(wide, benchmark).iloc[0]], index=frame.columns)
+        pd.testing.assert_series_equal(metric(frame, benchmark), expected_frame, rtol=1e-12, atol=0)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_half_precision_frame_avoids_overflow_in_discarded_reductions():
+    # The sample size exceeds the largest finite float16 value.
+    repetitions = 16_384
+    half = np.tile(np.array([-1, 2, 0, 1], dtype=np.float16) * 2**-13, repetitions)
+    wide = np.tile(np.array([-3, -1, 1, 3], dtype=np.float32) * 2**-13, repetitions)
+    returns = pd.DataFrame({"half": half, "wide": wide, "negative_half": -half})
+    returns.columns = pd.Index(["asset", "asset", "asset"], name="strategies")
+    benchmark = pd.Series(np.zeros(len(half), dtype=np.float16))
+
+    # In units of 2**-13 the half pattern has mean 0.5 and population variance 1.25.
+    ratio = 0.5 / np.sqrt(1.25 * len(half) / (len(half) - 1))
+    expected_ir = pd.Series([ratio, 0.0, -ratio], index=returns.columns)
+    expected_prob = pd.Series([1.0, 0.5, 0.0], index=returns.columns)
+    with np.errstate(over="raise", invalid="raise"):
+        pd.testing.assert_series_equal(ffn.calc_information_ratio(returns, benchmark), expected_ir, rtol=1e-12, atol=0)
+        pd.testing.assert_series_equal(ffn.calc_prob_mom(returns, benchmark), expected_prob, check_exact=True)
+
+
+def test_half_precision_frame_preserves_information_ratio_metadata():
+    returns = pd.DataFrame(
+        {
+            "half": np.array([-1, 2, 0, 1], dtype=np.float16) * 2**-13,
+            "wide": np.array([-3, -1, 1, 3], dtype=np.float32) * 2**-13,
+        }
+    ).set_flags(allows_duplicate_labels=False)
+    returns.attrs["source"] = "daily returns"
+    benchmark = pd.Series(np.zeros(len(returns), dtype=np.float16))
+
+    # Native reductions propagate different metadata across pandas versions.
+    native = ffn.calc_information_ratio(returns[["wide"]], benchmark)
+    result = ffn.calc_information_ratio(returns, benchmark)
+    assert result.attrs == native.attrs
+    assert result.flags.allows_duplicate_labels == native.flags.allows_duplicate_labels
+
+
 @pytest.mark.parametrize("metric", ["calc_information_ratio", "calc_prob_mom"])
 @pytest.mark.parametrize("shape", ["frame_series", "series_frame", "frame_frame"])
 @pytest.mark.parametrize("duplicate_columns", [False, True])
