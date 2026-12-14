@@ -1830,6 +1830,19 @@ def _observed_frame_endpoints(prices):
     return first, last, starts, ends
 
 
+def _endpoint_price_ratio(prices, first, last):
+    def is_half(dtype):
+        return isinstance(dtype, np.dtype) and dtype.type is np.float16
+
+    if isinstance(prices, pd.Series):
+        if is_half(prices.dtype):
+            first, last = np.float64(first), np.float64(last)
+    elif is_half(first.dtype) and prices.dtypes.map(is_half).all():
+        # A mixed frame can still produce a float16 endpoint row.
+        first, last = first.astype("float64"), last.astype("float64")
+    return last / first
+
+
 def calc_cagr(prices):
     """
     Calculates the `CAGR (compound annual growth rate) <https://www.investopedia.com/terms/c/cagr.asp>`_ for given prices.
@@ -1854,7 +1867,7 @@ def calc_cagr(prices):
                 # A ratio of one raised to NaN would still give one.
                 first = first.mask(zero_duration)
                 years[zero_duration] = np.nan
-            return (last / first) ** (1 / years) - 1
+            return _endpoint_price_ratio(prices, first, last) ** (1 / years) - 1
         observed = prices.dropna()
         # Preserve the established insufficient-data behavior outside this fix.
         if len(observed) >= 2:
@@ -1863,7 +1876,7 @@ def calc_cagr(prices):
     years = year_frac(prices.index[0], prices.index[-1]) if len(prices) > 1 and not prices.empty else 0.0
     if years == 0:
         return np.nan if isinstance(prices, pd.Series) else pd.Series(np.nan, index=prices.columns, dtype=float)
-    return (prices.iloc[-1] / prices.iloc[0]) ** (1 / years) - 1
+    return _endpoint_price_ratio(prices, prices.iloc[0], prices.iloc[-1]) ** (1 / years) - 1
 
 
 def calc_risk_return_ratio(returns, nperiods=None, annualize=True):
@@ -2083,13 +2096,13 @@ def calc_total_return(prices):
     if not prices.empty and prices.iloc[[0, -1]].isna().to_numpy().any():
         if isinstance(prices, pd.DataFrame):
             first, last, _, _ = _observed_frame_endpoints(prices)
-            return last / first - 1
+            return _endpoint_price_ratio(prices, first, last) - 1
         observed = prices.dropna()
         # Preserve the established insufficient-data behavior outside this fix.
         if len(observed) >= 2:
             prices = observed
 
-    return (prices.iloc[-1] / prices.iloc[0]) - 1
+    return _endpoint_price_ratio(prices, prices.iloc[0], prices.iloc[-1]) - 1
 
 
 def year_frac(start, end):

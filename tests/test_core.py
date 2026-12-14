@@ -993,6 +993,56 @@ def test_cagr_df(df):
     aae(actual["C"], -0.205, 3)
 
 
+@mark.parametrize("layout", ["series", "frame", "ragged"])
+@mark.parametrize("byte_order", ["=", "S"], ids=["native", "swapped"])
+def test_endpoint_returns_preserve_float16_price_changes(layout, byte_order):
+    dates = pd.to_datetime(["2010-01-01", "2010-10-01", "2013-01-01"])
+    values = [100, 75, 100.0625]
+    if layout == "ragged":
+        dates = dates.insert(0, pd.Timestamp("2009-01-01"))
+        values.insert(0, np.nan)
+    dtype = np.dtype("float16").newbyteorder(byte_order)
+    half = pd.Series(values, index=dates, dtype=dtype, name="asset")
+    prices = half if layout == "series" else half.to_frame()
+
+    total = 0.0625 / 100
+    cagr = math.expm1(math.log1p(total) * 365.25 / 1096)
+    original = prices.copy()
+    for actual, expected in (
+        (ffn.calc_total_return(prices), total),
+        (prices.calc_cagr(), cagr),
+        (prices.calc_calmar_ratio(), cagr / 0.25),
+    ):
+        if isinstance(prices, pd.DataFrame):
+            pd.testing.assert_index_equal(actual.index, prices.columns, exact=True)
+            actual = actual.iloc[0]
+        assert actual == approx(expected, rel=0, abs=1e-14)
+    if isinstance(prices, pd.DataFrame):
+        pd.testing.assert_frame_equal(prices, original)
+    else:
+        pd.testing.assert_series_equal(prices, original)
+
+
+def test_cagr_float16_widens_before_the_endpoint_ratio_overflows():
+    dates = pd.to_datetime(["2010-01-01", "2020-01-01"])
+    prices = pd.Series([0.5, 60_000], index=dates, dtype="float16")
+    expected = math.expm1(math.log(120_000) * 365.25 / 3652)
+    assert float(ffn.calc_total_return(prices)) == 119_999
+    assert ffn.calc_cagr(prices) == approx(expected)
+
+
+@mark.parametrize("peer_dtype", ["int8", "object"])
+def test_endpoint_returns_keep_native_mixed_float16_arithmetic(peer_dtype):
+    dates = pd.to_datetime(["2010-01-01", "2010-10-01", "2013-01-01"])
+    half = pd.Series([100, 75, 100.0625], index=dates, dtype="float16", name="asset")
+    peer = pd.Series([100, 90, 112], index=dates, dtype=peer_dtype, name="asset")
+    prices = pd.concat([half, peer], axis=1).rename_axis(columns="security")
+
+    native_ratio = prices.iloc[-1] / prices.iloc[0]
+    pd.testing.assert_series_equal(prices.calc_total_return(), native_ratio - 1, check_exact=True)
+    pd.testing.assert_series_equal(prices.calc_cagr(), native_ratio ** (365.25 / 1096) - 1, check_exact=True)
+
+
 @mark.parametrize("dtype", ["float64", "Float64", object])
 @mark.parametrize("index", [pd.DatetimeIndex([]), pd.to_datetime(["2024-01-01"]), pd.RangeIndex(1), pd.to_datetime(["2024-01-01"] * 2)])
 def test_cagr_and_calmar_without_elapsed_time(dtype, index):
