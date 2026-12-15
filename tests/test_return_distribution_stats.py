@@ -1,0 +1,206 @@
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import ffn
+
+# Returns, losses and zero chosen so the statistics can be worked out by hand.
+RETURNS = pd.Series([0.02, -0.01, 0.03, -0.02, 0.0])
+
+FUNCTIONS = ["calc_omega_ratio", "calc_tail_ratio", "calc_downside_risk", "calc_value_at_risk", "calc_stability"]
+
+
+def _call(name, use_pandas, returns, **kwargs):
+    if name == "calc_downside_risk":
+        kwargs.setdefault("annualize", False)
+    if use_pandas:
+        return getattr(returns, name)(**kwargs)
+    return getattr(ffn, name)(returns, **kwargs)
+
+
+@pytest.fixture(params=[False, True], ids=["package", "pandas"])
+def use_pandas(request):
+    return request.param
+
+
+def test_omega_ratio_divides_gains_by_losses(use_pandas):
+    # Gains 0.02 + 0.03 over losses 0.01 + 0.02.
+    assert _call("calc_omega_ratio", use_pandas, RETURNS) == pytest.approx(5.0 / 3.0)
+
+
+def test_omega_ratio_measures_from_the_threshold(use_pandas):
+    # Excess over 1%: 0.01, -0.02, 0.02, -0.03, -0.01.
+    assert _call("calc_omega_ratio", use_pandas, RETURNS, threshold=0.01) == pytest.approx(0.5)
+
+
+def test_omega_ratio_without_losses(use_pandas):
+    assert _call("calc_omega_ratio", use_pandas, pd.Series([0.01, 0.0, 0.02])) == np.inf
+    assert np.isnan(_call("calc_omega_ratio", use_pandas, pd.Series([0.0, 0.0])))
+
+
+def test_omega_ratio_of_a_single_return(use_pandas):
+    # Unlike empyrical, which needs two returns, one return is enough.
+    assert _call("calc_omega_ratio", use_pandas, pd.Series([0.01])) == np.inf
+    assert _call("calc_omega_ratio", use_pandas, pd.Series([-0.01])) == 0.0
+
+
+def test_tail_ratio_compares_upper_and_lower_quantiles(use_pandas):
+    # Sorted: -0.02, -0.01, 0.0, 0.02, 0.03. The quartiles are -0.01 and 0.02.
+    assert _call("calc_tail_ratio", use_pandas, RETURNS, cutoff=0.25) == pytest.approx(2.0)
+
+
+def test_tail_ratio_with_a_zero_lower_quantile(use_pandas):
+    assert _call("calc_tail_ratio", use_pandas, pd.Series([0.0, 0.0, 0.01, 0.02]), cutoff=0.25) == np.inf
+
+
+def test_tail_ratio_rejects_a_cutoff_above_one_half():
+    with pytest.raises(ValueError, match="cutoff"):
+        ffn.calc_tail_ratio(RETURNS, cutoff=0.6)
+
+
+def test_downside_risk_is_root_mean_square_shortfall(use_pandas):
+    # Shortfalls 0.01 and 0.02 over five returns: sqrt(0.0005 / 5) = 0.01.
+    assert _call("calc_downside_risk", use_pandas, RETURNS) == pytest.approx(0.01)
+    assert _call("calc_downside_risk", use_pandas, RETURNS, annualize=True, nperiods=12) == pytest.approx(0.01 * np.sqrt(12))
+
+
+def test_downside_risk_measures_from_the_threshold(use_pandas):
+    # Shortfalls below -1%: only -0.02, by 0.01.
+    assert _call("calc_downside_risk", use_pandas, RETURNS, threshold=-0.01) == pytest.approx(np.sqrt(0.0001 / 5))
+
+
+def test_downside_risk_infers_the_frequency_from_dates():
+    returns = pd.Series(RETURNS.to_numpy(), index=pd.date_range("2020-01-31", periods=5, freq=pd.offsets.MonthEnd()))
+
+    assert returns.calc_downside_risk() == pytest.approx(0.01 * np.sqrt(12))
+
+
+def test_downside_risk_needs_a_frequency_to_annualize():
+    with pytest.raises(ValueError, match="nperiods"):
+        ffn.calc_downside_risk(RETURNS)
+
+
+@pytest.mark.parametrize("nperiods", [0, -1, np.nan, np.inf])
+def test_downside_risk_requires_finite_positive_periods(nperiods):
+    with pytest.raises(ValueError, match="finite and positive"):
+        ffn.calc_downside_risk(RETURNS, nperiods=nperiods)
+
+
+@pytest.mark.parametrize("returns", [pd.Series([], dtype=float), pd.Series([np.nan, np.nan])], ids=["empty", "all-missing"])
+def test_downside_risk_with_default_annualization_needs_a_frequency(returns):
+    # Same convention as calc_sortino_ratio: no inferable frequency raises.
+    with pytest.raises(ValueError, match="nperiods"):
+        ffn.calc_downside_risk(returns)
+    with pytest.raises(ValueError, match="nperiods"):
+        returns.calc_downside_risk()
+
+
+def test_downside_risk_is_the_sortino_denominator():
+    returns = pd.Series(RETURNS.to_numpy(), index=pd.date_range("2020-01-31", periods=5, freq=pd.offsets.MonthEnd()))
+
+    assert returns.calc_sortino_ratio() == pytest.approx(returns.mean() * 12 / returns.calc_downside_risk())
+
+
+def test_value_at_risk_is_the_interpolated_quantile(use_pandas):
+    assert _call("calc_value_at_risk", use_pandas, RETURNS, cutoff=0.25) == pytest.approx(-0.01)
+    # Position 0.1 * 4 = 0.4 between -0.02 and -0.01.
+    assert _call("calc_value_at_risk", use_pandas, RETURNS, cutoff=0.1) == pytest.approx(-0.016)
+
+
+def test_value_at_risk_rejects_a_cutoff_outside_zero_and_one():
+    with pytest.raises(ValueError, match="cutoff"):
+        ffn.calc_value_at_risk(RETURNS, cutoff=5)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_return_quantiles_with_infinities():
+    returns = pd.Series([-0.2, np.inf])
+    assert returns.calc_value_at_risk(cutoff=0) == -0.2
+    assert returns.calc_value_at_risk(cutoff=0.9) == np.inf
+    assert returns.calc_tail_ratio(cutoff=0) == np.inf
+    assert pd.isna(ffn.calc_value_at_risk([-np.inf, np.inf], cutoff=0.5))
+
+
+def test_stability_is_r_squared_of_cumulative_log_returns(use_pandas):
+    # Cumulative log returns 1, 0, 1, 0 against time 0..3: covariance -1 over
+    # variances 1 and 5, so R-squared is 1 / 5.
+    returns = pd.Series(np.expm1([1.0, -1.0, 1.0, -1.0]))
+
+    assert _call("calc_stability", use_pandas, returns) == pytest.approx(0.2)
+
+
+def test_stability_of_a_steady_curve_is_one(use_pandas):
+    assert _call("calc_stability", use_pandas, pd.Series([0.01] * 10)) == pytest.approx(1.0)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_stability_ignores_the_starting_level():
+    assert ffn.calc_stability([1.0, 1e-17, 1e-17, 1e-17]) == pytest.approx(1.0)
+    assert pd.isna(ffn.calc_stability([0.01, np.inf, 0.02]))
+
+
+@pytest.mark.parametrize("returns", [[0.0, 0.0, 0.0], [0.2, 0.0, 0.0], [0.01], [0.01, -1.0, 0.02]], ids=["flat", "flat-after-first", "one", "wiped-out"])
+def test_stability_is_undefined(use_pandas, returns):
+    assert np.isnan(_call("calc_stability", use_pandas, pd.Series(returns)))
+
+
+@pytest.mark.parametrize("name", FUNCTIONS)
+@pytest.mark.parametrize("returns", [pd.Series([], dtype=float), pd.Series([np.nan, np.nan])], ids=["empty", "all-missing"])
+def test_no_observations_give_nan(use_pandas, name, returns):
+    assert np.isnan(_call(name, use_pandas, returns))
+
+
+@pytest.mark.parametrize("name", FUNCTIONS)
+def test_missing_returns_are_ignored(use_pandas, name):
+    gapped = pd.Series([np.nan, 0.02, -0.01, np.nan, 0.03, -0.02, 0.0])
+
+    assert _call(name, use_pandas, gapped) == pytest.approx(_call(name, use_pandas, RETURNS))
+
+
+@pytest.mark.parametrize("name", FUNCTIONS)
+def test_dataframe_is_measured_per_column(use_pandas, name):
+    other = pd.Series([0.01, -0.03, 0.02, np.nan, 0.01, -0.01])
+    frame = pd.DataFrame({"a": RETURNS, "b": other})
+
+    result = _call(name, use_pandas, frame)
+
+    expected = pd.Series({"a": _call(name, use_pandas, RETURNS), "b": _call(name, use_pandas, other)})
+    pd.testing.assert_series_equal(result, expected)
+
+
+@pytest.mark.parametrize("name", FUNCTIONS)
+def test_one_column_frame_or_2d_array_gives_a_series(use_pandas, name):
+    expected = pd.Series({"a": _call(name, False, RETURNS)})
+
+    pd.testing.assert_series_equal(_call(name, use_pandas, RETURNS.to_frame("a")), expected)
+    pd.testing.assert_series_equal(_call(name, False, RETURNS.to_numpy().reshape(-1, 1)), expected.set_axis([0]))
+
+
+@pytest.mark.parametrize("name", FUNCTIONS)
+def test_nullable_and_ndarray_inputs_match_float(name):
+    expected = _call(name, False, RETURNS)
+
+    with_na = pd.Series([0.02, -0.01, None, 0.03, -0.02, 0.0], dtype="Float64")
+    assert _call(name, False, with_na) == pytest.approx(expected)
+    object_returns = pd.Series([0.02, -0.01, pd.NA, 0.03, -0.02, 0.0], dtype=object)
+    assert _call(name, False, object_returns) == pytest.approx(expected)
+    assert _call(name, False, RETURNS.to_numpy()) == pytest.approx(expected)
+
+
+def test_values_match_empyrical_reloaded():
+    # Computed once with empyrical-reloaded 0.7.3 on the 24-month Bacon (2008)
+    # portfolio: omega_ratio(annualization=1), tail_ratio, downside_risk
+    # (annualization=12), value_at_risk and stability_of_timeseries.
+    data = json.loads((Path(__file__).parent / "data" / "reference_values.json").read_text())
+    returns = pd.Series(data["fixtures"]["bacon_monthly"]["returns"], dtype=float)
+
+    assert returns.calc_omega_ratio() == pytest.approx(1.7797833935018048)
+    assert returns.calc_omega_ratio(threshold=0.005) == pytest.approx(1.2917933130699089)
+    assert returns.calc_tail_ratio() == pytest.approx(1.1748310810810811)
+    assert returns.calc_downside_risk(nperiods=12) == pytest.approx(0.07945753582889417)
+    assert returns.calc_value_at_risk() == pytest.approx(-0.0592)
+    assert returns.calc_value_at_risk(cutoff=0.1) == pytest.approx(-0.0454)
+    assert returns.calc_stability() == pytest.approx(0.5879117296650365)
