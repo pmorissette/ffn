@@ -3385,6 +3385,8 @@ def infer_nperiods(data, annualization_factor=None):
 
     With the default factor, daily and business-day data give 252 periods per
     year, data spaced every two days give 126, and monthly data give 12.
+    If the dates do not reveal a frequency, an attached CustomBusinessDay
+    offset supplies the business-day cadence.
 
     Args:
         * data (pandas.Series, pandas.DataFrame): Data with a datetime-like index,
@@ -3402,7 +3404,10 @@ def infer_nperiods(data, annualization_factor=None):
     freq = infer_freq(data)
 
     if freq is None:
-        return None
+        offset = getattr(getattr(data, "index", None), "freq", None)
+        if not isinstance(offset, pd.offsets.CustomBusinessDay):
+            return None
+        freq = f"{offset.n}B"
 
     # Split a leading multiplier off the alias, e.g. "30min" -> (30, "min").
     # A descending index yields a negative multiplier, e.g. "-30min".

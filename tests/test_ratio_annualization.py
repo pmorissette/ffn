@@ -55,6 +55,32 @@ def test_regular_frequency_still_annualizes(metric, returns, freq, periods):
     assert np.allclose(metric(returns), metric(returns, nperiods=periods))
 
 
+def test_declared_business_calendar_annualizes_ratios(metric, returns):
+    calendar = pd.offsets.CustomBusinessDay(holidays=["2024-01-15"])
+    returns.index = pd.date_range("2024-01-10", periods=len(returns), freq=calendar)
+    assert pd.infer_freq(returns.index) is None
+
+    if metric is ffn.calc_sortino_ratio:
+        denominator = np.sqrt((returns.clip(upper=0.0) ** 2).mean())
+    else:
+        denominator = returns.std(ddof=1)
+    assert np.allclose(metric(returns), returns.mean() / denominator * np.sqrt(252))
+
+    returns.index = pd.DatetimeIndex(returns.index.to_numpy())
+    with pytest.raises(ValueError, match="Cannot infer return frequency"):
+        metric(returns)
+
+
+def test_declared_business_calendar_respects_multiplier_and_factor():
+    calendar = pd.offsets.CustomBusinessDay(-2, holidays=["2024-01-15", "2024-01-22"])
+    index = pd.date_range("2024-01-26", periods=8, freq=calendar)
+    returns = pd.Series(0.01, index=index)
+
+    assert pd.infer_freq(index) is None
+    assert ffn.infer_nperiods(returns) == 126
+    assert ffn.infer_nperiods(returns, annualization_factor=365) == 182.5
+
+
 @pytest.mark.parametrize("name", ["calc_sharpe", "calc_sharpe_ratio", "calc_sortino", "calc_sortino_ratio", "calc_risk_return", "calc_risk_return_ratio"])
 def test_pandas_ratio_aliases_require_explicit_annualization(returns, name):
     metric = getattr(returns, name)
