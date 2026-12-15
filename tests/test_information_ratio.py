@@ -131,6 +131,24 @@ def test_half_precision_frame_preserves_information_ratio_metadata():
     assert result.flags.allows_duplicate_labels == native.flags.allows_duplicate_labels
 
 
+@pytest.mark.parametrize("as_frame", [False, True], ids=["series", "mixed-frame"])
+def test_half_precision_benchmark_differences_do_not_overflow(as_frame):
+    half = pd.Series([40_000, 43_008, 45_024, 47_008], dtype=np.float16, name="asset")
+    benchmark = pd.Series(np.full(len(half), -40_000, dtype=np.float16))
+    wide = pd.Series([-1, 2, -2, 3], dtype=np.float32, name="asset")
+    returns = pd.concat([half, wide], axis=1) if as_frame else half
+    reference = pd.concat([half.astype(float), wide], axis=1) if as_frame else half.astype(float)
+
+    for metric in (ffn.calc_information_ratio, ffn.calc_prob_mom):
+        expected = metric(reference, benchmark)
+        with np.errstate(over="raise", invalid="raise"):
+            actual = metric(returns, benchmark)
+        if as_frame:
+            pd.testing.assert_series_equal(actual, expected)
+        else:
+            assert actual == pytest.approx(expected)
+
+
 @pytest.mark.parametrize("metric", ["calc_information_ratio", "calc_prob_mom"])
 @pytest.mark.parametrize("shape", ["frame_series", "series_frame", "frame_frame"])
 @pytest.mark.parametrize("duplicate_columns", [False, True])

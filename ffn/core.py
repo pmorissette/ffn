@@ -2026,6 +2026,11 @@ def _return_roundoff(data):
 
 
 def _calc_information_ratio(diff_rets, returns, benchmark_returns):
+    is_frame = isinstance(diff_rets, pd.DataFrame)
+    dtypes = diff_rets.dtypes if is_frame else [diff_rets.dtype]
+    half_columns = np.array([dtype.type is np.float16 for dtype in dtypes], dtype=bool)
+    half_positions = np.flatnonzero(half_columns)
+
     # Sum the input rounding bounds with the same alignment as the subtraction.
     # Only paired observations in each column can affect its tracking error.
     bounds = _diff_returns(_return_roundoff(returns), -_return_roundoff(benchmark_returns))
@@ -2034,12 +2039,17 @@ def _calc_information_ratio(diff_rets, returns, benchmark_returns):
     if values.ndim == 1:
         values = values[:, None]
         bounds = bounds[:, None]
+    if half_positions.size:
+        # Widen the operands so the differences themselves retain precision.
+        wide_diff = _diff_returns(_widen_float_returns(returns, _volatility_dtype), _widen_float_returns(benchmark_returns, _volatility_dtype))
+        if is_frame:
+            values[:, half_columns] = wide_diff.iloc[:, half_columns].to_numpy(dtype=float, na_value=np.nan)
+        else:
+            values[:, 0] = wide_diff.to_numpy(dtype=float, na_value=np.nan)
     spread = np.fmax.reduce(values, axis=0, initial=-np.inf) - np.fmin.reduce(values, axis=0, initial=np.inf)
     no_spread = spread <= np.fmax.reduce(bounds, axis=0, initial=0.0)
 
-    if isinstance(diff_rets, pd.DataFrame):
-        half_columns = np.array([dtype.type is np.float16 for dtype in diff_rets.dtypes], dtype=bool)
-        half_positions = np.flatnonzero(half_columns)
+    if is_frame:
         native_diff = diff_rets
         native_no_spread = no_spread
         if half_positions.size:
@@ -2069,7 +2079,7 @@ def _calc_information_ratio(diff_rets, returns, benchmark_returns):
         combined.flags.allows_duplicate_labels = result.flags.allows_duplicate_labels
         return combined
 
-    if diff_rets.dtype.type is np.float16:
+    if half_positions.size:
         diff_rets = pd.Series(values[:, 0], copy=False)
     return _information_ratio_for_series(diff_rets, no_spread[0])
 
