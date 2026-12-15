@@ -2037,31 +2037,67 @@ def _return_roundoff(data):
 
 
 def _calc_information_ratio(diff_rets, returns, benchmark_returns):
-    diff_std = diff_rets.std(ddof=1)
+    is_frame = isinstance(diff_rets, pd.DataFrame)
+    dtypes = diff_rets.dtypes if is_frame else [diff_rets.dtype]
+    half_columns = np.array([dtype.type is np.float16 for dtype in dtypes], dtype=bool)
+    half_positions = np.flatnonzero(half_columns)
 
     # Sum the input rounding bounds with the same alignment as the subtraction.
     # Only paired observations in each column can affect its tracking error.
     bounds = _diff_returns(_return_roundoff(returns), -_return_roundoff(benchmark_returns))
     bounds = bounds.where(diff_rets.notna()).to_numpy(dtype=float, na_value=np.nan)
-    values = diff_rets.to_numpy(dtype=float, na_value=np.nan)
+    values = diff_rets.to_numpy(dtype=float, na_value=np.nan, copy=bool(half_positions.size))
     if values.ndim == 1:
         values = values[:, None]
         bounds = bounds[:, None]
+    if half_positions.size:
+        # Widen the operands so the differences themselves retain precision.
+        wide_diff = _diff_returns(_widen_float_returns(returns, _volatility_dtype), _widen_float_returns(benchmark_returns, _volatility_dtype))
+        if is_frame:
+            values[:, half_columns] = wide_diff.iloc[:, half_columns].to_numpy(dtype=float, na_value=np.nan)
+        else:
+            values[:, 0] = wide_diff.to_numpy(dtype=float, na_value=np.nan)
     spread = np.fmax.reduce(values, axis=0, initial=-np.inf) - np.fmin.reduce(values, axis=0, initial=np.inf)
     no_spread = spread <= np.fmax.reduce(bounds, axis=0, initial=0.0)
 
-    if isinstance(diff_std, pd.Series):
-        diff_mean = diff_rets.mean()
-        valid = diff_std.notna() & diff_std.ne(0) & ~no_spread
+    if is_frame:
+        native_diff = diff_rets
+        native_no_spread = no_spread
+        if half_positions.size:
+            # Exclude float16 before pandas reduces the frame. Its sample count can overflow.
+            native_diff = diff_rets.iloc[:, ~half_columns]
+            native_no_spread = no_spread[~half_columns]
+
+        diff_std = native_diff.std(ddof=1)
+        diff_mean = native_diff.mean()
+        valid = diff_std.notna() & diff_std.ne(0) & ~native_no_spread
         if diff_mean.dtype.kind == "f" and diff_mean.dtype.itemsize <= 8:
-            return np.divide(diff_mean, diff_std).where(valid, 0.0).astype(float)
+            result = np.divide(diff_mean, diff_std).where(valid, 0.0).astype(float)
+        else:
+            # Allocate object results explicitly: pandas 3 no longer upcasts on assignment.
+            result = pd.Series(0.0, index=diff_std.index, dtype=object if diff_mean.dtype == object else float)
+            result.loc[valid] = np.divide(diff_mean.loc[valid], diff_std.loc[valid])
 
-        # Allocate object results explicitly: pandas 3 no longer upcasts on assignment.
-        result = pd.Series(0.0, index=diff_std.index, dtype=object if diff_mean.dtype == object else float)
-        result.loc[valid] = np.divide(diff_mean.loc[valid], diff_std.loc[valid])
-        return result
+        if not half_positions.size:
+            return result
 
-    if pd.isna(diff_std) or diff_std == 0 or no_spread[0]:
+        # Assemble by position because column labels can repeat.
+        combined = pd.Series(0.0, index=diff_rets.columns, dtype=result.dtype)
+        combined.iloc[~half_columns] = result.to_numpy()
+        for position in half_positions:
+            combined.iloc[position] = _information_ratio_for_series(pd.Series(values[:, position], copy=False), no_spread[position])
+        combined.attrs = result.attrs
+        combined.flags.allows_duplicate_labels = result.flags.allows_duplicate_labels
+        return combined
+
+    if half_positions.size:
+        diff_rets = pd.Series(values[:, 0], copy=False)
+    return _information_ratio_for_series(diff_rets, no_spread[0])
+
+
+def _information_ratio_for_series(diff_rets, no_spread):
+    diff_std = diff_rets.std(ddof=1)
+    if pd.isna(diff_std) or diff_std == 0 or no_spread:
         return 0.0
 
     return np.divide(diff_rets.mean(), diff_std)
