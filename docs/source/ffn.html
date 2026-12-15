@@ -598,6 +598,45 @@ is greater than zero, or <code class="docutils literal notranslate"><span class=
 </dd></dl>
 
 <dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_downside_risk">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_downside_risk</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">threshold</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">nperiods</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">annualize</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">True</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_downside_risk"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_downside_risk" title="Link to this definition">¶</a></dt>
+<dd><p>Calculates the downside deviation of a return series.</p>
+<p>This is the root mean square of the shortfalls below <code class="docutils literal notranslate"><span class="pre">threshold</span></code>, where
+returns at or above the threshold count as zero shortfall. It is the
+denominator <a class="reference internal" href="#ffn.core.calc_sortino_ratio" title="ffn.core.calc_sortino_ratio"><code class="xref py py-func docutils literal notranslate"><span class="pre">calc_sortino_ratio()</span></code></a> uses, with a threshold of 0.</p>
+<p>Missing returns are ignored. With <code class="docutils literal notranslate"><span class="pre">annualize=False</span></code> or an explicit
+<code class="docutils literal notranslate"><span class="pre">nperiods</span></code>, an empty or all-missing series gives NaN. With the default
+annualization the frequency must be inferable from the index, as in
+<a class="reference internal" href="#ffn.core.calc_sortino_ratio" title="ffn.core.calc_sortino_ratio"><code class="xref py py-func docutils literal notranslate"><span class="pre">calc_sortino_ratio()</span></code></a>, so an empty Series, or an all-missing one
+without a date index, raises ValueError.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>returns</strong> (<em>*</em>) – Returns</p></li>
+<li><p><strong>threshold</strong> (<em>*</em>) – Minimum acceptable return per period, in the same
+units as <code class="docutils literal notranslate"><span class="pre">returns</span></code>. It is not annualized. Defaults to 0.</p></li>
+<li><p><strong>nperiods</strong> (<em>*</em>) – Number of periods per year used for annualization.
+Inferred from the index when omitted.</p></li>
+<li><p><strong>annualize</strong> (<em>*</em>) – Multiply by <code class="docutils literal notranslate"><span class="pre">sqrt(nperiods)</span></code>. Defaults to True.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><p><strong>* ValueError</strong> – If annualize is True and nperiods is missing, nonfinite or nonpositive.</p>
+</dd>
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p><ul class="simple">
+<li><dl class="simple">
+<dt>float for a Series or 1-d ndarray, or a Series indexed by column</dt><dd><p>for a DataFrame or 2-d ndarray (even with a single column)</p>
+</dd>
+</dl>
+</li>
+</ul>
+</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
 <dt class="sig sig-object py" id="ffn.core.calc_erc_weights">
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_erc_weights</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">initial_weights</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">risk_weights</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">covar_method</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'ledoit-wolf'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">risk_parity_method</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'ccd'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">maximum_iterations</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">100</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">tolerance</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">1e-08</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_erc_weights"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_erc_weights" title="Link to this definition">¶</a></dt>
 <dd><p>Calculates the equal risk contribution / risk parity weights given a
@@ -764,6 +803,37 @@ monthly_prices.</p>
 </dd></dl>
 
 <dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_omega_ratio">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_omega_ratio</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">threshold</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.0</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_omega_ratio"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_omega_ratio" title="Link to this definition">¶</a></dt>
+<dd><p>Calculates the <a class="reference external" href="https://en.wikipedia.org/wiki/Omega_ratio">Omega ratio</a> of a return series.</p>
+<p>The Omega ratio is the sum of the returns above <code class="docutils literal notranslate"><span class="pre">threshold</span></code> (measured
+from the threshold) divided by the sum of the shortfalls below it. A value
+above 1 means the gains over the threshold outweigh the losses under it.</p>
+<p>Missing returns are ignored. An empty series gives NaN. When no return
+falls below the threshold the result is <code class="docutils literal notranslate"><span class="pre">inf</span></code> if some return is above
+it and NaN if every return equals it.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>returns</strong> (<em>*</em>) – Returns</p></li>
+<li><p><strong>threshold</strong> (<em>*</em>) – Minimum acceptable return per period, in the same
+units as <code class="docutils literal notranslate"><span class="pre">returns</span></code>. It is not annualized. Defaults to 0.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><dl class="simple">
+<dt>float for a Series or 1-d ndarray, or a Series indexed by column</dt><dd><p>for a DataFrame or 2-d ndarray (even with a single column)</p>
+</dd>
+</dl>
+</li>
+</ul>
+</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
 <dt class="sig sig-object py" id="ffn.core.calc_perf_stats">
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_perf_stats</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">prices</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">risk_free_rate</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">annualization_factor</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">252</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_perf_stats"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_perf_stats" title="Link to this definition">¶</a></dt>
 <dd><p>Calculates the performance statistics given an object.
@@ -920,6 +990,33 @@ scalar risk-free rate still needs nperiods when annualize=False.</p></li>
 </dd></dl>
 
 <dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_stability">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_stability</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_stability"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_stability" title="Link to this definition">¶</a></dt>
+<dd><p>Calculates the stability of a return series.</p>
+<p>Stability is the R-squared of an ordinary least squares fit of the
+cumulative log returns against time. It is close to 1 when the equity
+curve grows (or falls) at a steady rate and close to 0 when it wanders.</p>
+<p>Missing returns are dropped before cumulating. Fewer than two returns,
+an infinite return, a return of -100% or worse, or a flat cumulative
+curve (all returns after the first equal to zero) give NaN.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>returns</strong> (<em>*</em>) – Returns</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><dl class="simple">
+<dt>float for a Series or 1-d ndarray, or a Series indexed by column</dt><dd><p>for a DataFrame or 2-d ndarray (even with a single column)</p>
+</dd>
+</dl>
+</li>
+</ul>
+</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
 <dt class="sig sig-object py" id="ffn.core.calc_stats">
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_stats</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">prices</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">annualization_factor</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_stats"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_stats" title="Link to this definition">¶</a></dt>
 <dd><p>Calculates performance stats of a given object.</p>
@@ -940,12 +1037,74 @@ is returned.</p>
 </dd></dl>
 
 <dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_tail_ratio">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_tail_ratio</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">cutoff</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.05</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_tail_ratio"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_tail_ratio" title="Link to this definition">¶</a></dt>
+<dd><p>Calculates the tail ratio of a return series.</p>
+<p>The tail ratio is the absolute value of the <code class="docutils literal notranslate"><span class="pre">1</span> <span class="pre">-</span> <span class="pre">cutoff</span></code> quantile of the
+returns divided by the absolute value of the <code class="docutils literal notranslate"><span class="pre">cutoff</span></code> quantile. With the
+default cutoff it compares the 95th and 5th percentiles: a ratio of 0.5
+means the bad tail is twice as large as the good one. Quantiles use linear
+interpolation, as in <code class="docutils literal notranslate"><span class="pre">numpy.percentile</span></code>.</p>
+<p>Missing returns are ignored and an empty series gives NaN. Interpolating
+between opposite infinities also gives NaN.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>returns</strong> (<em>*</em>) – Returns</p></li>
+<li><p><strong>cutoff</strong> (<em>*</em>) – Lower quantile, between 0 and 0.5. Defaults to 0.05.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><dl class="simple">
+<dt>float for a Series or 1-d ndarray, or a Series indexed by column</dt><dd><p>for a DataFrame or 2-d ndarray (even with a single column)</p>
+</dd>
+</dl>
+</li>
+</ul>
+</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
 <dt class="sig sig-object py" id="ffn.core.calc_total_return">
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_total_return</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">prices</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_total_return"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_total_return" title="Link to this definition">¶</a></dt>
 <dd><p>Calculates the total return of given prices.</p>
 <p>Each Series or DataFrame column uses its first and last observed prices when
 at least two observations are available.</p>
 <p>last / first - 1</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_value_at_risk">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_value_at_risk</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">cutoff</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.05</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_value_at_risk"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_value_at_risk" title="Link to this definition">¶</a></dt>
+<dd><p>Calculates the historical <a class="reference external" href="https://en.wikipedia.org/wiki/Value_at_risk">value at risk</a> of a return series.</p>
+<p>This is the <code class="docutils literal notranslate"><span class="pre">cutoff</span></code> quantile of the observed returns, with linear
+interpolation as in <code class="docutils literal notranslate"><span class="pre">numpy.percentile</span></code>. It is returned as a return, so a
+loss is negative. A result of -0.02 is the interpolated estimate of the
+return at the <code class="docutils literal notranslate"><span class="pre">cutoff</span></code> lower tail, a 2% loss; it is an estimate from the
+sample, not an exact share of the observed periods.</p>
+<p>Missing returns are ignored and an empty series gives NaN. Interpolating
+between opposite infinities also gives NaN.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>returns</strong> (<em>*</em>) – Returns</p></li>
+<li><p><strong>cutoff</strong> (<em>*</em>) – Quantile between 0 and 1. Defaults to 0.05.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><dl class="simple">
+<dt>float for a Series or 1-d ndarray, or a Series indexed by column</dt><dd><p>for a DataFrame or 2-d ndarray (even with a single column)</p>
+</dd>
+</dl>
+</li>
+</ul>
+</p>
+</dd>
+</dl>
 </dd></dl>
 
 <dl class="py function">

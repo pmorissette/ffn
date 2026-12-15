@@ -4349,6 +4349,239 @@ window.runMermaid = runMermaid;</script>
 
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_reduce_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">fn</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Apply ``fn`` to the non-missing float64 values of each return column.</span>
+
+<span class="sd">    A Series (or 1-d ndarray) gives a float and a DataFrame (or 2-d ndarray)</span>
+<span class="sd">    gives a Series indexed by column, so every column is measured on its own</span>
+<span class="sd">    observations.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">PandasObject</span><span class="p">):</span>
+        <span class="n">returns</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span> <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">ndim</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">1</span> <span class="k">else</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">reduce</span><span class="p">(</span><span class="n">column</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">column</span><span class="o">.</span><span class="n">dtype</span> <span class="o">==</span> <span class="nb">object</span><span class="p">:</span>
+            <span class="c1"># Older pandas casts object arrays before it replaces pd.NA.</span>
+            <span class="n">values</span> <span class="o">=</span> <span class="n">column</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">na_value</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">values</span> <span class="o">=</span> <span class="n">column</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">,</span> <span class="n">na_value</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">fn</span><span class="p">(</span><span class="n">values</span><span class="p">[</span><span class="o">~</span><span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">values</span><span class="p">)])</span>
+
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">):</span>
+        <span class="k">return</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">([</span><span class="n">reduce</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">iloc</span><span class="p">[:,</span> <span class="n">i</span><span class="p">])</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">])],</span> <span class="n">index</span><span class="o">=</span><span class="n">returns</span><span class="o">.</span><span class="n">columns</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">reduce</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_return_quantiles</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">cutoffs</span><span class="p">):</span>
+    <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">values</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">quantile</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">cutoffs</span><span class="p">)</span>
+    <span class="c1"># Interpolate by rank so an infinite endpoint doesn't corrupt an exact rank.</span>
+    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">interp</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">cutoffs</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">)),</span> <span class="n">np</span><span class="o">.</span><span class="n">sort</span><span class="p">(</span><span class="n">values</span><span class="p">))</span>
+
+
+<div class="viewcode-block" id="calc_omega_ratio">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_omega_ratio">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_omega_ratio</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">threshold</span><span class="o">=</span><span class="mf">0.0</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Calculates the `Omega ratio &lt;https://en.wikipedia.org/wiki/Omega_ratio&gt;`_ of a return series.</span>
+
+<span class="sd">    The Omega ratio is the sum of the returns above ``threshold`` (measured</span>
+<span class="sd">    from the threshold) divided by the sum of the shortfalls below it. A value</span>
+<span class="sd">    above 1 means the gains over the threshold outweigh the losses under it.</span>
+
+<span class="sd">    Missing returns are ignored. An empty series gives NaN. When no return</span>
+<span class="sd">    falls below the threshold the result is ``inf`` if some return is above</span>
+<span class="sd">    it and NaN if every return equals it.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * returns (Series, DataFrame, ndarray): Returns</span>
+<span class="sd">        * threshold (float): Minimum acceptable return per period, in the same</span>
+<span class="sd">            units as ``returns``. It is not annualized. Defaults to 0.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * float for a Series or 1-d ndarray, or a Series indexed by column</span>
+<span class="sd">            for a DataFrame or 2-d ndarray (even with a single column)</span>
+<span class="sd">    """</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">omega</span><span class="p">(</span><span class="n">values</span><span class="p">):</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+        <span class="n">excess</span> <span class="o">=</span> <span class="n">values</span> <span class="o">-</span> <span class="n">threshold</span>
+        <span class="n">gains</span> <span class="o">=</span> <span class="n">excess</span><span class="p">[</span><span class="n">excess</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+        <span class="n">losses</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">excess</span><span class="p">[</span><span class="n">excess</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span>
+        <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">invalid</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">,</span> <span class="n">divide</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">divide</span><span class="p">(</span><span class="n">gains</span><span class="p">,</span> <span class="n">losses</span><span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">_reduce_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">omega</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="calc_tail_ratio">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_tail_ratio">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_tail_ratio</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">cutoff</span><span class="o">=</span><span class="mf">0.05</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Calculates the tail ratio of a return series.</span>
+
+<span class="sd">    The tail ratio is the absolute value of the ``1 - cutoff`` quantile of the</span>
+<span class="sd">    returns divided by the absolute value of the ``cutoff`` quantile. With the</span>
+<span class="sd">    default cutoff it compares the 95th and 5th percentiles: a ratio of 0.5</span>
+<span class="sd">    means the bad tail is twice as large as the good one. Quantiles use linear</span>
+<span class="sd">    interpolation, as in ``numpy.percentile``.</span>
+
+<span class="sd">    Missing returns are ignored and an empty series gives NaN. Interpolating</span>
+<span class="sd">    between opposite infinities also gives NaN.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * returns (Series, DataFrame, ndarray): Returns</span>
+<span class="sd">        * cutoff (float): Lower quantile, between 0 and 0.5. Defaults to 0.05.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * float for a Series or 1-d ndarray, or a Series indexed by column</span>
+<span class="sd">            for a DataFrame or 2-d ndarray (even with a single column)</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="mi">0</span> <span class="o">&lt;=</span> <span class="n">cutoff</span> <span class="o">&lt;=</span> <span class="mf">0.5</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"cutoff must be between 0 and 0.5"</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">tail</span><span class="p">(</span><span class="n">values</span><span class="p">):</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+        <span class="n">lower</span><span class="p">,</span> <span class="n">upper</span> <span class="o">=</span> <span class="n">_return_quantiles</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="p">[</span><span class="n">cutoff</span><span class="p">,</span> <span class="mf">1.0</span> <span class="o">-</span> <span class="n">cutoff</span><span class="p">])</span>
+        <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">invalid</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">,</span> <span class="n">divide</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">divide</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">upper</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">lower</span><span class="p">))</span>
+
+    <span class="k">return</span> <span class="n">_reduce_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">tail</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="calc_downside_risk">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_downside_risk">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_downside_risk</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">threshold</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">annualize</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Calculates the downside deviation of a return series.</span>
+
+<span class="sd">    This is the root mean square of the shortfalls below ``threshold``, where</span>
+<span class="sd">    returns at or above the threshold count as zero shortfall. It is the</span>
+<span class="sd">    denominator :func:`calc_sortino_ratio` uses, with a threshold of 0.</span>
+
+<span class="sd">    Missing returns are ignored. With ``annualize=False`` or an explicit</span>
+<span class="sd">    ``nperiods``, an empty or all-missing series gives NaN. With the default</span>
+<span class="sd">    annualization the frequency must be inferable from the index, as in</span>
+<span class="sd">    :func:`calc_sortino_ratio`, so an empty Series, or an all-missing one</span>
+<span class="sd">    without a date index, raises ValueError.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * returns (Series, DataFrame, ndarray): Returns</span>
+<span class="sd">        * threshold (float): Minimum acceptable return per period, in the same</span>
+<span class="sd">            units as ``returns``. It is not annualized. Defaults to 0.</span>
+<span class="sd">        * nperiods (int): Number of periods per year used for annualization.</span>
+<span class="sd">            Inferred from the index when omitted.</span>
+<span class="sd">        * annualize (bool): Multiply by ``sqrt(nperiods)``. Defaults to True.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        * ValueError: If annualize is True and nperiods is missing, nonfinite or nonpositive.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * float for a Series or 1-d ndarray, or a Series indexed by column</span>
+<span class="sd">            for a DataFrame or 2-d ndarray (even with a single column)</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="n">annualize</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">PandasObject</span><span class="p">):</span>
+            <span class="n">nperiods</span> <span class="o">=</span> <span class="n">infer_nperiods</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Cannot infer return frequency. Pass nperiods or set annualize=False."</span><span class="p">)</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">nperiods</span><span class="p">)</span> <span class="ow">or</span> <span class="n">nperiods</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"nperiods must be finite and positive."</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">downside</span><span class="p">(</span><span class="n">values</span><span class="p">):</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+        <span class="n">shortfall</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">minimum</span><span class="p">(</span><span class="n">values</span> <span class="o">-</span> <span class="n">threshold</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">square</span><span class="p">(</span><span class="n">shortfall</span><span class="p">)))</span>
+
+    <span class="n">result</span> <span class="o">=</span> <span class="n">_reduce_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">downside</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">annualize</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">result</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">nperiods</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">result</span></div>
+
+
+
+<div class="viewcode-block" id="calc_value_at_risk">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_value_at_risk">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_value_at_risk</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">cutoff</span><span class="o">=</span><span class="mf">0.05</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Calculates the historical `value at risk &lt;https://en.wikipedia.org/wiki/Value_at_risk&gt;`_ of a return series.</span>
+
+<span class="sd">    This is the ``cutoff`` quantile of the observed returns, with linear</span>
+<span class="sd">    interpolation as in ``numpy.percentile``. It is returned as a return, so a</span>
+<span class="sd">    loss is negative. A result of -0.02 is the interpolated estimate of the</span>
+<span class="sd">    return at the ``cutoff`` lower tail, a 2% loss; it is an estimate from the</span>
+<span class="sd">    sample, not an exact share of the observed periods.</span>
+
+<span class="sd">    Missing returns are ignored and an empty series gives NaN. Interpolating</span>
+<span class="sd">    between opposite infinities also gives NaN.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * returns (Series, DataFrame, ndarray): Returns</span>
+<span class="sd">        * cutoff (float): Quantile between 0 and 1. Defaults to 0.05.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * float for a Series or 1-d ndarray, or a Series indexed by column</span>
+<span class="sd">            for a DataFrame or 2-d ndarray (even with a single column)</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="mi">0</span> <span class="o">&lt;=</span> <span class="n">cutoff</span> <span class="o">&lt;=</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"cutoff must be between 0 and 1"</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">var</span><span class="p">(</span><span class="n">values</span><span class="p">):</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+        <span class="k">return</span> <span class="n">_return_quantiles</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">cutoff</span><span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">_reduce_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">var</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="calc_stability">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_stability">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_stability</span><span class="p">(</span><span class="n">returns</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Calculates the stability of a return series.</span>
+
+<span class="sd">    Stability is the R-squared of an ordinary least squares fit of the</span>
+<span class="sd">    cumulative log returns against time. It is close to 1 when the equity</span>
+<span class="sd">    curve grows (or falls) at a steady rate and close to 0 when it wanders.</span>
+
+<span class="sd">    Missing returns are dropped before cumulating. Fewer than two returns,</span>
+<span class="sd">    an infinite return, a return of -100% or worse, or a flat cumulative</span>
+<span class="sd">    curve (all returns after the first equal to zero) give NaN.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * returns (Series, DataFrame, ndarray): Returns</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * float for a Series or 1-d ndarray, or a Series indexed by column</span>
+<span class="sd">            for a DataFrame or 2-d ndarray (even with a single column)</span>
+<span class="sd">    """</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">stability</span><span class="p">(</span><span class="n">values</span><span class="p">):</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">2</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">values</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()</span> <span class="ow">or</span> <span class="p">(</span><span class="n">values</span> <span class="o">&lt;=</span> <span class="o">-</span><span class="mi">1</span><span class="p">)</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+        <span class="c1"># The first return only shifts the intercept. Starting at zero preserves small later moves.</span>
+        <span class="n">curve</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">r_</span><span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">values</span><span class="p">[</span><span class="mi">1</span><span class="p">:]]))</span>
+        <span class="c1"># A flat curve (every return zero after the first) has no variance to</span>
+        <span class="c1"># explain. Check before centering, where rounding in the mean can leave</span>
+        <span class="c1"># a tiny residual that looks like variance.</span>
+        <span class="k">if</span> <span class="n">curve</span><span class="o">.</span><span class="n">max</span><span class="p">()</span> <span class="o">==</span> <span class="n">curve</span><span class="o">.</span><span class="n">min</span><span class="p">():</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+        <span class="n">time</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">curve</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+        <span class="n">curve_dev</span> <span class="o">=</span> <span class="n">curve</span> <span class="o">-</span> <span class="n">curve</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span>
+        <span class="n">time_dev</span> <span class="o">=</span> <span class="n">time</span> <span class="o">-</span> <span class="n">time</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">curve_dev</span><span class="p">,</span> <span class="n">time_dev</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span> <span class="o">/</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">curve_dev</span><span class="p">,</span> <span class="n">curve_dev</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">time_dev</span><span class="p">,</span> <span class="n">time_dev</span><span class="p">))</span>
+
+    <span class="k">return</span> <span class="n">_reduce_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">stability</span><span class="p">)</span></div>
+
+
+
 <div class="viewcode-block" id="calc_expected_max_sharpe">
 <a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_expected_max_sharpe">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">calc_expected_max_sharpe</span><span class="p">(</span><span class="n">n_trials</span><span class="p">,</span> <span class="n">sr_std</span><span class="p">):</span>
@@ -4754,7 +4987,12 @@ window.runMermaid = runMermaid;</script>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">to_ulcer_index</span> <span class="o">=</span> <span class="n">to_ulcer_index</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">to_ulcer_performance_index</span> <span class="o">=</span> <span class="n">to_ulcer_performance_index</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">to_pain_index</span> <span class="o">=</span> <span class="n">to_pain_index</span>
-    <span class="n">PandasObject</span><span class="o">.</span><span class="n">to_pain_ratio</span> <span class="o">=</span> <span class="n">to_pain_ratio</span></div>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">to_pain_ratio</span> <span class="o">=</span> <span class="n">to_pain_ratio</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_omega_ratio</span> <span class="o">=</span> <span class="n">calc_omega_ratio</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_tail_ratio</span> <span class="o">=</span> <span class="n">calc_tail_ratio</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_downside_risk</span> <span class="o">=</span> <span class="n">calc_downside_risk</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_value_at_risk</span> <span class="o">=</span> <span class="n">calc_value_at_risk</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_stability</span> <span class="o">=</span> <span class="n">calc_stability</span></div>
 
 </pre></div>
 
