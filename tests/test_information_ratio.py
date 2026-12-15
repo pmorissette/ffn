@@ -131,19 +131,26 @@ def test_half_precision_frame_preserves_information_ratio_metadata():
     assert result.flags.allows_duplicate_labels == native.flags.allows_duplicate_labels
 
 
-@pytest.mark.parametrize("as_frame", [False, True], ids=["series", "mixed-frame"])
-def test_half_precision_benchmark_differences_do_not_overflow(as_frame):
-    half = pd.Series([40_000, 43_008, 45_024, 47_008], dtype=np.float16, name="asset")
-    benchmark = pd.Series(np.full(len(half), -40_000, dtype=np.float16))
-    wide = pd.Series([-1, 2, -2, 3], dtype=np.float32, name="asset")
-    returns = pd.concat([half, wide], axis=1) if as_frame else half
-    reference = pd.concat([half.astype(float), wide], axis=1) if as_frame else half.astype(float)
+@pytest.mark.parametrize("layout", ["series", "frame", "mixed-frame"])
+def test_half_precision_benchmark_differences_do_not_overflow(layout):
+    dates = pd.date_range("2024-01-01", periods=4)
+    repeated = dates.take([0, 0, 1, 2])
+    half = pd.Series([40_000, 43_008, 45_024, 47_008], dtype=np.float16, index=repeated, name="asset")
+    benchmark = pd.Series(np.full(len(half), -40_000, dtype=np.float16), index=dates)
+    if layout == "series":
+        returns, reference = half, half.astype(float)
+    elif layout == "frame":
+        returns, reference = half.to_frame(), half.astype(float).to_frame()
+    else:
+        wide = pd.Series([-1, 2, -2, 3], dtype=np.float32, index=repeated, name="asset")
+        returns = pd.concat([half, wide], axis=1)
+        reference = pd.concat([half.astype(float), wide], axis=1)
 
     for metric in (ffn.calc_information_ratio, ffn.calc_prob_mom):
         expected = metric(reference, benchmark)
         with np.errstate(over="raise", invalid="raise"):
             actual = metric(returns, benchmark)
-        if as_frame:
+        if layout != "series":
             pd.testing.assert_series_equal(actual, expected)
         else:
             assert actual == pytest.approx(expected)

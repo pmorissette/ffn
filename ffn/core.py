@@ -2035,7 +2035,7 @@ def _calc_information_ratio(diff_rets, returns, benchmark_returns):
     # Only paired observations in each column can affect its tracking error.
     bounds = _diff_returns(_return_roundoff(returns), -_return_roundoff(benchmark_returns))
     bounds = bounds.where(diff_rets.notna()).to_numpy(dtype=float, na_value=np.nan)
-    values = diff_rets.to_numpy(dtype=float, na_value=np.nan)
+    values = diff_rets.to_numpy(dtype=float, na_value=np.nan, copy=bool(half_positions.size))
     if values.ndim == 1:
         values = values[:, None]
         bounds = bounds[:, None]
