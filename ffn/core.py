@@ -3705,6 +3705,208 @@ def to_pain_ratio(prices, rf=0.0, nperiods=None):
     return np.divide(annual_excess * 100.0, prices.to_pain_index())
 
 
+def _reduce_returns(returns, fn):
+    """
+    Apply ``fn`` to the non-missing float64 values of each return column.
+
+    A Series (or 1-d ndarray) gives a float and a DataFrame (or 2-d ndarray)
+    gives a Series indexed by column, so every column is measured on its own
+    observations.
+    """
+    if not isinstance(returns, PandasObject):
+        returns = pd.DataFrame(returns) if np.ndim(returns) > 1 else pd.Series(returns)
+
+    def reduce(column):
+        values = column.to_numpy(dtype=float, na_value=np.nan)
+        return fn(values[~np.isnan(values)])
+
+    if isinstance(returns, pd.DataFrame):
+        return pd.Series([reduce(returns.iloc[:, i]) for i in range(returns.shape[1])], index=returns.columns, dtype=float)
+    return reduce(returns)
+
+
+def calc_omega_ratio(returns, threshold=0.0):
+    """
+    Calculates the `Omega ratio <https://en.wikipedia.org/wiki/Omega_ratio>`_ of a return series.
+
+    The Omega ratio is the sum of the returns above ``threshold`` (measured
+    from the threshold) divided by the sum of the shortfalls below it. A value
+    above 1 means the gains over the threshold outweigh the losses under it.
+
+    Missing returns are ignored. An empty series gives NaN. When no return
+    falls below the threshold the result is ``inf`` if some return is above
+    it and NaN if every return equals it.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * threshold (float): Minimum acceptable return per period, in the same
+            units as ``returns``. It is not annualized. Defaults to 0.
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+
+    def omega(values):
+        if len(values) == 0:
+            return np.nan
+        excess = values - threshold
+        gains = excess[excess > 0].sum()
+        losses = np.abs(excess[excess < 0].sum())
+        with np.errstate(invalid="ignore", divide="ignore"):
+            return np.divide(gains, losses)
+
+    return _reduce_returns(returns, omega)
+
+
+def calc_tail_ratio(returns, cutoff=0.05):
+    """
+    Calculates the tail ratio of a return series.
+
+    The tail ratio is the absolute value of the ``1 - cutoff`` quantile of the
+    returns divided by the absolute value of the ``cutoff`` quantile. With the
+    default cutoff it compares the 95th and 5th percentiles: a ratio of 0.5
+    means the bad tail is twice as large as the good one. Quantiles use linear
+    interpolation, as in ``numpy.percentile``.
+
+    Missing returns are ignored and an empty series gives NaN.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * cutoff (float): Lower quantile, between 0 and 0.5. Defaults to 0.05.
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    if not 0 <= cutoff <= 0.5:
+        raise ValueError("cutoff must be between 0 and 0.5")
+
+    def tail(values):
+        if len(values) == 0:
+            return np.nan
+        lower, upper = np.quantile(values, [cutoff, 1.0 - cutoff])
+        with np.errstate(invalid="ignore", divide="ignore"):
+            return np.divide(np.abs(upper), np.abs(lower))
+
+    return _reduce_returns(returns, tail)
+
+
+def calc_downside_risk(returns, threshold=0.0, nperiods=None, annualize=True):
+    """
+    Calculates the downside deviation of a return series.
+
+    This is the root mean square of the shortfalls below ``threshold``, where
+    returns at or above the threshold count as zero shortfall. It is the
+    denominator :func:`calc_sortino_ratio` uses, with a threshold of 0.
+
+    Missing returns are ignored. With ``annualize=False`` or an explicit
+    ``nperiods``, an empty or all-missing series gives NaN. With the default
+    annualization the frequency must be inferable from the index, as in
+    :func:`calc_sortino_ratio`, so an empty Series, or an all-missing one
+    without a date index, raises ValueError.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * threshold (float): Minimum acceptable return per period, in the same
+            units as ``returns``. It is not annualized. Defaults to 0.
+        * nperiods (int): Number of periods per year used for annualization.
+            Inferred from the index when omitted.
+        * annualize (bool): Multiply by ``sqrt(nperiods)``. Defaults to True.
+
+    Raises:
+        * ValueError: If annualize is True and nperiods cannot be inferred.
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    if annualize:
+        if nperiods is None and isinstance(returns, PandasObject):
+            nperiods = infer_nperiods(returns)
+        if nperiods is None:
+            raise ValueError("Cannot infer return frequency. Pass nperiods or set annualize=False.")
+
+    def downside(values):
+        if len(values) == 0:
+            return np.nan
+        shortfall = np.minimum(values - threshold, 0.0)
+        return np.sqrt(np.mean(np.square(shortfall)))
+
+    result = _reduce_returns(returns, downside)
+    if annualize:
+        return result * np.sqrt(nperiods)
+    return result
+
+
+def calc_value_at_risk(returns, cutoff=0.05):
+    """
+    Calculates the historical `value at risk <https://en.wikipedia.org/wiki/Value_at_risk>`_ of a return series.
+
+    This is the ``cutoff`` quantile of the observed returns, with linear
+    interpolation as in ``numpy.percentile``. It is returned as a return, so a
+    loss is negative. A result of -0.02 is the interpolated estimate of the
+    return at the ``cutoff`` lower tail, a 2% loss; it is an estimate from the
+    sample, not an exact share of the observed periods.
+
+    Missing returns are ignored and an empty series gives NaN.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * cutoff (float): Quantile between 0 and 1. Defaults to 0.05.
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    if not 0 <= cutoff <= 1:
+        raise ValueError("cutoff must be between 0 and 1")
+
+    def var(values):
+        if len(values) == 0:
+            return np.nan
+        return np.quantile(values, cutoff)
+
+    return _reduce_returns(returns, var)
+
+
+def calc_stability(returns):
+    """
+    Calculates the stability of a return series.
+
+    Stability is the R-squared of an ordinary least squares fit of the
+    cumulative log returns against time. It is close to 1 when the equity
+    curve grows (or falls) at a steady rate and close to 0 when it wanders.
+
+    Missing returns are dropped before cumulating. Fewer than two returns,
+    a return of -100% or worse, or a flat cumulative curve (all returns
+    after the first equal to zero) give NaN.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+
+    def stability(values):
+        if len(values) < 2 or (values <= -1).any():
+            return np.nan
+        curve = np.cumsum(np.log1p(values))
+        # A flat curve (every return zero after the first) has no variance to
+        # explain. Check before centering, where rounding in the mean can leave
+        # a tiny residual that looks like variance.
+        if curve.max() == curve.min():
+            return np.nan
+        time = np.arange(len(curve), dtype=float)
+        curve_dev = curve - curve.mean()
+        time_dev = time - time.mean()
+        return np.dot(curve_dev, time_dev) ** 2 / (np.dot(curve_dev, curve_dev) * np.dot(time_dev, time_dev))
+
+    return _reduce_returns(returns, stability)
+
+
 def calc_expected_max_sharpe(n_trials, sr_std):
     """
     Calculates the expected maximum `Sharpe ratio <https://www.investopedia.com/terms/s/sharperatio.asp>`_
@@ -4097,3 +4299,8 @@ def extend_pandas():
     PandasObject.to_ulcer_performance_index = to_ulcer_performance_index
     PandasObject.to_pain_index = to_pain_index
     PandasObject.to_pain_ratio = to_pain_ratio
+    PandasObject.calc_omega_ratio = calc_omega_ratio
+    PandasObject.calc_tail_ratio = calc_tail_ratio
+    PandasObject.calc_downside_risk = calc_downside_risk
+    PandasObject.calc_value_at_risk = calc_value_at_risk
+    PandasObject.calc_stability = calc_stability
