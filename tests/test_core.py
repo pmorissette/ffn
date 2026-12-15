@@ -346,6 +346,23 @@ def test_performance_stats_display_preserves_annualized_lookbacks(path, capsys):
     assert stats.to_csv() == original_csv
 
 
+def test_performance_stats_display_labels_annualized_periodic_moments(capsys):
+    dates = pd.date_range("2024-01-31", periods=5, freq=pd.offsets.MonthEnd())
+    prices = pd.Series([100, 110, 88, 96.8, 106.48], index=dates, name="asset")
+    stats = prices.calc_perf_stats()
+
+    assert stats.display() is None
+    periodic = capsys.readouterr().out.split("Periodic:\n", 1)[1].split("\n\n", 1)[0]
+    rows = {label: values for label, *values in (line.rsplit(maxsplit=3) for line in periodic.splitlines()[2:])}
+
+    # Monthly sample mean and standard deviation are 2.5% and 15% before annualization.
+    assert "mean (ann.)" in rows and "vol (ann.)" in rows
+    assert rows["mean (ann.)"][1] == "30.00%"
+    assert rows["vol (ann.)"][1] == "51.96%"
+    assert rows["best"][1] == "10.00%"
+    assert rows["worst"][1] == "-20.00%"
+
+
 def test_to_returns_ts(ts):
     data = ts
     actual = data.to_returns()

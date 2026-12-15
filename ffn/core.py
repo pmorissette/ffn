@@ -722,13 +722,13 @@ class PerformanceStats:
                 fmtn(self.yearly_sharpe),
             ],
             [
-                "mean",
+                "mean (ann.)",
                 fmtp(self.daily_mean),
                 fmtp(self.monthly_mean),
                 fmtp(self.yearly_mean),
             ],
             [
-                "vol",
+                "vol (ann.)",
                 fmtp(self.daily_vol),
                 fmtp(self.monthly_vol),
                 fmtp(self.yearly_vol),
