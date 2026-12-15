@@ -3717,12 +3717,23 @@ def _reduce_returns(returns, fn):
         returns = pd.DataFrame(returns) if np.ndim(returns) > 1 else pd.Series(returns)
 
     def reduce(column):
-        values = column.to_numpy(dtype=float, na_value=np.nan)
+        if column.dtype == object:
+            # Older pandas casts object arrays before it replaces pd.NA.
+            values = column.to_numpy(na_value=np.nan).astype(float)
+        else:
+            values = column.to_numpy(dtype=float, na_value=np.nan)
         return fn(values[~np.isnan(values)])
 
     if isinstance(returns, pd.DataFrame):
         return pd.Series([reduce(returns.iloc[:, i]) for i in range(returns.shape[1])], index=returns.columns, dtype=float)
     return reduce(returns)
+
+
+def _return_quantiles(values, cutoffs):
+    if np.isfinite(values).all():
+        return np.quantile(values, cutoffs)
+    # Interpolate by rank so an infinite endpoint doesn't corrupt an exact rank.
+    return np.interp(np.asarray(cutoffs) * (len(values) - 1), np.arange(len(values)), np.sort(values))
 
 
 def calc_omega_ratio(returns, threshold=0.0):
@@ -3769,7 +3780,8 @@ def calc_tail_ratio(returns, cutoff=0.05):
     means the bad tail is twice as large as the good one. Quantiles use linear
     interpolation, as in ``numpy.percentile``.
 
-    Missing returns are ignored and an empty series gives NaN.
+    Missing returns are ignored and an empty series gives NaN. Interpolating
+    between opposite infinities also gives NaN.
 
     Args:
         * returns (Series, DataFrame, ndarray): Returns
@@ -3785,7 +3797,7 @@ def calc_tail_ratio(returns, cutoff=0.05):
     def tail(values):
         if len(values) == 0:
             return np.nan
-        lower, upper = np.quantile(values, [cutoff, 1.0 - cutoff])
+        lower, upper = _return_quantiles(values, [cutoff, 1.0 - cutoff])
         with np.errstate(invalid="ignore", divide="ignore"):
             return np.divide(np.abs(upper), np.abs(lower))
 
@@ -3815,7 +3827,7 @@ def calc_downside_risk(returns, threshold=0.0, nperiods=None, annualize=True):
         * annualize (bool): Multiply by ``sqrt(nperiods)``. Defaults to True.
 
     Raises:
-        * ValueError: If annualize is True and nperiods cannot be inferred.
+        * ValueError: If annualize is True and nperiods is missing, nonfinite or nonpositive.
 
     Returns:
         * float for a Series or 1-d ndarray, or a Series indexed by column
@@ -3826,6 +3838,8 @@ def calc_downside_risk(returns, threshold=0.0, nperiods=None, annualize=True):
             nperiods = infer_nperiods(returns)
         if nperiods is None:
             raise ValueError("Cannot infer return frequency. Pass nperiods or set annualize=False.")
+        if not np.isfinite(nperiods) or nperiods <= 0:
+            raise ValueError("nperiods must be finite and positive.")
 
     def downside(values):
         if len(values) == 0:
@@ -3849,7 +3863,8 @@ def calc_value_at_risk(returns, cutoff=0.05):
     return at the ``cutoff`` lower tail, a 2% loss; it is an estimate from the
     sample, not an exact share of the observed periods.
 
-    Missing returns are ignored and an empty series gives NaN.
+    Missing returns are ignored and an empty series gives NaN. Interpolating
+    between opposite infinities also gives NaN.
 
     Args:
         * returns (Series, DataFrame, ndarray): Returns
@@ -3865,7 +3880,7 @@ def calc_value_at_risk(returns, cutoff=0.05):
     def var(values):
         if len(values) == 0:
             return np.nan
-        return np.quantile(values, cutoff)
+        return _return_quantiles(values, cutoff)
 
     return _reduce_returns(returns, var)
 
@@ -3879,8 +3894,8 @@ def calc_stability(returns):
     curve grows (or falls) at a steady rate and close to 0 when it wanders.
 
     Missing returns are dropped before cumulating. Fewer than two returns,
-    a return of -100% or worse, or a flat cumulative curve (all returns
-    after the first equal to zero) give NaN.
+    an infinite return, a return of -100% or worse, or a flat cumulative
+    curve (all returns after the first equal to zero) give NaN.
 
     Args:
         * returns (Series, DataFrame, ndarray): Returns
@@ -3891,9 +3906,10 @@ def calc_stability(returns):
     """
 
     def stability(values):
-        if len(values) < 2 or (values <= -1).any():
+        if len(values) < 2 or not np.isfinite(values).all() or (values <= -1).any():
             return np.nan
-        curve = np.cumsum(np.log1p(values))
+        # The first return only shifts the intercept. Starting at zero preserves small later moves.
+        curve = np.cumsum(np.log1p(np.r_[0.0, values[1:]]))
         # A flat curve (every return zero after the first) has no variance to
         # explain. Check before centering, where rounding in the mean can leave
         # a tiny residual that looks like variance.

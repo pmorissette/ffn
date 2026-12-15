@@ -83,6 +83,12 @@ def test_downside_risk_needs_a_frequency_to_annualize():
         ffn.calc_downside_risk(RETURNS)
 
 
+@pytest.mark.parametrize("nperiods", [0, -1, np.nan, np.inf])
+def test_downside_risk_requires_finite_positive_periods(nperiods):
+    with pytest.raises(ValueError, match="finite and positive"):
+        ffn.calc_downside_risk(RETURNS, nperiods=nperiods)
+
+
 @pytest.mark.parametrize("returns", [pd.Series([], dtype=float), pd.Series([np.nan, np.nan])], ids=["empty", "all-missing"])
 def test_downside_risk_with_default_annualization_needs_a_frequency(returns):
     # Same convention as calc_sortino_ratio: no inferable frequency raises.
@@ -109,6 +115,15 @@ def test_value_at_risk_rejects_a_cutoff_outside_zero_and_one():
         ffn.calc_value_at_risk(RETURNS, cutoff=5)
 
 
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_return_quantiles_with_infinities():
+    returns = pd.Series([-0.2, np.inf])
+    assert returns.calc_value_at_risk(cutoff=0) == -0.2
+    assert returns.calc_value_at_risk(cutoff=0.9) == np.inf
+    assert returns.calc_tail_ratio(cutoff=0) == np.inf
+    assert pd.isna(ffn.calc_value_at_risk([-np.inf, np.inf], cutoff=0.5))
+
+
 def test_stability_is_r_squared_of_cumulative_log_returns(use_pandas):
     # Cumulative log returns 1, 0, 1, 0 against time 0..3: covariance -1 over
     # variances 1 and 5, so R-squared is 1 / 5.
@@ -119,6 +134,12 @@ def test_stability_is_r_squared_of_cumulative_log_returns(use_pandas):
 
 def test_stability_of_a_steady_curve_is_one(use_pandas):
     assert _call("calc_stability", use_pandas, pd.Series([0.01] * 10)) == pytest.approx(1.0)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_stability_ignores_the_starting_level():
+    assert ffn.calc_stability([1.0, 1e-17, 1e-17, 1e-17]) == pytest.approx(1.0)
+    assert pd.isna(ffn.calc_stability([0.01, np.inf, 0.02]))
 
 
 @pytest.mark.parametrize("returns", [[0.0, 0.0, 0.0], [0.2, 0.0, 0.0], [0.01], [0.01, -1.0, 0.02]], ids=["flat", "flat-after-first", "one", "wiped-out"])
@@ -164,6 +185,8 @@ def test_nullable_and_ndarray_inputs_match_float(name):
 
     with_na = pd.Series([0.02, -0.01, None, 0.03, -0.02, 0.0], dtype="Float64")
     assert _call(name, False, with_na) == pytest.approx(expected)
+    object_returns = pd.Series([0.02, -0.01, pd.NA, 0.03, -0.02, 0.0], dtype=object)
+    assert _call(name, False, object_returns) == pytest.approx(expected)
     assert _call(name, False, RETURNS.to_numpy()) == pytest.approx(expected)
 
 
