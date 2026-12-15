@@ -1057,7 +1057,9 @@ uncertain or index is not DateTime like, just return None</p>
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">infer_nperiods</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">data</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">annualization_factor</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#infer_nperiods"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.infer_nperiods" title="Link to this definition">¶</a></dt>
 <dd><p>Infer the number of periods per year from the frequency of the index.</p>
 <p>With the default factor, daily and business-day data give 252 periods per
-year, data spaced every two days give 126, and monthly data give 12.</p>
+year, data spaced every two days give 126, and monthly data give 12.
+If the dates do not reveal a frequency, an attached CustomBusinessDay
+offset supplies the business-day cadence.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">

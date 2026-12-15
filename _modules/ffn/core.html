@@ -1176,13 +1176,13 @@ window.runMermaid = runMermaid;</script>
                 <span class="n">fmtn</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">yearly_sharpe</span><span class="p">),</span>
             <span class="p">],</span>
             <span class="p">[</span>
-                <span class="s2">"mean"</span><span class="p">,</span>
+                <span class="s2">"mean (ann.)"</span><span class="p">,</span>
                 <span class="n">fmtp</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">daily_mean</span><span class="p">),</span>
                 <span class="n">fmtp</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">monthly_mean</span><span class="p">),</span>
                 <span class="n">fmtp</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">yearly_mean</span><span class="p">),</span>
             <span class="p">],</span>
             <span class="p">[</span>
-                <span class="s2">"vol"</span><span class="p">,</span>
+                <span class="s2">"vol (ann.)"</span><span class="p">,</span>
                 <span class="n">fmtp</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">daily_vol</span><span class="p">),</span>
                 <span class="n">fmtp</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">monthly_vol</span><span class="p">),</span>
                 <span class="n">fmtp</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">yearly_vol</span><span class="p">),</span>
@@ -4002,6 +4002,8 @@ window.runMermaid = runMermaid;</script>
 
 <span class="sd">    With the default factor, daily and business-day data give 252 periods per</span>
 <span class="sd">    year, data spaced every two days give 126, and monthly data give 12.</span>
+<span class="sd">    If the dates do not reveal a frequency, an attached CustomBusinessDay</span>
+<span class="sd">    offset supplies the business-day cadence.</span>
 
 <span class="sd">    Args:</span>
 <span class="sd">        * data (pandas.Series, pandas.DataFrame): Data with a datetime-like index,</span>
@@ -4019,7 +4021,10 @@ window.runMermaid = runMermaid;</script>
     <span class="n">freq</span> <span class="o">=</span> <span class="n">infer_freq</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
 
     <span class="k">if</span> <span class="n">freq</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-        <span class="k">return</span> <span class="kc">None</span>
+        <span class="n">offset</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="nb">getattr</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="s2">"index"</span><span class="p">,</span> <span class="kc">None</span><span class="p">),</span> <span class="s2">"freq"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">offset</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">offsets</span><span class="o">.</span><span class="n">CustomBusinessDay</span><span class="p">):</span>
+            <span class="k">return</span> <span class="kc">None</span>
+        <span class="n">freq</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">offset</span><span class="o">.</span><span class="n">n</span><span class="si">}</span><span class="s2">B"</span>
 
     <span class="c1"># Split a leading multiplier off the alias, e.g. "30min" -&gt; (30, "min").</span>
     <span class="c1"># A descending index yields a negative multiplier, e.g. "-30min".</span>
