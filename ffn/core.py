@@ -1734,20 +1734,18 @@ def calc_max_drawdown(prices):
 
 
 def drawdown_details(drawdown, index_type=pd.DatetimeIndex):
-    """
-    Returns a data frame with start, end, days (duration) and
-    drawdown for each drawdown in a drawdown series.
-
-    .. note::
-
-        days are actual calendar days, not trading days
+    """Return one row per episode in a drawdown series.
 
     Args:
-        * drawdown (pandas.Series): A drawdown Series
-            (can be obtained w/ drawdown(prices).
+        * drawdown (pandas.Series): A drawdown series, such as the result of
+            ``to_drawdown_series(prices)``.
+
     Returns:
-        * pandas.DataFrame -- A data frame with the following
-            columns: start, end, days, drawdown.
+        * pandas.DataFrame or None: The columns are ``Start``, ``End``,
+            ``Length``, and ``drawdown``. For a DatetimeIndex with the default
+            ``index_type``, ``Length`` counts calendar days. With a different
+            ``index_type``, it is ``End - Start``. Returns None if there are no
+            drawdown episodes.
 
     """
 
