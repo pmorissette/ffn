@@ -113,7 +113,10 @@ def _format_stat_value(value, fmt):
 
 
 def _quote_csv_field(text, sep):
-    """Escape header text without changing separators or metric formatting."""
+    """Quote text as needed, leaving field validation to the row join."""
+    if not isinstance(text, str):
+        return text
+
     # CR and LF both delimit CSV records, even though this report joins rows with LF.
     if (sep and sep in text) or any(char in text for char in '"\r\n'):
         return '"' + text.replace('"', '""') + '"'
@@ -903,7 +906,7 @@ class PerformanceStats:
         """
         Returns a CSV string with appropriate formatting.
         Strategy names, including numeric labels, are serialized as text.
-        Names containing separators, quotes or line breaks are CSV-quoted.
+        Fields containing the separator, quotes or line breaks are CSV-quoted.
         If path is not None, the string will be saved to file
         at path.
 
@@ -933,7 +936,7 @@ class PerformanceStats:
             raw = getattr(self, k)
             row.append(_format_stat_value(raw, f))
 
-            data.append(sep.join(row))
+            data.append(sep.join(_quote_csv_field(field, sep) for field in row))
 
         res = "\n".join(data)
 
@@ -1282,7 +1285,7 @@ class GroupStats(dict):
         """
         Returns a CSV string with appropriate formatting.
         Strategy names, including numeric labels, are serialized as text.
-        Names containing separators, quotes or line breaks are CSV-quoted.
+        Fields containing the separator, quotes or line breaks are CSV-quoted.
         If path is not None, the string will be saved to file
         at path.
 
@@ -1313,7 +1316,7 @@ class GroupStats(dict):
                 if k == "rf" and not isinstance(raw, _FLOATING_SCALAR_TYPES):
                     raw = np.nan
                 row.append(_format_stat_value(raw, f))
-            data.append(sep.join(row))
+            data.append(sep.join(_quote_csv_field(field, sep) for field in row))
 
         res = "\n".join(data)
 
