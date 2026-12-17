@@ -6665,6 +6665,31 @@ def test_performance_stats_to_csv_preserves_row_width(df, sep):
     _assert_csv_row_width(stats.to_csv(sep=sep), sep, expected_width=2)
 
 
+@mark.parametrize("grouped", [False, True], ids=["performance", "group"])
+@mark.parametrize("sep", [" ", "-", "."], ids=["space", "hyphen", "decimal-point"])
+def test_statistics_to_csv_quotes_metric_fields(grouped, sep, tmp_path):
+    import csv
+
+    dates = pd.date_range("2024-01-01", periods=6)
+    fund = pd.Series([100, 101, 99, 104, 103, 108], index=dates, name="fund")
+    peer = pd.Series([100, 99, 102, 101, 105, 104], index=dates, name="peer")
+    stats = ffn.GroupStats(pd.concat([fund, peer], axis=1)) if grouped else ffn.PerformanceStats(fund)
+    stats.set_riskfree_rate(pd.Series([100, 101, 102, 103, 104, 105], index=dates))
+
+    output = stats.to_csv(sep=sep)
+    rows = list(csv.reader(StringIO(output, newline=""), delimiter=sep, strict=True))
+    assert ["Total Return", "8.00%"] + (["4.00%"] if grouped else []) in rows
+    assert ["Start", "2024-01-01"] + (["2024-01-01"] if grouped else []) in rows
+    if grouped:
+        assert ["Risk-free rate", "-", "-"] in rows
+    assert rows == list(csv.reader(StringIO(stats.to_csv(), newline=""), strict=True))
+
+    path = tmp_path / "statistics.csv"
+    assert stats.to_csv(sep=sep, path=path) is None
+    with path.open(newline="") as exported:
+        assert list(csv.reader(exported, delimiter=sep, strict=True)) == rows
+
+
 @mark.parametrize(
     "prices",
     (
