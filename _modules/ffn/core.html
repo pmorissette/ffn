@@ -557,7 +557,10 @@ window.runMermaid = runMermaid;</script>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_quote_csv_field</span><span class="p">(</span><span class="n">text</span><span class="p">,</span> <span class="n">sep</span><span class="p">):</span>
-<span class="w">    </span><span class="sd">"""Escape header text without changing separators or metric formatting."""</span>
+<span class="w">    </span><span class="sd">"""Quote text as needed, leaving field validation to the row join."""</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">text</span><span class="p">,</span> <span class="nb">str</span><span class="p">):</span>
+        <span class="k">return</span> <span class="n">text</span>
+
     <span class="c1"># CR and LF both delimit CSV records, even though this report joins rows with LF.</span>
     <span class="k">if</span> <span class="p">(</span><span class="n">sep</span> <span class="ow">and</span> <span class="n">sep</span> <span class="ow">in</span> <span class="n">text</span><span class="p">)</span> <span class="ow">or</span> <span class="nb">any</span><span class="p">(</span><span class="n">char</span> <span class="ow">in</span> <span class="n">text</span> <span class="k">for</span> <span class="n">char</span> <span class="ow">in</span> <span class="s1">'"</span><span class="se">\r\n</span><span class="s1">'</span><span class="p">):</span>
         <span class="k">return</span> <span class="s1">'"'</span> <span class="o">+</span> <span class="n">text</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s1">'"'</span><span class="p">,</span> <span class="s1">'""'</span><span class="p">)</span> <span class="o">+</span> <span class="s1">'"'</span>
@@ -1372,7 +1375,7 @@ window.runMermaid = runMermaid;</script>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Returns a CSV string with appropriate formatting.</span>
 <span class="sd">        Strategy names, including numeric labels, are serialized as text.</span>
-<span class="sd">        Names containing separators, quotes or line breaks are CSV-quoted.</span>
+<span class="sd">        Fields containing the separator, quotes or line breaks are CSV-quoted.</span>
 <span class="sd">        If path is not None, the string will be saved to file</span>
 <span class="sd">        at path.</span>
 
@@ -1402,7 +1405,7 @@ window.runMermaid = runMermaid;</script>
             <span class="n">raw</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">k</span><span class="p">)</span>
             <span class="n">row</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">_format_stat_value</span><span class="p">(</span><span class="n">raw</span><span class="p">,</span> <span class="n">f</span><span class="p">))</span>
 
-            <span class="n">data</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">sep</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">row</span><span class="p">))</span>
+            <span class="n">data</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">sep</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">_quote_csv_field</span><span class="p">(</span><span class="n">field</span><span class="p">,</span> <span class="n">sep</span><span class="p">)</span> <span class="k">for</span> <span class="n">field</span> <span class="ow">in</span> <span class="n">row</span><span class="p">))</span>
 
         <span class="n">res</span> <span class="o">=</span> <span class="s2">"</span><span class="se">\n</span><span class="s2">"</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
 
@@ -1781,7 +1784,7 @@ window.runMermaid = runMermaid;</script>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Returns a CSV string with appropriate formatting.</span>
 <span class="sd">        Strategy names, including numeric labels, are serialized as text.</span>
-<span class="sd">        Names containing separators, quotes or line breaks are CSV-quoted.</span>
+<span class="sd">        Fields containing the separator, quotes or line breaks are CSV-quoted.</span>
 <span class="sd">        If path is not None, the string will be saved to file</span>
 <span class="sd">        at path.</span>
 
@@ -1812,7 +1815,7 @@ window.runMermaid = runMermaid;</script>
                 <span class="k">if</span> <span class="n">k</span> <span class="o">==</span> <span class="s2">"rf"</span> <span class="ow">and</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">raw</span><span class="p">,</span> <span class="n">_FLOATING_SCALAR_TYPES</span><span class="p">):</span>
                     <span class="n">raw</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
                 <span class="n">row</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">_format_stat_value</span><span class="p">(</span><span class="n">raw</span><span class="p">,</span> <span class="n">f</span><span class="p">))</span>
-            <span class="n">data</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">sep</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">row</span><span class="p">))</span>
+            <span class="n">data</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">sep</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">_quote_csv_field</span><span class="p">(</span><span class="n">field</span><span class="p">,</span> <span class="n">sep</span><span class="p">)</span> <span class="k">for</span> <span class="n">field</span> <span class="ow">in</span> <span class="n">row</span><span class="p">))</span>
 
         <span class="n">res</span> <span class="o">=</span> <span class="s2">"</span><span class="se">\n</span><span class="s2">"</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
 
@@ -2267,20 +2270,18 @@ window.runMermaid = runMermaid;</script>
 <div class="viewcode-block" id="drawdown_details">
 <a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.drawdown_details">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">drawdown_details</span><span class="p">(</span><span class="n">drawdown</span><span class="p">,</span> <span class="n">index_type</span><span class="o">=</span><span class="n">pd</span><span class="o">.</span><span class="n">DatetimeIndex</span><span class="p">):</span>
-<span class="w">    </span><span class="sd">"""</span>
-<span class="sd">    Returns a data frame with start, end, days (duration) and</span>
-<span class="sd">    drawdown for each drawdown in a drawdown series.</span>
-
-<span class="sd">    .. note::</span>
-
-<span class="sd">        days are actual calendar days, not trading days</span>
+<span class="w">    </span><span class="sd">"""Return one row per episode in a drawdown series.</span>
 
 <span class="sd">    Args:</span>
-<span class="sd">        * drawdown (pandas.Series): A drawdown Series</span>
-<span class="sd">            (can be obtained w/ drawdown(prices).</span>
+<span class="sd">        * drawdown (pandas.Series): A drawdown series, such as the result of</span>
+<span class="sd">            ``to_drawdown_series(prices)``.</span>
+
 <span class="sd">    Returns:</span>
-<span class="sd">        * pandas.DataFrame -- A data frame with the following</span>
-<span class="sd">            columns: start, end, days, drawdown.</span>
+<span class="sd">        * pandas.DataFrame or None: The columns are ``Start``, ``End``,</span>
+<span class="sd">            ``Length``, and ``drawdown``. For a DatetimeIndex with the default</span>
+<span class="sd">            ``index_type``, ``Length`` counts calendar days. With a different</span>
+<span class="sd">            ``index_type``, it is ``End - Start``. Returns None if there are no</span>
+<span class="sd">            drawdown episodes.</span>
 
 <span class="sd">    """</span>
 

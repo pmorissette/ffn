@@ -230,7 +230,7 @@ series (not returns)</p>
 <span class="sig-name descname"><span class="pre">to_csv</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">sep</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">','</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">path</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#GroupStats.to_csv"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.GroupStats.to_csv" title="Link to this definition">¶</a></dt>
 <dd><p>Returns a CSV string with appropriate formatting.
 Strategy names, including numeric labels, are serialized as text.
-Names containing separators, quotes or line breaks are CSV-quoted.
+Fields containing the separator, quotes or line breaks are CSV-quoted.
 If path is not None, the string will be saved to file
 at path.</p>
 <dl class="field-list simple">
@@ -442,7 +442,7 @@ or a risk-free <em>price</em> series (not returns)</p>
 <span class="sig-name descname"><span class="pre">to_csv</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">sep</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">','</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">path</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#PerformanceStats.to_csv"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.PerformanceStats.to_csv" title="Link to this definition">¶</a></dt>
 <dd><p>Returns a CSV string with appropriate formatting.
 Strategy names, including numeric labels, are serialized as text.
-Names containing separators, quotes or line breaks are CSV-quoted.
+Fields containing the separator, quotes or line breaks are CSV-quoted.
 If path is not None, the string will be saved to file
 at path.</p>
 <dl class="field-list simple">
@@ -1135,24 +1135,25 @@ monthly, etc.</p></li>
 <dl class="py function">
 <dt class="sig sig-object py" id="ffn.core.drawdown_details">
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">drawdown_details</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">drawdown</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">index_type=&lt;class</span> <span class="pre">'pandas.DatetimeIndex'&gt;</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#drawdown_details"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.drawdown_details" title="Link to this definition">¶</a></dt>
-<dd><p>Returns a data frame with start, end, days (duration) and
-drawdown for each drawdown in a drawdown series.</p>
-<div class="admonition note">
-<p class="admonition-title">Note</p>
-<p>days are actual calendar days, not trading days</p>
-</div>
+<dd><p>Return one row per episode in a drawdown series.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>drawdown</strong> (<em>*</em>) – A drawdown Series
-(can be obtained w/ drawdown(prices).</p>
+<dd class="field-odd"><p><strong>drawdown</strong> (<em>*</em>) – A drawdown series, such as the result of
+<code class="docutils literal notranslate"><span class="pre">to_drawdown_series(prices)</span></code>.</p>
 </dd>
 <dt class="field-even">Returns<span class="colon">:</span></dt>
-<dd class="field-even"><p><ul class="simple">
-<li><dl class="simple">
-<dt>pandas.DataFrame – A data frame with the following</dt><dd><p>columns: start, end, days, drawdown.</p>
+<dd class="field-even"><p><dl class="simple">
+<dt>The columns are <code class="docutils literal notranslate"><span class="pre">Start</span></code>, <code class="docutils literal notranslate"><span class="pre">End</span></code>,</dt><dd><p><code class="docutils literal notranslate"><span class="pre">Length</span></code>, and <code class="docutils literal notranslate"><span class="pre">drawdown</span></code>. For a DatetimeIndex with the default
+<code class="docutils literal notranslate"><span class="pre">index_type</span></code>, <code class="docutils literal notranslate"><span class="pre">Length</span></code> counts calendar days. With a different
+<code class="docutils literal notranslate"><span class="pre">index_type</span></code>, it is <code class="docutils literal notranslate"><span class="pre">End</span> <span class="pre">-</span> <span class="pre">Start</span></code>. Returns None if there are no
+drawdown episodes.</p>
 </dd>
 </dl>
-</li>
+</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><ul class="simple">
+<li><p>pandas.DataFrame or None</p></li>
 </ul>
 </p>
 </dd>
