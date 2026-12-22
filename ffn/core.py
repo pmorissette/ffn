@@ -3316,6 +3316,8 @@ _FIXED_PERIODS_PER_YEAR = {
     "A": 1,
     "Q": 4,
     "M": 12,
+    # A weekday of every month, e.g. "WOM-3FRI" for the third Friday
+    "WOM": 12,
     "W": 52,
 }
 
@@ -3324,6 +3326,8 @@ _ANNUALIZATION_MULTIPLES = {
     "D": 1,
     "B": 1,
     "C": 1,
+    # pandas infers business hours from eight hourly rows a day
+    "BH": 8,
     "H": 24,
     "T": 24 * 60,
     "S": 24 * 60 * 60,
@@ -3386,6 +3390,8 @@ def infer_nperiods(data, annualization_factor=None):
 
     With the default factor, daily and business-day data give 252 periods per
     year, data spaced every two days give 126, and monthly data give 12.
+    Dates on the same weekday of every month, such as each third Friday, are
+    monthly. Business-hour data have eight periods per day.
     If the dates do not reveal a frequency, an attached CustomBusinessDay
     offset supplies the business-day cadence.
 
