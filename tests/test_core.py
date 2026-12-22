@@ -8389,6 +8389,7 @@ def test_statistics_charts_preserve_default_figures(kind, legend, statistics_cha
         (pd.offsets.MonthEnd(), "monthly"),
         (pd.offsets.Week(n=2, weekday=4), "2W-FRI"),
         (pd.offsets.CustomBusinessDay(holidays=["2020-02-03"]), "custom business day"),
+        (pd.offsets.WeekOfMonth(week=1, weekday=4), "WOM-2FRI"),
     ],
 )
 def test_chart_offset_plot_title_preserves_sample(grouped, freq, expected_name, statistics_chart_prices, chart_pyplot):
