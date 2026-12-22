@@ -7997,6 +7997,39 @@ def test_infer_nperiods_business_weekly_quarterly():
     assert ffn.core.infer_nperiods(biweekly) == 26
 
 
+@mark.parametrize("freq", ["WOM-1MON", "WOM-3FRI", "WOM-4TUE"])
+def test_infer_nperiods_week_of_month(freq):
+    # Expiry or rebalancing dates: pandas infers the same alias as given here.
+    index = pd.date_range(start="2018-01-01", periods=36, freq=freq)
+    returns = pd.Series(np.random.randn(36) / 100, index=index)
+
+    assert ffn.core.infer_freq(returns) == freq
+    assert ffn.core.infer_nperiods(returns) == 12
+    assert ffn.core.infer_nperiods(returns, annualization_factor=365) == 12
+
+    month_end = returns.set_axis(pd.date_range(start="2018-01-31", periods=36, freq=ffn.core._MonthEnd))
+    assert returns.calc_sharpe(rf=0.02) == month_end.calc_sharpe(rf=0.02)
+    assert returns.calc_sortino_ratio() == month_end.calc_sortino_ratio()
+    # Without a frequency the annual rate would be subtracted from every monthly return.
+    np.testing.assert_allclose(returns - returns.to_excess_returns(0.02), 1.02 ** (1 / 12) - 1)
+
+    prices = returns.to_price_index()
+    assert ffn.PerformanceStats(prices).annualization_factor == 12
+
+
+def test_infer_nperiods_business_hours():
+    hours = pd.date_range(start="2018-01-01", periods=24 * 14, freq="h")
+    # Eight rows per business day: 09:00 to 16:00.
+    hours = hours[(hours.weekday < 5) & (hours.hour >= 9) & (hours.hour < 17)]
+    returns = pd.Series(np.random.randn(len(hours)) / 1000, index=hours)
+
+    assert ffn.core.infer_freq(returns).lower() == "bh"
+    assert ffn.core.infer_nperiods(returns) == ffn.core.TRADING_DAYS_PER_YEAR * 8
+    assert ffn.core.infer_nperiods(returns, annualization_factor=260) == 260 * 8
+    expected = returns.mean() / returns.std(ddof=1) * np.sqrt(252 * 8)
+    assert np.allclose(returns.calc_sharpe(), expected)
+
+
 def test_infer_nperiods_distinguishes_subsecond_aliases_from_month_start():
     for frequency, periods_per_second in (("ms", 1_000), ("us", 1_000_000), ("ns", 1_000_000_000)):
         data = pd.Series(np.random.randn(10), index=pd.date_range("2018-01-01", periods=10, freq=frequency))
