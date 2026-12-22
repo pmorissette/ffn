@@ -7297,13 +7297,14 @@ def test_group_stats_calc_stats(df):
     assert num_stats == num_unique_stats
 
 
-def test_group_stats_integer_labels_take_precedence_over_positions(df):
+@mark.parametrize("key_type", [int, np.int64, np.uint64])
+def test_group_stats_integer_labels_take_precedence_over_positions(df, key_type):
     prices = df[["AAPL", "MSFT"]].rename(columns={"AAPL": 1, "MSFT": 0})
     stats = ffn.GroupStats(prices)
 
     # Reversed labels distinguish mapping lookup from positional lookup.
-    assert stats[0] is dict.__getitem__(stats, 0)
-    assert stats[1] is dict.__getitem__(stats, 1)
+    assert stats[key_type(0)] is dict.__getitem__(stats, 0)
+    assert stats[key_type(1)] is dict.__getitem__(stats, 1)
 
 
 def test_group_stats_integer_lookup_falls_back_to_position(df):
@@ -7311,6 +7312,47 @@ def test_group_stats_integer_lookup_falls_back_to_position(df):
 
     assert stats[0] is stats["AAPL"]
     assert stats[-1] is stats["MSFT"]
+
+
+def test_group_stats_numpy_integer_positions():
+    """Use NumPy's winning position to select a child and preserve native bounds errors."""
+    prices = pd.DataFrame(
+        {"A": np.linspace(100, 130, 12), "B": np.linspace(100, 110, 12)},
+        index=pd.date_range("2023-01-01", periods=12, freq=pd.offsets.MonthEnd()),
+    )
+    stats = prices.calc_stats()
+    winner = np.argmax(stats.stats.loc["total_return"].to_numpy())
+
+    assert winner == 0
+    assert stats[winner] is stats["A"]
+    assert stats[np.int8(1)] is stats["B"]
+    assert stats[np.int64(-1)] is stats["B"]
+    assert stats[np.uint64(1)] is stats["B"]
+    for key in (np.int64(2), np.int64(-3), np.uint64(np.iinfo(np.uint64).max)):
+        with raises(IndexError):
+            stats[key]
+
+
+def test_group_stats_numpy_integer_name_outside_positional_range(df):
+    """Resolve a numeric name even when its value exceeds the positional index range."""
+    name = np.uint64(np.iinfo(np.uint64).max)
+    prices = df[["AAPL", "MSFT"]].rename(columns={"AAPL": name, "MSFT": "peer"})
+    stats = ffn.GroupStats(prices)
+
+    assert stats[name] is dict.__getitem__(stats, name)
+    assert stats[np.int64(0)] is dict.__getitem__(stats, name)
+    assert stats[np.int64(-1)] is stats["peer"]
+
+
+def test_group_stats_non_integer_keys_keep_mapping_behavior(df):
+    """Preserve Python bool indexing and dictionary lookup for non-integer keys."""
+    stats = ffn.GroupStats(df[["AAPL", "MSFT"]])
+
+    assert stats[True] is stats["MSFT"]
+    for key in (np.bool_(True), np.timedelta64(1, "D"), 1.0, "missing"):
+        assert stats[key] is None
+    with raises(TypeError):
+        stats[np.array(1)]
 
 
 @mark.parametrize("sep", [",", ";"], ids=["comma", "semicolon"])
