@@ -1,5 +1,6 @@
 import functools
 import pickle
+import warnings
 
 import pandas as pd
 import pytest
@@ -378,6 +379,25 @@ def test_get_freq_name_is_case_sensitive_where_pandas_is():
 
 
 @pytest.mark.parametrize(
+    ("period", "expected"),
+    [
+        (pd.offsets.BusinessDay(), "business day"),
+        (pd.offsets.MonthEnd(), "monthly"),
+        (pd.offsets.Week(n=2, weekday=4), "2W-FRI"),
+        (pd.offsets.Milli(), "milliseconds"),
+        (pd.offsets.MonthBegin(), "month start"),
+        (pd.DateOffset(days=2), None),
+    ],
+)
+def test_get_freq_name_accepts_offsets(period, expected):
+    """Use native offset aliases while preserving unit, multiplier and unknown-name distinctions."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert utils.get_freq_name(period) == expected
+    assert not caught
+
+
+@pytest.mark.parametrize(
     ('period', 'expected'),
     [
         ('2D', '2D'),
@@ -439,7 +459,23 @@ def test_get_freq_name_accepts_what_infer_freq_returns():
         idx = pd.date_range('2020-01-31', periods=8, freq=freq)
         inferred = pd.infer_freq(idx)
         # Nonunit labels retain pandas' full alias, including version-specific anchors.
-        assert utils.get_freq_name(inferred) == (inferred if expected is None else expected)
+        alias = inferred.freqstr if isinstance(inferred, pd.offsets.BaseOffset) else inferred
+        assert utils.get_freq_name(inferred) == (alias if expected is None else expected)
+
+
+def test_get_freq_name_accepts_inferred_offset_mode():
+    """Accept pandas' opt-in offset-valued inference without changing the global option."""
+    option = "future.infer_freq_returns_offset"
+    try:
+        original = pd.get_option(option)
+    except pd.errors.OptionError:
+        pytest.skip("pandas has no opt-in offset inference setting")
+    with pd.option_context(option, True):
+        index = pd.date_range("2020-01-03", periods=8, freq=pd.offsets.Week(n=2, weekday=4))
+        inferred = pd.infer_freq(index)
+        assert isinstance(inferred, pd.offsets.BaseOffset)
+        assert utils.get_freq_name(inferred) == "2W-FRI"
+    assert pd.get_option(option) == original
 
 
 def test_as_format():
