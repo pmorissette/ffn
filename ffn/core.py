@@ -814,8 +814,8 @@ class PerformanceStats:
     def _get_default_plot_title(self, name, freq, kind):
         if freq is None:
             return f"{name} {kind}"
-        else:
-            return f"{name} {get_freq_name(freq)} {kind}"
+        frequency = get_freq_name(freq) or getattr(freq, "freqstr", freq)
+        return f"{name} {frequency} {kind}"
 
     def plot(self, freq=None, figsize=(15, 5), title=None, logy=False, **kwargs):
         """
@@ -1080,8 +1080,8 @@ class GroupStats(dict):
     def _get_default_plot_title(self, freq, kind):
         if freq is None:
             return kind
-        else:
-            return f"{get_freq_name(freq)} {kind}"
+        frequency = get_freq_name(freq) or getattr(freq, "freqstr", freq)
+        return f"{frequency} {kind}"
 
     def set_riskfree_rate(self, rf):
         """

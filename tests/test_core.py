@@ -8423,6 +8423,52 @@ def test_statistics_charts_preserve_default_figures(kind, legend, statistics_cha
     assert not plot_warnings
 
 
+@mark.parametrize("grouped", [False, True])
+@mark.parametrize(
+    ("freq", "expected_name"),
+    [
+        (pd.offsets.BusinessDay(), "business day"),
+        (pd.offsets.MonthEnd(), "monthly"),
+        (pd.offsets.Week(n=2, weekday=4), "2W-FRI"),
+        (pd.offsets.CustomBusinessDay(holidays=["2020-02-03"]), "custom business day"),
+        (pd.offsets.WeekOfMonth(week=1, weekday=4), "WOM-2FRI"),
+    ],
+)
+def test_chart_offset_plot_title_preserves_sample(grouped, freq, expected_name, statistics_chart_prices, chart_pyplot):
+    """Name native offsets without replacing the chart's sampling calendar."""
+    prices = statistics_chart_prices
+    before = prices.copy(deep=True)
+    source = prices if grouped else prices.A
+    stats = source.calc_stats()
+    grid = pd.date_range(prices.index[0], prices.index[-1], freq=freq)
+    expected = source.loc[grid]
+    if grouped:
+        expected = 100 * expected / expected.iloc[0]
+    expected = expected.to_frame() if not grouped else expected
+    control_fig, control_ax = chart_pyplot.subplots()
+    default_fig, default_ax = chart_pyplot.subplots()
+
+    with warnings.catch_warnings(record=True) as control_warnings:
+        warnings.simplefilter("always")
+        assert stats.plot(freq=freq, title="Explicit title", ax=control_ax) is control_ax
+        control_fig.canvas.draw()
+    with warnings.catch_warnings(record=True) as automatic_warnings:
+        warnings.simplefilter("always")
+        assert stats.plot(freq=freq, ax=default_ax) is default_ax
+        default_fig.canvas.draw()
+
+    assert control_ax.get_title() == "Explicit title"
+    assert default_ax.get_title() == (f"{expected_name} Equity Progression" if grouped else f"A {expected_name} Price Series")
+    assert [(w.category, str(w.message)) for w in automatic_warnings] == [(w.category, str(w.message)) for w in control_warnings]
+    assert len(default_ax.lines) == len(control_ax.lines) == expected.shape[1]
+    for line, control, label in zip(default_ax.lines, control_ax.lines, expected.columns):
+        assert line.get_label() == control.get_label() == label
+        np.testing.assert_array_equal(line.get_xdata(), control.get_xdata())
+        np.testing.assert_array_equal(line.get_ydata(), control.get_ydata())
+        np.testing.assert_allclose(line.get_ydata(), expected[label].to_numpy(), rtol=1e-12)
+    pd.testing.assert_frame_equal(prices, before)
+
+
 @mark.parametrize(
     "freq,stride,title,expected_title",
     [
