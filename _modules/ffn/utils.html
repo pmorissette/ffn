@@ -611,8 +611,10 @@ window.runMermaid = runMermaid;</script>
 
 <div class="viewcode-block" id="get_freq_name">
 <a class="viewcode-back" href="../../docs/source/ffn.html#ffn.utils.get_freq_name">[docs]</a>
-<span class="k">def</span><span class="w"> </span><span class="nf">get_freq_name</span><span class="p">(</span><span class="n">period</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">get_freq_name</span><span class="p">(</span><span class="n">period</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="n">pd</span><span class="o">.</span><span class="n">offsets</span><span class="o">.</span><span class="n">BaseOffset</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
 <span class="w">    </span><span class="sd">"""Return a unit name or retain the alias for a positive nonunit frequency."""</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">period</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">offsets</span><span class="o">.</span><span class="n">BaseOffset</span><span class="p">):</span>
+        <span class="n">period</span> <span class="o">=</span> <span class="n">period</span><span class="o">.</span><span class="n">freqstr</span>
     <span class="n">match</span> <span class="o">=</span> <span class="n">re</span><span class="o">.</span><span class="n">fullmatch</span><span class="p">(</span><span class="sa">r</span><span class="s2">"(-?\d+)?([A-Za-z]+)(?:-([A-Za-z]+))?"</span><span class="p">,</span> <span class="n">period</span><span class="p">)</span>
     <span class="k">if</span> <span class="n">match</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
         <span class="k">return</span> <span class="kc">None</span>
