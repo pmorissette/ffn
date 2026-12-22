@@ -1036,7 +1036,7 @@ class GroupStats(dict):
         return columns
 
     def __getitem__(self, key):
-        if isinstance(key, int) and key not in self:
+        if isinstance(key, (int, np.integer)) and not isinstance(key, np.timedelta64) and key not in self:
             key = self._names[key]
         return self.get(key)
 
