@@ -8020,7 +8020,7 @@ def test_infer_nperiods_week_of_month(freq):
 def test_infer_nperiods_business_hours():
     hours = pd.date_range(start="2018-01-01", periods=24 * 14, freq="h")
     # Eight rows per business day: 09:00 to 16:00.
-    hours = hours[(hours.weekday < 5) & (hours.hour >= 9) & (hours.hour < 17)]
+    hours = hours[(hours.day_of_week < 5) & (hours.hour >= 9) & (hours.hour < 17)]
     returns = pd.Series(np.random.randn(len(hours)) / 1000, index=hours)
 
     assert ffn.core.infer_freq(returns).lower() == "bh"
