@@ -3931,6 +3931,8 @@ window.runMermaid = runMermaid;</script>
     <span class="s2">"A"</span><span class="p">:</span> <span class="mi">1</span><span class="p">,</span>
     <span class="s2">"Q"</span><span class="p">:</span> <span class="mi">4</span><span class="p">,</span>
     <span class="s2">"M"</span><span class="p">:</span> <span class="mi">12</span><span class="p">,</span>
+    <span class="c1"># A weekday of every month, e.g. "WOM-3FRI" for the third Friday</span>
+    <span class="s2">"WOM"</span><span class="p">:</span> <span class="mi">12</span><span class="p">,</span>
     <span class="s2">"W"</span><span class="p">:</span> <span class="mi">52</span><span class="p">,</span>
 <span class="p">}</span>
 
@@ -3939,6 +3941,8 @@ window.runMermaid = runMermaid;</script>
     <span class="s2">"D"</span><span class="p">:</span> <span class="mi">1</span><span class="p">,</span>
     <span class="s2">"B"</span><span class="p">:</span> <span class="mi">1</span><span class="p">,</span>
     <span class="s2">"C"</span><span class="p">:</span> <span class="mi">1</span><span class="p">,</span>
+    <span class="c1"># pandas infers business hours from eight hourly rows a day</span>
+    <span class="s2">"BH"</span><span class="p">:</span> <span class="mi">8</span><span class="p">,</span>
     <span class="s2">"H"</span><span class="p">:</span> <span class="mi">24</span><span class="p">,</span>
     <span class="s2">"T"</span><span class="p">:</span> <span class="mi">24</span> <span class="o">*</span> <span class="mi">60</span><span class="p">,</span>
     <span class="s2">"S"</span><span class="p">:</span> <span class="mi">24</span> <span class="o">*</span> <span class="mi">60</span> <span class="o">*</span> <span class="mi">60</span><span class="p">,</span>
@@ -4003,6 +4007,8 @@ window.runMermaid = runMermaid;</script>
 
 <span class="sd">    With the default factor, daily and business-day data give 252 periods per</span>
 <span class="sd">    year, data spaced every two days give 126, and monthly data give 12.</span>
+<span class="sd">    Dates on the same weekday of every month, such as each third Friday, are</span>
+<span class="sd">    monthly. Business-hour data have eight periods per day.</span>
 <span class="sd">    If the dates do not reveal a frequency, an attached CustomBusinessDay</span>
 <span class="sd">    offset supplies the business-day cadence.</span>
 

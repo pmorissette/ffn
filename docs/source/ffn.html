@@ -1218,6 +1218,8 @@ uncertain or index is not DateTime like, just return None</p>
 <dd><p>Infer the number of periods per year from the frequency of the index.</p>
 <p>With the default factor, daily and business-day data give 252 periods per
 year, data spaced every two days give 126, and monthly data give 12.
+Dates on the same weekday of every month, such as each third Friday, are
+monthly. Business-hour data have eight periods per day.
 If the dates do not reveal a frequency, an attached CustomBusinessDay
 offset supplies the business-day cadence.</p>
 <dl class="field-list simple">
