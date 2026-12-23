@@ -1646,7 +1646,9 @@ supported. Providers own authentication, transport, and optional caching.</p>
 <dd><p>Data provider wrapper around pandas’ read_csv. Provides memoization.
 The date window includes start and excludes end. Duplicate dates keep
 the last observation, and the result is sorted by date. Naive bounds are
-interpreted in the price index timezone when the index is timezone-aware.</p>
+interpreted in the price index timezone when the index is timezone-aware.
+Timestamps with mixed UTC offsets are indexed in UTC, since the CSV
+records offsets but not the original timezone name.</p>
 </dd></dl>
 
 <dl class="py function">
