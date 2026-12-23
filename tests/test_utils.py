@@ -8,8 +8,22 @@ import pytest
 import ffn
 from ffn import utils
 
-# A module-level lambda raises PicklingError; local closures raise AttributeError.
-_UNCACHEABLE_PROVIDERS = {"lambda": lambda: 10, "partial": functools.partial(bool, memoryview(b""))}
+
+# A local function can raise either AttributeError or PicklingError,
+# depending on Python. Exercise AttributeError independently of that choice.
+class _UnpicklableProvider:
+    def __reduce__(self):
+        raise AttributeError("no serializable state")
+
+    def __call__(self):
+        return 10
+
+
+_UNCACHEABLE_PROVIDERS = {
+    "lambda": lambda: 10,
+    "partial": functools.partial(bool, memoryview(b"")),
+    "reducer": _UnpicklableProvider(),
+}
 
 
 def test_memoize_isolates_series_results():
@@ -162,7 +176,7 @@ def test_memoize_does_not_treat_varargs_as_keyword_only_refresh():
     assert cached("value", True, mrefresh=True) == 2
 
 
-@pytest.mark.parametrize("provider_kind", ["lambda", "closure", "partial"])
+@pytest.mark.parametrize("provider_kind", ["lambda", "closure", "partial", "reducer"])
 @pytest.mark.parametrize("refresh", [False, True])
 def test_memoize_executes_uncacheable_callables(provider_kind, refresh):
     """A reusable pickle key is optional; an uncached call must leave existing entries intact."""
@@ -174,7 +188,12 @@ def test_memoize_executes_uncacheable_callables(provider_kind, refresh):
     # Captured memoryview state adds the TypeError path to lambda/local-function pickle failures.
     provider = closure if provider_kind == "closure" else _UNCACHEABLE_PROVIDERS[provider_kind]
     expected = False if provider_kind == "partial" else 10
-    error = {"lambda": pickle.PicklingError, "closure": AttributeError, "partial": TypeError}[provider_kind]
+    error = {
+        "lambda": pickle.PicklingError,
+        "closure": (AttributeError, pickle.PicklingError),
+        "partial": TypeError,
+        "reducer": AttributeError,
+    }[provider_kind]
     with pytest.raises(error):
         pickle.dumps((provider,), 1)
 
