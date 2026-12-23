@@ -497,6 +497,7 @@ def test_csv_leaves_date_parsing_disabled(tmp_path):
     assert series.index.tolist() == ["2024-11-03T01:30:00-04:00", "2024-11-03T01:30:00-05:00"]
 
 
-def test_csv_does_not_assume_utc_for_naive_rows():
-    index = pd.Index(["2024-11-03T01:30:00-04:00", "2024-11-03T01:30:00"])
+@pytest.mark.parametrize("other", ["2024-11-03T01:30:00", "not a date"])
+def test_csv_leaves_naive_or_invalid_dates_alone(other):
+    index = pd.Index(["2024-11-03T01:30:00-04:00", other])
     pd.testing.assert_index_equal(ffn.data._csv_datetime_index(index), index)
