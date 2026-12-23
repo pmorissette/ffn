@@ -3,6 +3,7 @@ from __future__ import annotations
 import inspect
 import warnings
 from collections.abc import Sequence
+from datetime import datetime
 from importlib import metadata
 from typing import Protocol
 
@@ -198,6 +199,21 @@ def yf(ticker: str, field=None, start=None, end=None, mrefresh=False) -> pd.Seri
     return _legacy_download(ticker, field=field, start=start, end=end)
 
 
+def _csv_datetime_index(index):
+    # Across a DST change, read_csv can leave strings or Python datetimes
+    # with different offsets. Never assume UTC for a naive timestamp.
+    if isinstance(index, pd.DatetimeIndex) or index.empty:
+        return index
+    try:
+        for value in index:
+            stamp = datetime.fromisoformat(value) if isinstance(value, str) else value
+            if not isinstance(stamp, datetime) or stamp.tzinfo is None:
+                return index
+        return pd.to_datetime(index, utc=True)
+    except (ValueError, TypeError, OverflowError):
+        return index
+
+
 def _csv_date_bound(value, index):
     bound = pd.Timestamp(value)
     if isinstance(index, pd.DatetimeIndex) and index.tz is not None and bound.tzinfo is None:
@@ -212,6 +228,8 @@ def csv(ticker: str, path="data.csv", field="", mrefresh=False, start=None, end=
     The date window includes start and excludes end. Duplicate dates keep
     the last observation, and the result is sorted by date. Naive bounds are
     interpreted in the price index timezone when the index is timezone-aware.
+    Timestamps with mixed UTC offsets are indexed in UTC, since the CSV
+    records offsets but not the original timezone name.
     """
     # set defaults if not specified
     if "index_col" not in kwargs:
@@ -231,6 +249,8 @@ def csv(ticker: str, path="data.csv", field="", mrefresh=False, start=None, end=
         raise ValueError("Ticker(field) not present in csv file!")
 
     series = df[tf]
+    if kwargs["parse_dates"] is True:
+        series.index = _csv_datetime_index(series.index)
     series = series[~series.index.duplicated(keep="last")].sort_index()
     if start is not None:
         series = series.loc[series.index >= _csv_date_bound(start, series.index)]

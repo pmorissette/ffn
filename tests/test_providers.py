@@ -457,3 +457,46 @@ def test_csv_date_window_uses_timezone_of_prices(tmp_path, tz, bound_type):
     )
     expected = pd.read_csv(path, index_col=0, parse_dates=True).iloc[1:3]
     pd.testing.assert_frame_equal(result, expected)
+
+
+def test_csv_round_trips_both_occurrences_of_repeated_hour(tmp_path):
+    index = pd.date_range("2024-11-03 00:30", periods=4, freq="h", tz="America/New_York", name="date")
+    frame = pd.DataFrame({"ABC": [10, 11, 12, 13]}, index=index)
+    path = tmp_path / "prices.csv"
+    frame.to_csv(path)
+
+    result = ffn.get("ABC", provider="csv", path=path, clean_tickers=False)
+
+    # The two local 01:30 observations are an hour apart.
+    expected = frame.tz_convert("UTC")
+    pd.testing.assert_frame_equal(result, expected, check_freq=False)
+
+
+def test_csv_applies_window_and_duplicate_policy_to_instants(tmp_path):
+    path = tmp_path / "prices.csv"
+    path.write_text(
+        "date,ABC\n"
+        "2024-11-03T01:30:00-05:00,12\n"
+        "2024-11-03T01:30:00-04:00,11\n"
+        "2024-11-03T06:30:00+00:00,13\n"
+        "2024-11-03T02:30:00-05:00,14\n"
+    )
+
+    result = ffn.get("ABC", provider="csv", path=path, start="2024-11-03 01:30-05:00", end="2024-11-03 07:30")
+
+    expected = pd.DataFrame({"abc": [13]}, index=pd.DatetimeIndex(["2024-11-03 06:30"], tz="UTC", name="date"))
+    pd.testing.assert_frame_equal(result, expected)
+
+
+def test_csv_leaves_date_parsing_disabled(tmp_path):
+    path = tmp_path / "prices.csv"
+    path.write_text("date,ABC\n2024-11-03T01:30:00-04:00,11\n2024-11-03T01:30:00-05:00,12\n")
+
+    series = ffn.data.csv("ABC", path=path, parse_dates=False)
+
+    assert series.index.tolist() == ["2024-11-03T01:30:00-04:00", "2024-11-03T01:30:00-05:00"]
+
+
+def test_csv_does_not_assume_utc_for_naive_rows():
+    index = pd.Index(["2024-11-03T01:30:00-04:00", "2024-11-03T01:30:00"])
+    pd.testing.assert_index_equal(ffn.data._csv_datetime_index(index), index)
