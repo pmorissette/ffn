@@ -38,7 +38,7 @@ check-dist:  ## check sdist and wheel contents
 	check-dist -v --rebuild
 
 check-types:  ## check Python types (advisory)
-	ty check ffn
+	python -m ty check ffn
 
 checks: check-dist  ## run distribution checks
 check: checks
