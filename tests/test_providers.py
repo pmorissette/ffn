@@ -457,3 +457,59 @@ def test_csv_date_window_uses_timezone_of_prices(tmp_path, tz, bound_type):
     )
     expected = pd.read_csv(path, index_col=0, parse_dates=True).iloc[1:3]
     pd.testing.assert_frame_equal(result, expected)
+
+
+def test_csv_round_trips_both_occurrences_of_repeated_hour(tmp_path):
+    index = pd.date_range("2024-11-03 00:30", periods=4, freq="h", tz="America/New_York", name="date")
+    frame = pd.DataFrame({"ABC": [10, 11, 12, 13]}, index=index)
+    path = tmp_path / "prices.csv"
+    frame.to_csv(path)
+
+    result = ffn.get("ABC", provider="csv", path=path, clean_tickers=False)
+
+    # The two local 01:30 observations are an hour apart.
+    expected = frame.tz_convert("UTC")
+    pd.testing.assert_frame_equal(result, expected, check_freq=False)
+
+
+def test_csv_applies_window_and_duplicate_policy_to_instants(tmp_path):
+    path = tmp_path / "prices.csv"
+    path.write_text(
+        "date,ABC\n"
+        "2024-11-03T01:30:00-05:00,12\n"
+        "2024-11-03T01:30:00-04:00,11\n"
+        "2024-11-03T06:30:00+00:00,13\n"
+        "2024-11-03T02:30:00-05:00,14\n"
+    )
+
+    result = ffn.get("ABC", provider="csv", path=path, start="2024-11-03 01:30-05:00", end="2024-11-03 07:30")
+
+    expected = pd.DataFrame({"abc": [13]}, index=pd.DatetimeIndex(["2024-11-03 06:30"], tz="UTC", name="date"))
+    pd.testing.assert_frame_equal(result, expected)
+
+
+@pytest.mark.parametrize("parse_dates", [False, ["other"]], ids=["disabled", "other-column"])
+def test_csv_leaves_unparsed_index_alone(tmp_path, parse_dates):
+    path = tmp_path / "prices.csv"
+    path.write_text("date,ABC,other\n2024-11-03T01:30:00-04:00,11,2024-11-03\n2024-11-03T01:30:00-05:00,12,2024-11-04\n")
+
+    series = ffn.data.csv("ABC", path=path, parse_dates=parse_dates)
+
+    assert series.index.tolist() == ["2024-11-03T01:30:00-04:00", "2024-11-03T01:30:00-05:00"]
+
+
+@pytest.mark.parametrize("options", [{}, {"parse_dates": ["date"]}], ids=["default", "explicit-index"])
+def test_csv_parses_mixed_timestamp_formats(tmp_path, options):
+    path = tmp_path / "prices.csv"
+    path.write_text("date,ABC\n2024-11-03T01:30:00-04:00,11\n2024-11-03 01:30:00.123456-05:00,12\n")
+
+    result = ffn.get("ABC", provider="csv", path=path, **options)
+
+    index = pd.DatetimeIndex([pd.Timestamp("2024-11-03 05:30:00Z"), pd.Timestamp("2024-11-03 06:30:00.123456Z")], name="date")
+    pd.testing.assert_frame_equal(result, pd.DataFrame({"abc": [11, 12]}, index=index))
+
+
+@pytest.mark.parametrize("other", ["2024-11-03T01:30:00", "not a date"])
+def test_csv_leaves_naive_or_invalid_dates_alone(other):
+    index = pd.Index(["2024-11-03T01:30:00-04:00", other])
+    pd.testing.assert_index_equal(ffn.data._csv_datetime_index(index), index)
