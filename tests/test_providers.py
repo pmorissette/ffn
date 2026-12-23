@@ -488,13 +488,25 @@ def test_csv_applies_window_and_duplicate_policy_to_instants(tmp_path):
     pd.testing.assert_frame_equal(result, expected)
 
 
-def test_csv_leaves_date_parsing_disabled(tmp_path):
+@pytest.mark.parametrize("parse_dates", [False, ["other"]], ids=["disabled", "other-column"])
+def test_csv_leaves_unparsed_index_alone(tmp_path, parse_dates):
     path = tmp_path / "prices.csv"
-    path.write_text("date,ABC\n2024-11-03T01:30:00-04:00,11\n2024-11-03T01:30:00-05:00,12\n")
+    path.write_text("date,ABC,other\n2024-11-03T01:30:00-04:00,11,2024-11-03\n2024-11-03T01:30:00-05:00,12,2024-11-04\n")
 
-    series = ffn.data.csv("ABC", path=path, parse_dates=False)
+    series = ffn.data.csv("ABC", path=path, parse_dates=parse_dates)
 
     assert series.index.tolist() == ["2024-11-03T01:30:00-04:00", "2024-11-03T01:30:00-05:00"]
+
+
+@pytest.mark.parametrize("options", [{}, {"parse_dates": ["date"]}], ids=["default", "explicit-index"])
+def test_csv_parses_mixed_timestamp_formats(tmp_path, options):
+    path = tmp_path / "prices.csv"
+    path.write_text("date,ABC\n2024-11-03T01:30:00-04:00,11\n2024-11-03 01:30:00.123456-05:00,12\n")
+
+    result = ffn.get("ABC", provider="csv", path=path, **options)
+
+    index = pd.DatetimeIndex([pd.Timestamp("2024-11-03 05:30:00Z"), pd.Timestamp("2024-11-03 06:30:00.123456Z")], name="date")
+    pd.testing.assert_frame_equal(result, pd.DataFrame({"abc": [11, 12]}, index=index))
 
 
 @pytest.mark.parametrize("other", ["2024-11-03T01:30:00", "not a date"])

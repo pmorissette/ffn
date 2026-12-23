@@ -205,11 +205,14 @@ def _csv_datetime_index(index):
     if isinstance(index, pd.DatetimeIndex) or index.empty:
         return index
     try:
+        timestamps = []
         for value in index:
-            stamp = datetime.fromisoformat(value) if isinstance(value, str) else value
-            if not isinstance(stamp, datetime) or stamp.tzinfo is None:
+            stamp = pd.Timestamp(value) if isinstance(value, str) else value
+            if not isinstance(stamp, datetime) or stamp.utcoffset() is None:
                 return index
-        return pd.to_datetime(index, utc=True)
+            timestamps.append(stamp)
+        # Parse each string once so mixed formats and fractional seconds survive.
+        return pd.to_datetime(timestamps, utc=True).rename(index.name)
     except (ValueError, TypeError, OverflowError):
         return index
 
@@ -249,7 +252,8 @@ def csv(ticker: str, path="data.csv", field="", mrefresh=False, start=None, end=
         raise ValueError("Ticker(field) not present in csv file!")
 
     series = df[tf]
-    if kwargs["parse_dates"] is True:
+    parse_dates = kwargs["parse_dates"]
+    if parse_dates is True or (isinstance(parse_dates, list) and (series.index.name in parse_dates or kwargs["index_col"] in parse_dates)):
         series.index = _csv_datetime_index(series.index)
     series = series[~series.index.duplicated(keep="last")].sort_index()
     if start is not None:
