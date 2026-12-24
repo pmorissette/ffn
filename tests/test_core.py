@@ -5530,6 +5530,40 @@ def test_calc_deflated_sharpe_ratio_series_rf_sets_the_sample_size():
     assert np.isclose(actual, expected)
 
 
+@mark.parametrize("annualized_trials", [True, False])
+def test_calc_deflated_sharpe_ratio_excludes_unpaired_scale(df, annualized_trials):
+    """Only returns with a risk-free observation can set the dispersion threshold."""
+    returns = df[["AAPL", "MSFT", "C"]].to_returns().dropna().iloc[:252]
+    rf = pd.Series(0.0001, index=returns.index)
+    excess = returns - 0.0001
+    trials = excess.mean() / excess.std()
+    if annualized_trials:
+        trials *= np.sqrt(252)
+
+    # Independent three-trial hurdle and adjusted moments for these 252 observations.
+    expected = 0.9214651917550165
+    for value in (np.inf, -np.inf, 1e16):
+        earlier = pd.Series([value], index=[returns.index[0] - pd.Timedelta(days=1)])
+        winner = pd.concat([earlier, returns["AAPL"]])
+        for rate in (rf, rf.reindex(winner.index)):
+            actual = winner.calc_deflated_sharpe_ratio(trials, rf=rate, nperiods=252, annualized_trials=annualized_trials)
+            assert actual == approx(expected, rel=1e-12)
+
+    # The same infinity with an observed rate invalidates the winning sample.
+    winner.iloc[0] = np.inf
+    paired = rf.reindex(winner.index, fill_value=0.0)
+    with np.errstate(invalid="ignore"):  # The standard deviation of an infinite sample is undefined.
+        assert np.isnan(ffn.calc_deflated_sharpe_ratio(winner, trials, rf=paired, nperiods=252, annualized_trials=annualized_trials))
+
+
+def test_calc_deflated_sharpe_ratio_repeated_dates_with_missing_rate():
+    """A missing quote excludes every return on its date, including repeated observations."""
+    returns = pd.Series([np.inf, 1e16, 0.02, -0.01, 0.015, 0.03, -0.02, 0.012, 0.008, 0.018], index=[0, 0, 1, 1, 2, 3, 4, 5, 6, 7])
+    rf = pd.Series([0.0, pd.NA, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], index=[1, 0, 2, 3, 4, 5, 6, 7], dtype="Float64")
+    # The eight paired values are the same sample as the trial-label regression.
+    assert ffn.calc_deflated_sharpe_ratio(returns, [1, 0, 2], rf=rf, nperiods=252) == approx(0.8493350275407454, rel=1e-13)
+
+
 def test_calc_information_ratio_dataframe():
     returns = pd.DataFrame(
         {
