@@ -4057,6 +4057,9 @@ def calc_deflated_sharpe_ratio(returns, trial_sharpe_ratios, rf=0.0, nperiods=No
     # not obscured by accumulated rounding error. The bounded tolerance also handles
     # cancellation residue from a varying risk-free return without growing with n.
     spread = float(excess_returns.max() - excess_returns.min())
+    if isinstance(rf, pd.Series):
+        # Only paired returns can contribute rounding error to the excess sample.
+        returns = returns.align(rf)[0].where(excess_returns.notna())
     scale = max(float(np.abs(returns).max()), float(np.abs(excess_returns).max()))
     if not spread > 4 * np.finfo(float).eps * scale:
         return np.nan
