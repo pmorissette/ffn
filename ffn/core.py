@@ -1539,6 +1539,8 @@ def rebase(prices, value=100):
     """
     if len(prices) == 0:
         return prices.copy()
+    # A wider scalar baseline alone can leave the division in float16.
+    prices = _widen_float_returns(prices, _volatility_dtype)
     # Backfill only the baseline lookup so returned missing prices stay missing.
     return prices / prices.bfill().iloc[0] * value
 
@@ -1654,7 +1656,9 @@ def _calc_current_period_return(daily_prices, period_prices):
             current_prices = daily_prices[daily_prices.index > period_prices.index[-2]]
             if not current_prices.empty:
                 # Each missing column needs two observations to define its current-period return.
-                fallback = current_prices.bfill().iloc[0].where(current_prices.count() > 1)
+                # Pandas cannot backfill float16.
+                baseline_prices = _widen_float_returns(current_prices, _volatility_dtype)
+                fallback = baseline_prices.bfill().iloc[0].where(current_prices.count() > 1)
                 previous_price = previous_price.fillna(fallback)
     elif pd.isna(previous_price):
         current_prices = daily_prices[daily_prices.index > period_prices.index[-2]].dropna()
