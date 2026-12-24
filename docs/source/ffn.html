@@ -800,6 +800,7 @@ Use daily_prices if prices are only available from the same month. With
 older periods present, use current-month prices when the prior month is
 unavailable and the current month has at least two usable observations; else use
 monthly_prices.</p>
+<p>Float16 price endpoints are promoted to float64 before division.</p>
 </dd></dl>
 
 <dl class="py function">
@@ -1115,6 +1116,7 @@ Use daily_prices if prices are only available from the same year. With
 older periods present, use current-year prices when the prior year is
 unavailable and the current year has at least two usable observations; else use
 yearly_prices.</p>
+<p>Float16 price endpoints are promoted to float64 before division.</p>
 </dd></dl>
 
 <dl class="py function">
