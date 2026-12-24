@@ -2107,6 +2107,12 @@ window.runMermaid = runMermaid;</script>
 
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_fill_drawdown_prices</span><span class="p">(</span><span class="n">prices</span><span class="p">):</span>
+    <span class="c1"># Pandas forward fill does not support float16. Widen before the</span>
+    <span class="c1"># drawdown and holding-period calculations so both use the same prices.</span>
+    <span class="k">return</span> <span class="n">_widen_float_returns</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">_volatility_dtype</span><span class="p">)</span><span class="o">.</span><span class="n">ffill</span><span class="p">()</span>
+
+
 <div class="viewcode-block" id="to_drawdown_series">
 <a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.to_drawdown_series">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">to_drawdown_series</span><span class="p">(</span><span class="n">prices</span><span class="p">):</span>
@@ -2128,7 +2134,7 @@ window.runMermaid = runMermaid;</script>
 
 <span class="sd">    """</span>
     <span class="c1"># Fill NaN's with previous values</span>
-    <span class="n">drawdown</span> <span class="o">=</span> <span class="n">prices</span><span class="o">.</span><span class="n">ffill</span><span class="p">()</span>
+    <span class="n">drawdown</span> <span class="o">=</span> <span class="n">_fill_drawdown_prices</span><span class="p">(</span><span class="n">prices</span><span class="p">)</span>
 
     <span class="c1"># Rolling maximum</span>
     <span class="n">roll_max</span> <span class="o">=</span> <span class="n">drawdown</span><span class="o">.</span><span class="n">cummax</span><span class="p">()</span>
@@ -4246,7 +4252,7 @@ window.runMermaid = runMermaid;</script>
     <span class="c1"># to_ulcer_index carries the last known price across a gap, so fill here</span>
     <span class="c1"># too. Otherwise the numerator is a return over the raw series while the</span>
     <span class="c1"># denominator is an Ulcer Index over the filled one.</span>
-    <span class="n">prices</span> <span class="o">=</span> <span class="n">prices</span><span class="o">.</span><span class="n">ffill</span><span class="p">()</span>
+    <span class="n">prices</span> <span class="o">=</span> <span class="n">_fill_drawdown_prices</span><span class="p">(</span><span class="n">prices</span><span class="p">)</span>
     <span class="n">annual_excess</span> <span class="o">=</span> <span class="n">_annual_excess_return</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">rf</span><span class="p">,</span> <span class="n">nperiods</span><span class="p">)</span>
 
     <span class="c1"># to_ulcer_index is expressed in percentage points, so put the excess</span>
@@ -4347,7 +4353,7 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">            a datetime or timedelta index. Dated prices use elapsed calendar time.</span>
 
 <span class="sd">    """</span>
-    <span class="n">prices</span> <span class="o">=</span> <span class="n">prices</span><span class="o">.</span><span class="n">ffill</span><span class="p">()</span>
+    <span class="n">prices</span> <span class="o">=</span> <span class="n">_fill_drawdown_prices</span><span class="p">(</span><span class="n">prices</span><span class="p">)</span>
     <span class="n">annual_excess</span> <span class="o">=</span> <span class="n">_annual_excess_return</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">rf</span><span class="p">,</span> <span class="n">nperiods</span><span class="p">)</span>
 
     <span class="c1"># to_pain_index is expressed in percentage points, so put the excess</span>
@@ -4716,6 +4722,9 @@ window.runMermaid = runMermaid;</script>
     <span class="c1"># not obscured by accumulated rounding error. The bounded tolerance also handles</span>
     <span class="c1"># cancellation residue from a varying risk-free return without growing with n.</span>
     <span class="n">spread</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">excess_returns</span><span class="o">.</span><span class="n">max</span><span class="p">()</span> <span class="o">-</span> <span class="n">excess_returns</span><span class="o">.</span><span class="n">min</span><span class="p">())</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">):</span>
+        <span class="c1"># Only paired returns can contribute rounding error to the excess sample.</span>
+        <span class="n">returns</span> <span class="o">=</span> <span class="n">returns</span><span class="o">.</span><span class="n">align</span><span class="p">(</span><span class="n">rf</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">excess_returns</span><span class="o">.</span><span class="n">notna</span><span class="p">())</span>
     <span class="n">scale</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()),</span> <span class="nb">float</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">excess_returns</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()))</span>
     <span class="k">if</span> <span class="ow">not</span> <span class="n">spread</span> <span class="o">&gt;</span> <span class="mi">4</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span> <span class="o">*</span> <span class="n">scale</span><span class="p">:</span>
         <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
