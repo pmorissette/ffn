@@ -983,6 +983,63 @@ def test_to_drawdown_series_preserves_container_and_input(dtype, as_frame):
             pd.testing.assert_series_equal(prices, original)
 
 
+@mark.parametrize(
+    "values, path, pain, ulcer",
+    [
+        ([100, 75, 50, 50, 125, 100], [0, -0.25, -0.5, -0.5, 0, -0.2], 145 / 6, np.sqrt(6025 / 6)),
+        ([np.nan, 100, 75, np.nan, 125, 100], [np.nan, 0, -0.25, -0.25, 0, -0.2], 14, np.sqrt(1650 / 5)),
+    ],
+)
+def test_half_precision_drawdown_metrics(values, path, pain, ulcer):
+    """Carry interior gaps but exclude the leading gap from both percentage-point averages."""
+    dates = pd.date_range("2024-01-01", periods=6, name="date")
+    prices = pd.Series(values, index=dates, name="asset", dtype="float16")
+    expected = pd.Series(path, index=dates, name="asset")
+    pd.testing.assert_series_equal(prices.to_drawdown_series(), expected, atol=1e-15, rtol=0)
+    assert prices.calc_max_drawdown() == np.nanmin(path)
+    assert ffn.to_pain_index(prices.to_numpy()) == approx(pain)
+    assert ffn.to_ulcer_index(prices.to_numpy()) == approx(ulcer)
+    # Both holding periods start and end at 100, giving -2 percentage points after funding.
+    assert prices.to_pain_ratio(rf=0.02) == approx(-2 / pain)
+    assert prices.to_ulcer_performance_index(rf=0.02) == approx(-2 / ulcer)
+
+
+def test_half_precision_drawdown_ratio_endpoints():
+    """The one-year price ratio overflows float16 even though both endpoints fit."""
+    prices = pd.Series([0.5, 0.25, 60000], dtype="float16")
+    # One 50% drawdown in three observations and a gain of 60000 / 0.5 - 1.
+    excess_points = 119999 * 100
+    with np.errstate(over="raise"):
+        assert prices.to_pain_ratio(nperiods=2) == approx(excess_points / (50 / 3), rel=1e-12)
+        assert prices.to_ulcer_performance_index(nperiods=2) == approx(excess_points / (50 / np.sqrt(3)), rel=1e-12)
+
+
+def test_half_precision_drawdown_mixed_columns():
+    """Widen only the half-precision column and retain duplicate labels and nullable gaps."""
+    # The 100 / 100.0625 ratio loses precision if divided in half precision.
+    prices = pd.DataFrame({"a": np.array([100.0625, 100, np.nan, 100.0625], dtype="float16"), "b": pd.array([pd.NA, 80, 40, 80], dtype="Float32")})
+    prices.columns = pd.Index(["asset", "asset"], name="fund")
+    original = prices.copy()
+    expected = pd.DataFrame({"a": [0, -1 / 1601, -1 / 1601, 0], "b": pd.array([pd.NA, 0, -0.5, 0], dtype="Float32")})
+    expected.columns = prices.columns
+    result = ffn.to_drawdown_series(prices)
+    pd.testing.assert_frame_equal(result, expected, rtol=0, atol=1e-15)
+    result.iloc[1, 0] = 0
+    pd.testing.assert_frame_equal(prices, original)
+
+
+def test_half_precision_drawdown_in_group_report():
+    """A half-precision price history must reach the report and its CSV export."""
+    prices = pd.DataFrame(
+        {"a": np.array([100, 75, 50, 50, 125, 100], dtype="float16"), "b": [100.0, 75.0, 100.0, 100.0, 100.0, 100.0]},
+        index=pd.date_range("2024-01-01", periods=6),
+    )
+    stats = prices.calc_stats()
+    assert stats["a"].max_drawdown == -0.5
+    assert stats["b"].max_drawdown == -0.25
+    assert "Max Drawdown,-50.00%,-25.00%" in stats.to_csv()
+
+
 def test_max_drawdown_ts(ts):
     data = ts
     actual = data.calc_max_drawdown()

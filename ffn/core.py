@@ -1588,6 +1588,12 @@ def calc_stats(prices, annualization_factor=None):
         raise NotImplementedError("Unsupported type")
 
 
+def _fill_drawdown_prices(prices):
+    # Pandas forward fill does not support float16. Widen before the
+    # drawdown and holding-period calculations so both use the same prices.
+    return _widen_float_returns(prices, _volatility_dtype).ffill()
+
+
 def to_drawdown_series(prices):
     """
     Calculates the `drawdown <https://www.investopedia.com/terms/d/drawdown.asp>`_ series.
@@ -1607,7 +1613,7 @@ def to_drawdown_series(prices):
 
     """
     # Fill NaN's with previous values
-    drawdown = prices.ffill()
+    drawdown = _fill_drawdown_prices(prices)
 
     # Rolling maximum
     roll_max = drawdown.cummax()
@@ -3614,7 +3620,7 @@ def to_ulcer_performance_index(prices, rf=0.0, nperiods=None):
     # to_ulcer_index carries the last known price across a gap, so fill here
     # too. Otherwise the numerator is a return over the raw series while the
     # denominator is an Ulcer Index over the filled one.
-    prices = prices.ffill()
+    prices = _fill_drawdown_prices(prices)
     annual_excess = _annual_excess_return(prices, rf, nperiods)
 
     # to_ulcer_index is expressed in percentage points, so put the excess
@@ -3709,7 +3715,7 @@ def to_pain_ratio(prices, rf=0.0, nperiods=None):
             a datetime or timedelta index. Dated prices use elapsed calendar time.
 
     """
-    prices = prices.ffill()
+    prices = _fill_drawdown_prices(prices)
     annual_excess = _annual_excess_return(prices, rf, nperiods)
 
     # to_pain_index is expressed in percentage points, so put the excess
