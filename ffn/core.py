@@ -1628,8 +1628,10 @@ def to_drawdown_series(prices):
 
 def _calc_current_period_return(daily_prices, period_prices):
     """Calculate a period return with an observed-current-period fallback."""
+    # A price ratio can exceed the float16 range even when both endpoints fit.
+    last_price = _widen_float_returns(daily_prices.iloc[-1], _volatility_dtype)
     if len(period_prices) == 1:
-        first_price = daily_prices.iloc[0]
+        first_price = _widen_float_returns(daily_prices.iloc[0], _volatility_dtype)
         if isinstance(first_price, pd.Series) and len(daily_prices) > 1:
             # Preserve infinite endpoints even on pandas versions that can mark them missing.
             missing = first_price.isna() & ~first_price.isin([np.inf, -np.inf])
@@ -1648,9 +1650,9 @@ def _calc_current_period_return(daily_prices, period_prices):
                 observed = daily_prices.iloc[:-1].dropna()
                 if not observed.empty:
                     first_price = observed.iloc[0]
-        return daily_prices.iloc[-1] / first_price - 1
+        return last_price / first_price - 1
 
-    previous_price = period_prices.iloc[-2]
+    previous_price = _widen_float_returns(period_prices.iloc[-2], _volatility_dtype)
     if isinstance(previous_price, pd.Series):
         if previous_price.isna().any():
             current_prices = daily_prices[daily_prices.index > period_prices.index[-2]]
@@ -1665,7 +1667,7 @@ def _calc_current_period_return(daily_prices, period_prices):
         if len(current_prices) > 1:
             previous_price = current_prices.iloc[0]
 
-    return daily_prices.iloc[-1] / previous_price - 1
+    return last_price / previous_price - 1
 
 
 def _lookback_prices(prices, months):
@@ -1712,6 +1714,8 @@ def calc_mtd(daily_prices, monthly_prices):
     older periods present, use current-month prices when the prior month is
     unavailable and the current month has at least two usable observations; else use
     monthly_prices.
+
+    Float16 price endpoints are promoted to float64 before division.
     """
     return _calc_current_period_return(daily_prices, monthly_prices)
 
@@ -1723,6 +1727,8 @@ def calc_ytd(daily_prices, yearly_prices):
     older periods present, use current-year prices when the prior year is
     unavailable and the current year has at least two usable observations; else use
     yearly_prices.
+
+    Float16 price endpoints are promoted to float64 before division.
     """
     return _calc_current_period_return(daily_prices, yearly_prices)
 

@@ -136,8 +136,8 @@ def test_mtd_ytd_first_period_with_late_start(calculator, frequency, dtype):
         dtype=dtype,
     )
     # The late asset starts at 100. Its neighbors keep their own endpoints.
-    endpoints = pd.Series([90, 55, np.nan, np.nan], index=prices.columns, dtype=dtype)
-    expected = endpoints / pd.array([100, 50, 1, 1], dtype=dtype) - 1
+    result_dtype = "float64" if dtype == "float16" else dtype
+    expected = pd.Series([-0.1, 0.1, np.nan, np.nan], index=prices.columns, dtype=result_dtype)
     pd.testing.assert_series_equal(calculator(prices, prices.resample(frequency).last()), expected)
 
 
@@ -152,9 +152,9 @@ def test_mtd_ytd_first_period_with_late_start_series(calculator, frequency, dtyp
     )
     period_prices = prices.resample(frequency).last()
     # The late asset starts at 100; one quote or a missing close stays undefined.
-    endpoints = pd.Series([90, 55, np.nan, np.nan], index=prices.columns, dtype=dtype)
-    expected = endpoints / pd.array([100, 50, 1, 1], dtype=dtype) - 1
-    actual = pd.Series({column: calculator(prices[column], period_prices[column]) for column in prices.columns}, dtype=dtype)
+    result_dtype = "float64" if dtype == "float16" else dtype
+    expected = pd.Series([-0.1, 0.1, np.nan, np.nan], index=prices.columns, dtype=result_dtype)
+    actual = pd.Series({column: calculator(prices[column], period_prices[column]) for column in prices.columns}, dtype=result_dtype)
     pd.testing.assert_series_equal(actual, expected)
 
 
@@ -928,6 +928,19 @@ def test_current_period_half_precision_baselines(calculator, frequency):
     for panel in (prices, prices.iloc[:, ::-1]):
         actual = calculator(panel, panel.resample(frequency).last())
         pd.testing.assert_series_equal(actual, expected[panel.columns])
+
+
+@mark.parametrize("calculator", [ffn.calc_mtd, ffn.calc_ytd])
+@mark.parametrize("prior_close", [None, np.nan, 0.5])
+def test_current_period_half_precision_endpoints(calculator, prior_close):
+    prices = pd.Series([0.5, 60_000], index=pd.to_datetime(["2024-01-02", "2024-01-03"]), dtype="float16", name="asset")
+    if prior_close is not None:
+        prior = pd.Series([prior_close], index=pd.to_datetime(["2023-12-29"]), dtype="float16", name="asset")
+        prices = pd.concat([prior, prices])
+    period_prices = prices.iloc[[-1] if prior_close is None else [0, -1]]
+
+    assert float(calculator(prices, period_prices)) == 119_999.0
+    pd.testing.assert_series_equal(calculator(prices.to_frame(), period_prices.to_frame()), pd.Series([119_999.0], index=["asset"]))
 
 
 def test_rebase_nullable_series_uses_first_valid_price():
