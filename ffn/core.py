@@ -2681,6 +2681,10 @@ def calc_clusters(returns, n=None, plot=False):
         mds = sklearn.manifold.MDS(metric="precomputed", init="random")
     else:
         mds = sklearn.manifold.MDS(dissimilarity="precomputed")
+    # MDS needs distances, not feature names. Keep duplicate axes on the
+    # native validation path so grouping cannot silently lose an asset.
+    if any(isinstance(name, str) for name in diss.columns) and any(isinstance(name, (int, np.integer)) for name in diss.columns) and diss.columns.is_unique:
+        diss = diss.to_numpy()
     xy = mds.fit_transform(diss)
 
     def routine(k):

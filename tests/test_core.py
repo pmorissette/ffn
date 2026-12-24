@@ -2316,6 +2316,45 @@ def test_calc_clusters_single_asset(label, dtype, use_pandas_method, plot):
             plt.close(number)
 
 
+@mark.parametrize("names", [["equity", 17, "hedge"], [1, "1", 2]])
+def test_calc_clusters_mixed_asset_identifiers(names):
+    """Mixed identifiers belong to the assets, even when two have the same printed name."""
+    values = np.array([[0.01, 0.03, 0.04], [-0.02, 0.02, -0.03], [0.03, -0.01, 0.02], [0.02, 0.04, 0.01]])
+    returns = ffn.merge(*(pd.Series(column, name=name) for column, name in zip(values.T, names)))
+    original = returns.copy()
+    plt = ffn.core.plt
+    figures = set(plt.get_fignums())
+    state = np.random.get_state()
+    try:
+        # A single cluster must contain every original identifier, in column order.
+        assert ffn.calc_clusters(returns, n=1) == {0: names}
+        # With the same random draws, renaming the assets cannot change membership.
+        control = returns.set_axis(["a", "b", "c"], axis=1)
+        np.random.seed(37)
+        groups = control.calc_clusters(n=2)
+        np.random.seed(37)
+        actual = returns.calc_clusters(n=2, plot=True)
+        expected = {key: [names[control.columns.get_loc(label)] for label in members] for key, members in groups.items()}
+        assert actual == expected
+        ax = plt.gcf().axes[0]
+        ax.figure.canvas.draw()
+        assert [text.get_text() for text in ax.texts] == [str(name) for name in names]
+        np.testing.assert_allclose([text.xy for text in ax.texts], ax.collections[0].get_offsets())
+        pd.testing.assert_frame_equal(returns, original)
+    finally:
+        np.random.set_state(state)
+        for number in set(plt.get_fignums()) - figures:
+            plt.close(number)
+
+
+@mark.skipif(Version(ffn.core.sklearn.__version__) < Version("1.2"), reason="Older scikit-learn may only warn about mixed feature names")
+def test_calc_clusters_mixed_identifiers_preserve_duplicate_rejection():
+    """True duplicate IDs must still reach model validation before grouping by name."""
+    returns = pd.DataFrame([[1, 2, 3], [3, 1, 4], [4, 3, 1]], columns=[1, "1", 1])
+    with raises((TypeError, ValueError)):
+        returns.calc_clusters(n=1)
+
+
 @mark.parametrize("dtype", ["float64", "Float64", "Int64"])
 def test_calc_clusters_single_asset_uses_observed_sample_without_models(monkeypatch, dtype):
     returns = pd.DataFrame({"only": pd.Series([None, 1, 2, None], dtype=dtype)})
