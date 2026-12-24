@@ -2239,7 +2239,8 @@ def asfreq_actual(series, freq, method="ffill", how="end", normalize=False):
     """
     Similar to pandas' asfreq but keeps the actual dates.
     For example, if last data point in Jan is on the 29th,
-    that date will be used instead of the 31st.
+    that date will be used instead of the 31st. With method=None,
+    target dates without an exact observation are omitted.
     """
     # Resample the index itself so timezones and user labels remain untouched.
     index = series.index
@@ -2271,6 +2272,8 @@ def asfreq_actual(series, freq, method="ffill", how="end", normalize=False):
                 last = ~days.duplicated(keep="last")
                 dates = pd.Series(index[last], index=days[last])
     dates = dates.asfreq(freq=freq, method=method, how=how, normalize=normalize)
+    if dates.hasnans:
+        dates = dates.dropna()
     return series.loc[dates.array]
 
 
