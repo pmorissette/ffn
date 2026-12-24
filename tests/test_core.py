@@ -136,8 +136,8 @@ def test_mtd_ytd_first_period_with_late_start(calculator, frequency, dtype):
         dtype=dtype,
     )
     # The late asset starts at 100. Its neighbors keep their own endpoints.
-    endpoints = pd.Series([90, 55, np.nan, np.nan], index=prices.columns, dtype=dtype)
-    expected = endpoints / pd.array([100, 50, 1, 1], dtype=dtype) - 1
+    result_dtype = "float64" if dtype == "float16" else dtype
+    expected = pd.Series([-0.1, 0.1, np.nan, np.nan], index=prices.columns, dtype=result_dtype)
     pd.testing.assert_series_equal(calculator(prices, prices.resample(frequency).last()), expected)
 
 
@@ -152,9 +152,9 @@ def test_mtd_ytd_first_period_with_late_start_series(calculator, frequency, dtyp
     )
     period_prices = prices.resample(frequency).last()
     # The late asset starts at 100; one quote or a missing close stays undefined.
-    endpoints = pd.Series([90, 55, np.nan, np.nan], index=prices.columns, dtype=dtype)
-    expected = endpoints / pd.array([100, 50, 1, 1], dtype=dtype) - 1
-    actual = pd.Series({column: calculator(prices[column], period_prices[column]) for column in prices.columns}, dtype=dtype)
+    result_dtype = "float64" if dtype == "float16" else dtype
+    expected = pd.Series([-0.1, 0.1, np.nan, np.nan], index=prices.columns, dtype=result_dtype)
+    actual = pd.Series({column: calculator(prices[column], period_prices[column]) for column in prices.columns}, dtype=result_dtype)
     pd.testing.assert_series_equal(actual, expected)
 
 
@@ -889,6 +889,58 @@ def test_rebase_uses_each_columns_first_valid_price():
     assert isinstance(method_result, pd.DataFrame)
     pd.testing.assert_frame_equal(module_result, expected)
     pd.testing.assert_frame_equal(method_result, expected)
+
+
+def test_rebase_half_precision_baselines():
+    """Use each asset's first quote without filling the chart's missing observations."""
+    dates = pd.date_range("2024-01-01", periods=5, tz="UTC", name="time")
+    prices = pd.DataFrame({"early": [40, 50, np.nan, 30, 60], "late": np.array([np.nan, 80, 100, np.nan, 60], dtype="float16")}, index=dates)
+    original = prices.copy()
+    expected = pd.DataFrame({"early": [100, 125, np.nan, 75, 150], "late": [np.nan, 100, 125, np.nan, 75]}, index=dates)
+    pd.testing.assert_frame_equal(ffn.rebase(prices), expected)
+    pd.testing.assert_frame_equal(prices.rebase(200), expected * 2)
+    pd.testing.assert_frame_equal(prices, original)
+
+    # Even a complete half-precision Series needs a usable baseline.
+    complete = prices["late"].dropna()
+    np.testing.assert_allclose(complete.rebase(), [100, 125, 75])
+
+
+def test_rebase_half_precision_widens_before_division():
+    """The ratio exceeds float16 even when the scaled price fits."""
+    prices = pd.Series([np.nan, 0.5, 60_000], dtype="float16", name="asset")
+    original = prices.copy()
+    expected = pd.Series([np.nan, 0.25, 30_000], name="asset")
+    pd.testing.assert_series_equal(ffn.rebase(prices, 0.25), expected)
+    pd.testing.assert_frame_equal(prices.to_frame().rebase(0.25), expected.to_frame())
+    pd.testing.assert_series_equal(prices.rebase(), pd.Series([np.nan, 100, 12_000_000], name="asset"))
+    pd.testing.assert_series_equal(prices, original)
+
+
+@mark.parametrize("calculator, frequency", [(ffn.calc_mtd, ffn.core._MonthEnd), (ffn.calc_ytd, ffn.core._YearEnd)])
+def test_current_period_half_precision_baselines(calculator, frequency):
+    """Keep the prior close, use the late starter's first quote and exclude a lone close."""
+    prices = pd.DataFrame(
+        {"prior": [40, 45, 48, 47, 50], "late": np.array([np.nan, 80, 100, np.nan, 60], dtype="float16"), "single": [np.nan, np.nan, np.nan, np.nan, 30]},
+        index=pd.to_datetime(["2023-12-29", "2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05"]),
+    )
+    expected = pd.Series({"prior": 0.25, "late": -0.25, "single": np.nan})
+    for panel in (prices, prices.iloc[:, ::-1]):
+        actual = calculator(panel, panel.resample(frequency).last())
+        pd.testing.assert_series_equal(actual, expected[panel.columns])
+
+
+@mark.parametrize("calculator", [ffn.calc_mtd, ffn.calc_ytd])
+@mark.parametrize("prior_close", [None, np.nan, 0.5])
+def test_current_period_half_precision_endpoints(calculator, prior_close):
+    prices = pd.Series([0.5, 60_000], index=pd.to_datetime(["2024-01-02", "2024-01-03"]), dtype="float16", name="asset")
+    if prior_close is not None:
+        prior = pd.Series([prior_close], index=pd.to_datetime(["2023-12-29"]), dtype="float16", name="asset")
+        prices = pd.concat([prior, prices])
+    period_prices = prices.iloc[[-1] if prior_close is None else [0, -1]]
+
+    assert float(calculator(prices, period_prices)) == 119_999.0
+    pd.testing.assert_series_equal(calculator(prices.to_frame(), period_prices.to_frame()), pd.Series([119_999.0], index=["asset"]))
 
 
 def test_rebase_nullable_series_uses_first_valid_price():

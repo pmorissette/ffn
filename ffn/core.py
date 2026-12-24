@@ -1539,6 +1539,8 @@ def rebase(prices, value=100):
     """
     if len(prices) == 0:
         return prices.copy()
+    # A wider scalar baseline alone can leave the division in float16.
+    prices = _widen_float_returns(prices, _volatility_dtype)
     # Backfill only the baseline lookup so returned missing prices stay missing.
     return prices / prices.bfill().iloc[0] * value
 
@@ -1626,8 +1628,10 @@ def to_drawdown_series(prices):
 
 def _calc_current_period_return(daily_prices, period_prices):
     """Calculate a period return with an observed-current-period fallback."""
+    # A price ratio can exceed the float16 range even when both endpoints fit.
+    last_price = _widen_float_returns(daily_prices.iloc[-1], _volatility_dtype)
     if len(period_prices) == 1:
-        first_price = daily_prices.iloc[0]
+        first_price = _widen_float_returns(daily_prices.iloc[0], _volatility_dtype)
         if isinstance(first_price, pd.Series) and len(daily_prices) > 1:
             # Preserve infinite endpoints even on pandas versions that can mark them missing.
             missing = first_price.isna() & ~first_price.isin([np.inf, -np.inf])
@@ -1646,22 +1650,24 @@ def _calc_current_period_return(daily_prices, period_prices):
                 observed = daily_prices.iloc[:-1].dropna()
                 if not observed.empty:
                     first_price = observed.iloc[0]
-        return daily_prices.iloc[-1] / first_price - 1
+        return last_price / first_price - 1
 
-    previous_price = period_prices.iloc[-2]
+    previous_price = _widen_float_returns(period_prices.iloc[-2], _volatility_dtype)
     if isinstance(previous_price, pd.Series):
         if previous_price.isna().any():
             current_prices = daily_prices[daily_prices.index > period_prices.index[-2]]
             if not current_prices.empty:
                 # Each missing column needs two observations to define its current-period return.
-                fallback = current_prices.bfill().iloc[0].where(current_prices.count() > 1)
+                # Pandas cannot backfill float16.
+                baseline_prices = _widen_float_returns(current_prices, _volatility_dtype)
+                fallback = baseline_prices.bfill().iloc[0].where(current_prices.count() > 1)
                 previous_price = previous_price.fillna(fallback)
     elif pd.isna(previous_price):
         current_prices = daily_prices[daily_prices.index > period_prices.index[-2]].dropna()
         if len(current_prices) > 1:
             previous_price = current_prices.iloc[0]
 
-    return daily_prices.iloc[-1] / previous_price - 1
+    return last_price / previous_price - 1
 
 
 def _lookback_prices(prices, months):
@@ -1708,6 +1714,8 @@ def calc_mtd(daily_prices, monthly_prices):
     older periods present, use current-month prices when the prior month is
     unavailable and the current month has at least two usable observations; else use
     monthly_prices.
+
+    Float16 price endpoints are promoted to float64 before division.
     """
     return _calc_current_period_return(daily_prices, monthly_prices)
 
@@ -1719,6 +1727,8 @@ def calc_ytd(daily_prices, yearly_prices):
     older periods present, use current-year prices when the prior year is
     unavailable and the current year has at least two usable observations; else use
     yearly_prices.
+
+    Float16 price endpoints are promoted to float64 before division.
     """
     return _calc_current_period_return(daily_prices, yearly_prices)
 
