@@ -2805,7 +2805,9 @@ window.runMermaid = runMermaid;</script>
 <span class="w">    </span><span class="sd">"""</span>
 <span class="sd">    Similar to pandas' asfreq but keeps the actual dates.</span>
 <span class="sd">    For example, if last data point in Jan is on the 29th,</span>
-<span class="sd">    that date will be used instead of the 31st.</span>
+<span class="sd">    that date will be used instead of the 31st. With method=None,</span>
+<span class="sd">    target dates without an exact observation are omitted when sampling</span>
+<span class="sd">    timestamps.</span>
 <span class="sd">    """</span>
     <span class="c1"># Resample the index itself so timezones and user labels remain untouched.</span>
     <span class="n">index</span> <span class="o">=</span> <span class="n">series</span><span class="o">.</span><span class="n">index</span>
@@ -2837,6 +2839,9 @@ window.runMermaid = runMermaid;</script>
                 <span class="n">last</span> <span class="o">=</span> <span class="o">~</span><span class="n">days</span><span class="o">.</span><span class="n">duplicated</span><span class="p">(</span><span class="n">keep</span><span class="o">=</span><span class="s2">"last"</span><span class="p">)</span>
                 <span class="n">dates</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">index</span><span class="p">[</span><span class="n">last</span><span class="p">],</span> <span class="n">index</span><span class="o">=</span><span class="n">days</span><span class="p">[</span><span class="n">last</span><span class="p">])</span>
     <span class="n">dates</span> <span class="o">=</span> <span class="n">dates</span><span class="o">.</span><span class="n">asfreq</span><span class="p">(</span><span class="n">freq</span><span class="o">=</span><span class="n">freq</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">method</span><span class="p">,</span> <span class="n">how</span><span class="o">=</span><span class="n">how</span><span class="p">,</span> <span class="n">normalize</span><span class="o">=</span><span class="n">normalize</span><span class="p">)</span>
+    <span class="c1"># PeriodIndex.asfreq converts existing labels, including NaT, one for one.</span>
+    <span class="k">if</span> <span class="n">method</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">index</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">PeriodIndex</span><span class="p">)</span> <span class="ow">and</span> <span class="n">dates</span><span class="o">.</span><span class="n">hasnans</span><span class="p">:</span>
+        <span class="n">dates</span> <span class="o">=</span> <span class="n">dates</span><span class="o">.</span><span class="n">dropna</span><span class="p">()</span>
     <span class="k">return</span> <span class="n">series</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">dates</span><span class="o">.</span><span class="n">array</span><span class="p">]</span></div>
 
 

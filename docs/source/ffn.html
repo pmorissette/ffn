@@ -473,7 +473,9 @@ to specified path.</p></li>
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">asfreq_actual</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">series</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">freq</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">method</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'ffill'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">how</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'end'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">normalize</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#asfreq_actual"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.asfreq_actual" title="Link to this definition">¶</a></dt>
 <dd><p>Similar to pandas’ asfreq but keeps the actual dates.
 For example, if last data point in Jan is on the 29th,
-that date will be used instead of the 31st.</p>
+that date will be used instead of the 31st. With method=None,
+target dates without an exact observation are omitted when sampling
+timestamps.</p>
 </dd></dl>
 
 <dl class="py function">
