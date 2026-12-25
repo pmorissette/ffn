@@ -73,3 +73,30 @@ def test_asfreq_actual_preserves_timestamp_bounds(timestamp):
     prices = pd.Series([1.0], index=pd.DatetimeIndex([timestamp]))
 
     pd.testing.assert_series_equal(ffn.asfreq_actual(prices, "D"), prices, check_freq=False)
+
+
+@pytest.mark.parametrize("as_frame", [False, True])
+def test_asfreq_actual_omits_unmatched_exact_dates(as_frame):
+    index = pd.DatetimeIndex(["2024-01-31", "2024-02-28", "2024-03-31"], tz="UTC", name="date")
+    prices = pd.Series([100.0, 105.0, 110.0], index=index, name="asset")
+    if as_frame:
+        prices = prices.to_frame()
+    expected = prices.iloc[[0, 2]]
+    assert_equal = pd.testing.assert_frame_equal if as_frame else pd.testing.assert_series_equal
+
+    assert_equal(ffn.asfreq_actual(prices, ffn.core._MonthEnd, method=None), expected)
+    assert_equal(prices.to_monthly(method=None), expected)
+
+
+def test_asfreq_actual_returns_empty_when_no_exact_date_matches():
+    index = pd.DatetimeIndex(["2024-01-30", "2024-02-28"], tz="UTC", name="date")
+    prices = pd.Series([100.0, 105.0], index=index, name="asset")
+
+    pd.testing.assert_series_equal(prices.to_monthly(method=None), prices.iloc[:0])
+
+
+def test_asfreq_actual_preserves_missing_period_label():
+    index = pd.PeriodIndex(["2024-01", None, "2024-03"], freq="M", name="period")
+    prices = pd.Series([100.0, 105.0, 110.0], index=index, name="asset")
+
+    pd.testing.assert_series_equal(ffn.asfreq_actual(prices, "D", method=None), prices)
