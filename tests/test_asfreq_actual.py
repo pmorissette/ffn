@@ -94,3 +94,9 @@ def test_asfreq_actual_returns_empty_when_no_exact_date_matches():
 
     pd.testing.assert_series_equal(prices.to_monthly(method=None), prices.iloc[:0])
 
+
+def test_asfreq_actual_preserves_missing_period_label():
+    index = pd.PeriodIndex(["2024-01", None, "2024-03"], freq="M", name="period")
+    prices = pd.Series([100.0, 105.0, 110.0], index=index, name="asset")
+
+    pd.testing.assert_series_equal(ffn.asfreq_actual(prices, "D", method=None), prices)
