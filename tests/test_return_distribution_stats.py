@@ -10,7 +10,7 @@ import ffn
 # Returns, losses and zero chosen so the statistics can be worked out by hand.
 RETURNS = pd.Series([0.02, -0.01, 0.03, -0.02, 0.0])
 
-FUNCTIONS = ["calc_omega_ratio", "calc_tail_ratio", "calc_downside_risk", "calc_value_at_risk", "calc_stability"]
+FUNCTIONS = ["calc_omega_ratio", "calc_tail_ratio", "calc_downside_risk", "calc_value_at_risk", "calc_conditional_value_at_risk", "calc_stability"]
 
 
 def _call(name, use_pandas, returns, **kwargs):
@@ -124,6 +124,54 @@ def test_return_quantiles_with_infinities():
     assert pd.isna(ffn.calc_value_at_risk([-np.inf, np.inf], cutoff=0.5))
 
 
+def test_conditional_value_at_risk_is_the_mean_of_the_tail(use_pandas):
+    # Position 0.25 * 4 = 1 takes the two worst returns, -0.02 and -0.01.
+    assert _call("calc_conditional_value_at_risk", use_pandas, RETURNS, cutoff=0.25) == pytest.approx(-0.015)
+    # Position 0.1 * 4 = 0.4 takes only the worst.
+    assert _call("calc_conditional_value_at_risk", use_pandas, RETURNS, cutoff=0.1) == pytest.approx(-0.02)
+    assert _call("calc_conditional_value_at_risk", use_pandas, RETURNS, cutoff=0) == pytest.approx(-0.02)
+    assert _call("calc_conditional_value_at_risk", use_pandas, RETURNS, cutoff=1) == pytest.approx(RETURNS.mean())
+
+
+def test_conditional_value_at_risk_counts_tied_returns_by_rank():
+    # Position 0.25 * 4 = 1 takes two of the three returns tied at the quantile's level or below.
+    returns = pd.Series([-0.03, -0.01, -0.01, -0.01, 0.02])
+
+    assert returns.calc_conditional_value_at_risk(cutoff=0.25) == pytest.approx(-0.02)
+
+
+def test_conditional_value_at_risk_keeps_a_whole_rank_that_rounds_down():
+    # 0.29 * 100 is 28.999999999999996, but the quantile is the 30th return.
+    returns = pd.Series(np.arange(101.0))
+
+    assert returns.calc_value_at_risk(cutoff=0.29) == pytest.approx(29.0)
+    assert returns.calc_conditional_value_at_risk(cutoff=0.29) == pytest.approx(14.5)
+
+
+@pytest.mark.parametrize("cutoff", [0.0, 0.01, 0.05, 0.1, 0.5, 0.95, 1.0])
+def test_conditional_value_at_risk_is_at_or_below_value_at_risk(cutoff):
+    returns = pd.Series(np.random.default_rng(0).standard_t(3, 250) / 100)
+
+    var = returns.calc_value_at_risk(cutoff=cutoff)
+
+    assert returns.calc_conditional_value_at_risk(cutoff=cutoff) == pytest.approx(returns[returns <= var].mean())
+
+
+@pytest.mark.parametrize("cutoff", [-0.1, 5, np.nan])
+def test_conditional_value_at_risk_rejects_a_cutoff_outside_zero_and_one(cutoff):
+    with pytest.raises(ValueError, match="cutoff"):
+        ffn.calc_conditional_value_at_risk(RETURNS, cutoff=cutoff)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_conditional_value_at_risk_with_infinities():
+    returns = pd.Series([-0.2, 0.1, np.inf])
+    assert returns.calc_conditional_value_at_risk(cutoff=0.5) == pytest.approx(-0.05)
+    assert returns.calc_conditional_value_at_risk(cutoff=1) == np.inf
+    assert ffn.calc_conditional_value_at_risk([-np.inf, 0.1], cutoff=0) == -np.inf
+    assert pd.isna(ffn.calc_conditional_value_at_risk([-np.inf, np.inf], cutoff=1))
+
+
 def test_stability_is_r_squared_of_cumulative_log_returns(use_pandas):
     # Cumulative log returns 1, 0, 1, 0 against time 0..3: covariance -1 over
     # variances 1 and 5, so R-squared is 1 / 5.
@@ -193,7 +241,8 @@ def test_nullable_and_ndarray_inputs_match_float(name):
 def test_values_match_empyrical_reloaded():
     # Computed once with empyrical-reloaded 0.7.3 on the 24-month Bacon (2008)
     # portfolio: omega_ratio(annualization=1), tail_ratio, downside_risk
-    # (annualization=12), value_at_risk and stability_of_timeseries.
+    # (annualization=12), value_at_risk, conditional_value_at_risk and
+    # stability_of_timeseries.
     data = json.loads((Path(__file__).parent / "data" / "reference_values.json").read_text())
     returns = pd.Series(data["fixtures"]["bacon_monthly"]["returns"], dtype=float)
 
@@ -203,4 +252,6 @@ def test_values_match_empyrical_reloaded():
     assert returns.calc_downside_risk(nperiods=12) == pytest.approx(0.07945753582889417)
     assert returns.calc_value_at_risk() == pytest.approx(-0.0592)
     assert returns.calc_value_at_risk(cutoff=0.1) == pytest.approx(-0.0454)
+    assert returns.calc_conditional_value_at_risk() == pytest.approx(-0.063)
+    assert returns.calc_conditional_value_at_risk(cutoff=0.1) == pytest.approx(-0.05833333333333333)
     assert returns.calc_stability() == pytest.approx(0.5879117296650365)

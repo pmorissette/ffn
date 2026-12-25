@@ -3922,6 +3922,46 @@ def calc_value_at_risk(returns, cutoff=0.05):
     return _reduce_returns(returns, var)
 
 
+def calc_conditional_value_at_risk(returns, cutoff=0.05):
+    """
+    Calculates the historical `conditional value at risk <https://en.wikipedia.org/wiki/Expected_shortfall>`_ of a return series, also called expected shortfall.
+
+    This is the mean of the observed returns in the lower tail that
+    :func:`calc_value_at_risk` marks off: the worst return and every further
+    one ranked at or below the ``cutoff`` quantile. It is returned as a return,
+    so a loss is negative, and it is never above the value at risk.
+
+    The tail always holds at least one return. With few observations it can
+    hold more than ``cutoff`` of them, which understates the loss compared with
+    estimators that weight the last return by its share of the tail.
+
+    Missing returns are ignored and an empty series gives NaN. A tail that
+    holds opposite infinities also gives NaN.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * cutoff (float): Quantile between 0 and 1. Defaults to 0.05.
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    if not 0 <= cutoff <= 1:
+        raise ValueError("cutoff must be between 0 and 1")
+
+    def cvar(values):
+        if len(values) == 0:
+            return np.nan
+        rank = cutoff * (len(values) - 1)
+        # 0.29 * 100 is just below 29: snap to a whole rank that rounding missed.
+        last = int(np.rint(rank)) if np.isclose(rank, np.rint(rank), rtol=1e-12, atol=0) else int(rank)
+        tail = np.partition(values, last)[: last + 1]
+        with np.errstate(invalid="ignore"):
+            return np.mean(tail)
+
+    return _reduce_returns(returns, cvar)
+
+
 def calc_stability(returns):
     """
     Calculates the stability of a return series.
@@ -4359,4 +4399,5 @@ def extend_pandas():
     PandasObject.calc_tail_ratio = calc_tail_ratio
     PandasObject.calc_downside_risk = calc_downside_risk
     PandasObject.calc_value_at_risk = calc_value_at_risk
+    PandasObject.calc_conditional_value_at_risk = calc_conditional_value_at_risk
     PandasObject.calc_stability = calc_stability
