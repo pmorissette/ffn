@@ -86,7 +86,7 @@ series provided.  Stats in rows, series in columns.</p>
 <dl class="py attribute">
 <dt class="sig sig-object py">
 <span class="sig-name descname"><span class="pre">\*</span> <span class="pre">lookback_returns</span></span></dt>
-<dd><p>Returns for diffrent
+<dd><p>Returns for different
 lookback periods (1m, 3m, 6m, ytd…)
 Period in rows, series in columns.</p>
 <dl class="field-list simple">
@@ -274,11 +274,10 @@ to_returns(). Note this differs from calc_sharpe and
 calc_sortino_ratio, which take rf as a return series. Passing a
 return series here treats its values as price levels rather than
 returns, so it does not generally behave like rf=0.
-Daily statistics use risk-free prices on the asset’s own observed daily
+Risk-free prices are sampled in the asset’s timezone, excluding observations
+after the asset’s last usable price. Daily statistics use the asset’s observed daily
 endpoints; an interval missing either risk-free price is excluded, not filled.
-Monthly and yearly risk-free prices are sampled in the asset’s timezone,
-excluding observations after the asset’s last usable price, before their
-returns are aligned with the asset’s calendar-period returns.</p>
+Monthly and yearly risk-free returns are aligned with the asset’s calendar-period returns.</p>
 </p></li>
 <li><p><strong>annualization_factor</strong> (<em>*</em>) – Periods per year used to annualize
 daily statistics. Overrides frequency inference; it does not resample prices
@@ -479,6 +478,78 @@ timestamps.</p>
 </dd></dl>
 
 <dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_alpha">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_alpha</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">benchmark_returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">rf</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">nperiods</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">annualize</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">True</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_alpha"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_alpha" title="Link to this definition">¶</a></dt>
+<dd><p>Calculates <a class="reference external" href="https://www.investopedia.com/terms/j/jensensmeasure.asp">Jensen’s alpha</a> of a return series against a benchmark.</p>
+<p>This is the intercept of the fit described in <a class="reference internal" href="#ffn.core.calc_beta" title="ffn.core.calc_beta"><code class="xref py py-func docutils literal notranslate"><span class="pre">calc_beta()</span></code></a>: the mean
+excess return that the exposure to the benchmark does not explain. The
+annualized value compounds the per-period alpha, <code class="docutils literal notranslate"><span class="pre">(1</span> <span class="pre">+</span> <span class="pre">alpha)</span> <span class="pre">**</span> <span class="pre">nperiods</span> <span class="pre">-</span> <span class="pre">1</span></code>.</p>
+<p>Returns are paired by index label, or by position if either input is an
+array. Periods missing on either side are ignored. Fewer than two pairs, an
+infinite return, or a benchmark that does not vary give NaN.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>returns</strong> (<em>*</em>) – Returns</p></li>
+<li><p><strong>benchmark_returns</strong> (<em>*</em>) – Benchmark returns</p></li>
+<li><p><strong>rf</strong> (<em>*</em>) – <p><a class="reference external" href="https://www.investopedia.com/terms/r/risk-freerate.asp">Risk-free rate</a> expressed as a yearly (annualized) return or <em>return</em> series</p>
+</p></li>
+<li><p><strong>nperiods</strong> (<em>*</em>) – Number of periods per year used for annualization
+and to convert a scalar rf. Inferred from the index when omitted.</p></li>
+<li><p><strong>annualize</strong> (<em>*</em>) – Annualize the result. Defaults to True. A non-zero
+scalar risk-free rate still needs nperiods when annualize=False.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><p><strong>* ValueError</strong> – If a finite, positive nperiods is unavailable for
+    annualization or a non-zero scalar rf.</p>
+</dd>
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p><ul class="simple">
+<li><dl class="simple">
+<dt>float for a Series or 1-d ndarray, or a Series indexed by column</dt><dd><p>for a DataFrame or 2-d ndarray (even with a single column)</p>
+</dd>
+</dl>
+</li>
+</ul>
+</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_beta">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_beta</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">benchmark_returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">rf</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.0</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_beta"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_beta" title="Link to this definition">¶</a></dt>
+<dd><p>Calculates the <a class="reference external" href="https://www.investopedia.com/terms/b/beta.asp">beta</a> of a return series to a benchmark.</p>
+<p>This is the slope of an ordinary least squares fit of the excess returns
+on the benchmark’s excess returns. A constant risk-free rate shifts both
+sides equally and does not change it, so only a rate series has an effect.</p>
+<p>Returns are paired by index label, or by position if either input is an
+array. Periods missing on either side are ignored. Fewer than two pairs, an
+infinite return, or a benchmark that does not vary give NaN.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>returns</strong> (<em>*</em>) – Returns</p></li>
+<li><p><strong>benchmark_returns</strong> (<em>*</em>) – Benchmark returns</p></li>
+<li><p><strong>rf</strong> (<em>*</em>) – <p><a class="reference external" href="https://www.investopedia.com/terms/r/risk-freerate.asp">Risk-free rate</a> expressed as a yearly (annualized) return or <em>return</em> series</p>
+</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><dl class="simple">
+<dt>float for a Series or 1-d ndarray, or a Series indexed by column</dt><dd><p>for a DataFrame or 2-d ndarray (even with a single column)</p>
+</dd>
+</dl>
+</li>
+</ul>
+</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
 <dt class="sig sig-object py" id="ffn.core.calc_cagr">
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_cagr</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">prices</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_cagr"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_cagr" title="Link to this definition">¶</a></dt>
 <dd><p>Calculates the <a class="reference external" href="https://www.investopedia.com/terms/c/cagr.asp">CAGR (compound annual growth rate)</a> for given prices.</p>
@@ -541,6 +612,39 @@ will be automatically determined</p></li>
 </dd></dl>
 
 <dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_conditional_value_at_risk">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_conditional_value_at_risk</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">cutoff</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.05</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_conditional_value_at_risk"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_conditional_value_at_risk" title="Link to this definition">¶</a></dt>
+<dd><p>Calculates the historical <a class="reference external" href="https://en.wikipedia.org/wiki/Expected_shortfall">conditional value at risk</a> of a return series, also called expected shortfall.</p>
+<p>This is the mean of the observed returns in the lower tail that
+<a class="reference internal" href="#ffn.core.calc_value_at_risk" title="ffn.core.calc_value_at_risk"><code class="xref py py-func docutils literal notranslate"><span class="pre">calc_value_at_risk()</span></code></a> marks off: the worst return and every further
+one ranked at or below the <code class="docutils literal notranslate"><span class="pre">cutoff</span></code> quantile. It is returned as a return,
+so a loss is negative, and it is never above the value at risk.</p>
+<p>The tail always holds at least one return. With few observations it can
+hold more than <code class="docutils literal notranslate"><span class="pre">cutoff</span></code> of them, which understates the loss compared with
+estimators that weight the last return by its share of the tail.</p>
+<p>Missing returns are ignored and an empty series gives NaN. A tail that
+holds opposite infinities also gives NaN.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>returns</strong> (<em>*</em>) – Returns</p></li>
+<li><p><strong>cutoff</strong> (<em>*</em>) – Quantile between 0 and 1. Defaults to 0.05.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><dl class="simple">
+<dt>float for a Series or 1-d ndarray, or a Series indexed by column</dt><dd><p>for a DataFrame or 2-d ndarray (even with a single column)</p>
+</dd>
+</dl>
+</li>
+</ul>
+</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
 <dt class="sig sig-object py" id="ffn.core.calc_deflated_sharpe_ratio">
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_deflated_sharpe_ratio</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">trial_sharpe_ratios</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">rf</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">nperiods</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">annualized_trials</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">True</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_deflated_sharpe_ratio"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_deflated_sharpe_ratio" title="Link to this definition">¶</a></dt>
 <dd><p>Calculates the <a class="reference external" href="https://doi.org/10.3905/jpm.2014.40.5.094">deflated Sharpe ratio</a>
@@ -595,6 +699,45 @@ is greater than zero, or <code class="docutils literal notranslate"><span class=
     that cannot be inferred.
     Supply nperiods explicitly, or pass per-period trial Sharpe ratios
     with annualized_trials=False and no scalar risk-free rate.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_down_capture">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_down_capture</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">benchmark_returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">nperiods</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">annualize</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">True</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_down_capture"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_down_capture" title="Link to this definition">¶</a></dt>
+<dd><p>Calculates the downside capture ratio of a return series.</p>
+<p>This is the compound return over the periods in which the benchmark fell,
+divided by the benchmark’s compound return over the same periods. A value
+of 0.8 means the series lost 0.8 times what the benchmark did, and a
+negative value means it gained while the benchmark fell.</p>
+<p>Returns are paired by index label, or by position if either input is an
+array. Periods missing on either side are ignored. The result is NaN if the
+benchmark never fell, or a selected return is infinite or below -100%.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>returns</strong> (<em>*</em>) – Returns</p></li>
+<li><p><strong>benchmark_returns</strong> (<em>*</em>) – Benchmark returns</p></li>
+<li><p><strong>nperiods</strong> (<em>*</em>) – Number of periods per year used for annualization.
+Inferred from the index when omitted.</p></li>
+<li><p><strong>annualize</strong> (<em>*</em>) – Compare annualized compound returns. If False,
+compare the average compound return per period. Defaults to True.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><p><strong>* ValueError</strong> – If annualize is True and no finite, positive nperiods is
+    available.</p>
+</dd>
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p><ul class="simple">
+<li><dl class="simple">
+<dt>float for a Series or 1-d ndarray, or a Series indexed by column</dt><dd><p>for a DataFrame or 2-d ndarray (even with a single column)</p>
+</dd>
+</dl>
+</li>
+</ul>
+</p>
 </dd>
 </dl>
 </dd></dl>
@@ -1080,6 +1223,44 @@ at least two observations are available.</p>
 </dd></dl>
 
 <dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_up_capture">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_up_capture</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">benchmark_returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">nperiods</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">annualize</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">True</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_up_capture"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_up_capture" title="Link to this definition">¶</a></dt>
+<dd><p>Calculates the upside capture ratio of a return series.</p>
+<p>This is the compound return over the periods in which the benchmark rose,
+divided by the benchmark’s compound return over the same periods. A value
+of 1.2 means the series gained 1.2 times what the benchmark did.</p>
+<p>Returns are paired by index label, or by position if either input is an
+array. Periods missing on either side are ignored. The result is NaN if the
+benchmark never rose, or a selected return is infinite or below -100%.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>returns</strong> (<em>*</em>) – Returns</p></li>
+<li><p><strong>benchmark_returns</strong> (<em>*</em>) – Benchmark returns</p></li>
+<li><p><strong>nperiods</strong> (<em>*</em>) – Number of periods per year used for annualization.
+Inferred from the index when omitted.</p></li>
+<li><p><strong>annualize</strong> (<em>*</em>) – Compare annualized compound returns. If False,
+compare the average compound return per period. Defaults to True.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><p><strong>* ValueError</strong> – If annualize is True and no finite, positive nperiods is
+    available.</p>
+</dd>
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p><ul class="simple">
+<li><dl class="simple">
+<dt>float for a Series or 1-d ndarray, or a Series indexed by column</dt><dd><p>for a DataFrame or 2-d ndarray (even with a single column)</p>
+</dd>
+</dl>
+</li>
+</ul>
+</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
 <dt class="sig sig-object py" id="ffn.core.calc_value_at_risk">
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_value_at_risk</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">cutoff</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.05</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_value_at_risk"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_value_at_risk" title="Link to this definition">¶</a></dt>
 <dd><p>Calculates the historical <a class="reference external" href="https://en.wikipedia.org/wiki/Value_at_risk">value at risk</a> of a return series.</p>
@@ -1142,8 +1323,12 @@ monthly, etc.</p></li>
 <dd><p>Return one row per episode in a drawdown series.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>drawdown</strong> (<em>*</em>) – A drawdown series, such as the result of
-<code class="docutils literal notranslate"><span class="pre">to_drawdown_series(prices)</span></code>.</p>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>drawdown</strong> (<em>*</em>) – A drawdown series, such as the result of
+<code class="docutils literal notranslate"><span class="pre">to_drawdown_series(prices)</span></code>.</p></li>
+<li><p><strong>index_type</strong> (<em>*</em>) – Index type of <code class="docutils literal notranslate"><span class="pre">drawdown</span></code>. With the default
+<code class="docutils literal notranslate"><span class="pre">pd.DatetimeIndex</span></code>, <code class="docutils literal notranslate"><span class="pre">Length</span></code> is measured in calendar days.</p></li>
+</ul>
 </dd>
 <dt class="field-even">Returns<span class="colon">:</span></dt>
 <dd class="field-even"><p><dl class="simple">
@@ -1199,6 +1384,8 @@ days over a given period.</p>
 <li><p><strong>period</strong> (<em>*</em>) – Period string.</p></li>
 <li><p><strong>perc_required</strong> (<em>*</em>) – percentage of number of days
 expected required.</p></li>
+<li><p><strong>annualization_factor</strong> (<em>*</em>) – Trading days per year, used when
+period is ‘y’.</p></li>
 </ul>
 </dd>
 </dl>
@@ -1249,8 +1436,8 @@ cannot be inferred or is unsupported.</p></li>
 <dl class="py function">
 <dt class="sig sig-object py" id="ffn.core.limit_weights">
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">limit_weights</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">weights</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">limit</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.1</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#limit_weights"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.limit_weights" title="Link to this definition">¶</a></dt>
-<dd><p>Limits weights and redistributes excedent amount
-proportionally.</p>
+<dd><p>Limits weights and redistributes excess proportionally. When uncapped
+long and short positions offset, shares are based on room below the limit.</p>
 <p>Integer weights are converted to floating point when capping is needed,
 so redistribution can retain fractional allocations.</p>
 <dl class="simple">
@@ -1258,7 +1445,7 @@ so redistribution can retain fractional allocations.</p>
 <li><p>weights are {a: 0.7, b: 0.2, c: 0.1}</p></li>
 <li><p>call with limit=0.5</p></li>
 <li><dl class="simple">
-<dt>excess 0.2 in a is ditributed to b and c</dt><dd><p>proportionally.
+<dt>excess 0.2 in a is distributed to b and c</dt><dd><p>proportionally.
 - result is {a: 0.5, b: 0.33, c: 0.167}</p>
 </dd>
 </dl>
@@ -1287,6 +1474,15 @@ so redistribution can retain fractional allocations.</p>
 <dt class="sig sig-object py" id="ffn.core.plot_corr_heatmap">
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">plot_corr_heatmap</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">data</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">kwargs</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#plot_corr_heatmap"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.plot_corr_heatmap" title="Link to this definition">¶</a></dt>
 <dd><p>Plots the correlation heatmap for a given DataFrame.</p>
+<p>The colors span correlations from -1 to 1 unless other limits are given.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>data</strong> (<em>*</em>) – DataFrame whose column correlations are plotted.</p></li>
+<li><p><strong>kwargs</strong> (<em>*</em>) – Passed to <a class="reference internal" href="#ffn.core.plot_heatmap" title="ffn.core.plot_heatmap"><code class="xref py py-func docutils literal notranslate"><span class="pre">plot_heatmap()</span></code></a>, including <code class="docutils literal notranslate"><span class="pre">vmin</span></code> and <code class="docutils literal notranslate"><span class="pre">vmax</span></code></p></li>
+</ul>
+</dd>
+</dl>
 </dd></dl>
 
 <dl class="py function">
@@ -1304,6 +1500,8 @@ correlation matrix).</p></li>
 <li><p><strong>label_fmt</strong> (<em>*</em>) – Label format string</p></li>
 <li><p><strong>vmin</strong> (<em>*</em>) – Min value for scale</p></li>
 <li><p><strong>vmax</strong> (<em>*</em>) – Max value for scale</p></li>
+<li><p><strong>figsize</strong> (<em>*</em>) – figure size</p></li>
+<li><p><strong>label_color</strong> (<em>*</em>) – Color of the value labels</p></li>
 <li><p><strong>cmap</strong> (<em>*</em>) – Color map</p></li>
 <li><p><strong>kwargs</strong> (<em>*</em>) – Passed to matplotlib’s pcolor</p></li>
 </ul>

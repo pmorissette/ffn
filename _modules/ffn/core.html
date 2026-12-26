@@ -628,7 +628,7 @@ window.runMermaid = runMermaid;</script>
     <span class="k">return</span> <span class="n">resolved</span>
 
 
-<span class="k">def</span><span class="w"> </span><span class="nf">_riskfree_interval_returns</span><span class="p">(</span><span class="n">rf_prices</span><span class="p">,</span> <span class="n">dates</span><span class="p">):</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_riskfree_interval_returns</span><span class="p">(</span><span class="n">rf_prices</span><span class="p">,</span> <span class="n">dates</span><span class="p">,</span> <span class="n">end</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Risk-free price returns between consecutive observed daily asset ``dates``.</span>
 
 <span class="sd">    Risk-free prices use the asset's daily sampling (last value per calendar day) and are</span>
@@ -638,6 +638,8 @@ window.runMermaid = runMermaid;</script>
         <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"Cannot align tz-naive and tz-aware risk-free and asset prices"</span><span class="p">)</span>
     <span class="k">if</span> <span class="n">dates</span><span class="o">.</span><span class="n">tz</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
         <span class="n">rf_prices</span> <span class="o">=</span> <span class="n">rf_prices</span><span class="o">.</span><span class="n">tz_convert</span><span class="p">(</span><span class="n">dates</span><span class="o">.</span><span class="n">tz</span><span class="p">)</span>
+    <span class="c1"># Daily labels are midnight, so use the raw asset timestamp to bound the final bin.</span>
+    <span class="n">rf_prices</span> <span class="o">=</span> <span class="n">rf_prices</span><span class="p">[</span><span class="n">rf_prices</span><span class="o">.</span><span class="n">index</span> <span class="o">&lt;=</span> <span class="n">end</span><span class="p">]</span>
     <span class="n">endpoint_prices</span> <span class="o">=</span> <span class="n">rf_prices</span><span class="o">.</span><span class="n">resample</span><span class="p">(</span><span class="s2">"D"</span><span class="p">)</span><span class="o">.</span><span class="n">last</span><span class="p">()</span><span class="o">.</span><span class="n">reindex</span><span class="p">(</span><span class="n">dates</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">endpoint_prices</span> <span class="o">/</span> <span class="n">endpoint_prices</span><span class="o">.</span><span class="n">shift</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span>
 
@@ -670,11 +672,10 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">            calc_sortino_ratio, which take rf as a return series. Passing a</span>
 <span class="sd">            return series here treats its values as price levels rather than</span>
 <span class="sd">            returns, so it does not generally behave like rf=0.</span>
-<span class="sd">            Daily statistics use risk-free prices on the asset's own observed daily</span>
+<span class="sd">            Risk-free prices are sampled in the asset's timezone, excluding observations</span>
+<span class="sd">            after the asset's last usable price. Daily statistics use the asset's observed daily</span>
 <span class="sd">            endpoints; an interval missing either risk-free price is excluded, not filled.</span>
-<span class="sd">            Monthly and yearly risk-free prices are sampled in the asset's timezone,</span>
-<span class="sd">            excluding observations after the asset's last usable price, before their</span>
-<span class="sd">            returns are aligned with the asset's calendar-period returns.</span>
+<span class="sd">            Monthly and yearly risk-free returns are aligned with the asset's calendar-period returns.</span>
 <span class="sd">        * annualization_factor (float, optional): Periods per year used to annualize</span>
 <span class="sd">            daily statistics. Overrides frequency inference; it does not resample prices</span>
 <span class="sd">            or enable daily statistics for weekly or monthly input.</span>
@@ -914,7 +915,7 @@ window.runMermaid = runMermaid;</script>
                 <span class="n">rf</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">rf</span>
             <span class="c1"># rf is a price series; measure it over the same observed asset intervals</span>
             <span class="k">else</span><span class="p">:</span>
-                <span class="n">rf</span> <span class="o">=</span> <span class="n">_riskfree_interval_returns</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">rf</span><span class="p">,</span> <span class="n">dp</span><span class="o">.</span><span class="n">index</span><span class="p">)</span>
+                <span class="n">rf</span> <span class="o">=</span> <span class="n">_riskfree_interval_returns</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">rf</span><span class="p">,</span> <span class="n">dp</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">end</span><span class="p">)</span>
             <span class="n">er</span> <span class="o">=</span> <span class="n">r</span><span class="o">.</span><span class="n">to_excess_returns</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">annualization_factor</span><span class="p">)</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">daily_sharpe</span> <span class="o">=</span> <span class="n">_calc_sharpe</span><span class="p">(</span><span class="n">er</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">annualization_factor</span><span class="p">)</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">daily_sortino</span> <span class="o">=</span> <span class="n">_calc_sortino_ratio</span><span class="p">(</span><span class="n">er</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">annualization_factor</span><span class="p">)</span>
@@ -1447,7 +1448,7 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    Attributes:</span>
 <span class="sd">        * stats (DataFrame): Dataframe containing stats for each</span>
 <span class="sd">            series provided.  Stats in rows, series in columns.</span>
-<span class="sd">        * lookback_returns (DataFrame): Returns for diffrent</span>
+<span class="sd">        * lookback_returns (DataFrame): Returns for different</span>
 <span class="sd">            lookback periods (1m, 3m, 6m, ytd...)</span>
 <span class="sd">            Period in rows, series in columns.</span>
 <span class="sd">        * prices (DataFrame): The merged prices at their original levels,</span>
@@ -2291,6 +2292,8 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    Args:</span>
 <span class="sd">        * drawdown (pandas.Series): A drawdown series, such as the result of</span>
 <span class="sd">            ``to_drawdown_series(prices)``.</span>
+<span class="sd">        * index_type (type): Index type of ``drawdown``. With the default</span>
+<span class="sd">            ``pd.DatetimeIndex``, ``Length`` is measured in calendar days.</span>
 
 <span class="sd">    Returns:</span>
 <span class="sd">        * pandas.DataFrame or None: The columns are ``Start``, ``End``,</span>
@@ -3218,6 +3221,8 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        * period (str): Period string.</span>
 <span class="sd">        * perc_required (float): percentage of number of days</span>
 <span class="sd">            expected required.</span>
+<span class="sd">        * annualization_factor (int): Trading days per year, used when</span>
+<span class="sd">            period is 'y'.</span>
 
 <span class="sd">    """</span>
     <span class="n">x</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">to_datetime</span><span class="p">(</span><span class="s2">"2010-01-01"</span><span class="p">)</span>
@@ -3487,8 +3492,8 @@ window.runMermaid = runMermaid;</script>
 <a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.limit_weights">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">limit_weights</span><span class="p">(</span><span class="n">weights</span><span class="p">,</span> <span class="n">limit</span><span class="o">=</span><span class="mf">0.1</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""</span>
-<span class="sd">    Limits weights and redistributes excedent amount</span>
-<span class="sd">    proportionally.</span>
+<span class="sd">    Limits weights and redistributes excess proportionally. When uncapped</span>
+<span class="sd">    long and short positions offset, shares are based on room below the limit.</span>
 
 <span class="sd">    Integer weights are converted to floating point when capping is needed,</span>
 <span class="sd">    so redistribution can retain fractional allocations.</span>
@@ -3496,7 +3501,7 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    ex:</span>
 <span class="sd">        - weights are {a: 0.7, b: 0.2, c: 0.1}</span>
 <span class="sd">        - call with limit=0.5</span>
-<span class="sd">        - excess 0.2 in a is ditributed to b and c</span>
+<span class="sd">        - excess 0.2 in a is distributed to b and c</span>
 <span class="sd">            proportionally.</span>
 <span class="sd">            - result is {a: 0.5, b: 0.33, c: 0.167}</span>
 
@@ -3537,11 +3542,17 @@ window.runMermaid = runMermaid;</script>
     <span class="n">to_rebalance</span> <span class="o">=</span> <span class="p">(</span><span class="n">res</span><span class="p">[</span><span class="n">res</span> <span class="o">&gt;</span> <span class="n">limit</span><span class="p">]</span> <span class="o">-</span> <span class="n">limit</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
 
     <span class="n">ok</span> <span class="o">=</span> <span class="n">res</span><span class="p">[</span><span class="n">res</span> <span class="o">&lt;</span> <span class="n">limit</span><span class="p">]</span>
+    <span class="n">total</span> <span class="o">=</span> <span class="n">ok</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
     <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">ok</span><span class="p">)</span> <span class="ow">and</span> <span class="p">(</span><span class="n">ok</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
         <span class="c1"># Once positive weights are capped, share remaining excess among zero weights.</span>
         <span class="n">ok</span> <span class="o">+=</span> <span class="n">to_rebalance</span> <span class="o">/</span> <span class="nb">len</span><span class="p">(</span><span class="n">ok</span><span class="p">)</span>
+    <span class="k">elif</span> <span class="n">to_rebalance</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="nb">len</span><span class="p">(</span><span class="n">ok</span><span class="p">)</span> <span class="ow">and</span> <span class="nb">abs</span><span class="p">(</span><span class="n">total</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="n">ok</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">type</span> <span class="k">if</span> <span class="n">ok</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="o">==</span> <span class="s2">"f"</span> <span class="k">else</span> <span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span> <span class="o">*</span> <span class="n">ok</span><span class="o">.</span><span class="n">abs</span><span class="p">()</span><span class="o">.</span><span class="n">sum</span><span class="p">():</span>
+        <span class="c1"># Offsetting positions can leave only rounding error in their total.</span>
+        <span class="c1"># Distribute by headroom when the total cannot support proportional weights.</span>
+        <span class="n">headroom</span> <span class="o">=</span> <span class="n">limit</span> <span class="o">-</span> <span class="n">ok</span>
+        <span class="n">ok</span> <span class="o">+=</span> <span class="p">(</span><span class="n">headroom</span> <span class="o">/</span> <span class="n">headroom</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span> <span class="o">*</span> <span class="n">to_rebalance</span>
     <span class="k">else</span><span class="p">:</span>
-        <span class="n">ok</span> <span class="o">+=</span> <span class="p">(</span><span class="n">ok</span> <span class="o">/</span> <span class="n">ok</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span> <span class="o">*</span> <span class="n">to_rebalance</span>
+        <span class="n">ok</span> <span class="o">+=</span> <span class="p">(</span><span class="n">ok</span> <span class="o">/</span> <span class="n">total</span><span class="p">)</span> <span class="o">*</span> <span class="n">to_rebalance</span>
 
     <span class="n">res</span><span class="p">[</span><span class="n">res</span> <span class="o">&gt;</span> <span class="n">limit</span><span class="p">]</span> <span class="o">=</span> <span class="n">limit</span>
     <span class="n">res</span><span class="p">[</span><span class="n">res</span> <span class="o">&lt;</span> <span class="n">limit</span><span class="p">]</span> <span class="o">=</span> <span class="n">ok</span>
@@ -3662,6 +3673,8 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        * label_fmt (str): Label format string</span>
 <span class="sd">        * vmin (float): Min value for scale</span>
 <span class="sd">        * vmax (float): Max value for scale</span>
+<span class="sd">        * figsize ((x,y)): figure size</span>
+<span class="sd">        * label_color (str): Color of the value labels</span>
 <span class="sd">        * cmap (string): Color map</span>
 <span class="sd">        * kwargs: Passed to matplotlib's pcolor</span>
 
@@ -3709,8 +3722,19 @@ window.runMermaid = runMermaid;</script>
 <span class="k">def</span><span class="w"> </span><span class="nf">plot_corr_heatmap</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""</span>
 <span class="sd">    Plots the correlation heatmap for a given DataFrame.</span>
+
+<span class="sd">    The colors span correlations from -1 to 1 unless other limits are given.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * data (DataFrame): DataFrame whose column correlations are plotted.</span>
+<span class="sd">        * kwargs: Passed to :func:`plot_heatmap`, including ``vmin`` and ``vmax``</span>
+
 <span class="sd">    """</span>
-    <span class="k">return</span> <span class="n">plot_heatmap</span><span class="p">(</span><span class="n">data</span><span class="o">.</span><span class="n">corr</span><span class="p">(),</span> <span class="n">vmin</span><span class="o">=-</span><span class="mi">1</span><span class="p">,</span> <span class="n">vmax</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span></div>
+    <span class="c1"># Named scales accept limits. Normalize instances specify their own limits.</span>
+    <span class="k">if</span> <span class="n">kwargs</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"norm"</span><span class="p">)</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">kwargs</span><span class="p">[</span><span class="s2">"norm"</span><span class="p">],</span> <span class="nb">str</span><span class="p">):</span>
+        <span class="n">kwargs</span><span class="o">.</span><span class="n">setdefault</span><span class="p">(</span><span class="s2">"vmin"</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">)</span>
+        <span class="n">kwargs</span><span class="o">.</span><span class="n">setdefault</span><span class="p">(</span><span class="s2">"vmax"</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">plot_heatmap</span><span class="p">(</span><span class="n">data</span><span class="o">.</span><span class="n">corr</span><span class="p">(),</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span></div>
 
 
 
@@ -4586,6 +4610,49 @@ window.runMermaid = runMermaid;</script>
 
 
 
+<div class="viewcode-block" id="calc_conditional_value_at_risk">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_conditional_value_at_risk">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_conditional_value_at_risk</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">cutoff</span><span class="o">=</span><span class="mf">0.05</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Calculates the historical `conditional value at risk &lt;https://en.wikipedia.org/wiki/Expected_shortfall&gt;`_ of a return series, also called expected shortfall.</span>
+
+<span class="sd">    This is the mean of the observed returns in the lower tail that</span>
+<span class="sd">    :func:`calc_value_at_risk` marks off: the worst return and every further</span>
+<span class="sd">    one ranked at or below the ``cutoff`` quantile. It is returned as a return,</span>
+<span class="sd">    so a loss is negative, and it is never above the value at risk.</span>
+
+<span class="sd">    The tail always holds at least one return. With few observations it can</span>
+<span class="sd">    hold more than ``cutoff`` of them, which understates the loss compared with</span>
+<span class="sd">    estimators that weight the last return by its share of the tail.</span>
+
+<span class="sd">    Missing returns are ignored and an empty series gives NaN. A tail that</span>
+<span class="sd">    holds opposite infinities also gives NaN.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * returns (Series, DataFrame, ndarray): Returns</span>
+<span class="sd">        * cutoff (float): Quantile between 0 and 1. Defaults to 0.05.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * float for a Series or 1-d ndarray, or a Series indexed by column</span>
+<span class="sd">            for a DataFrame or 2-d ndarray (even with a single column)</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="mi">0</span> <span class="o">&lt;=</span> <span class="n">cutoff</span> <span class="o">&lt;=</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"cutoff must be between 0 and 1"</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">cvar</span><span class="p">(</span><span class="n">values</span><span class="p">):</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+        <span class="n">rank</span> <span class="o">=</span> <span class="n">cutoff</span> <span class="o">*</span> <span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span>
+        <span class="c1"># 0.29 * 100 is one floating-point step below 29.</span>
+        <span class="n">last</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">nextafter</span><span class="p">(</span><span class="n">rank</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span><span class="p">))</span>
+        <span class="n">tail</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">partition</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">last</span><span class="p">)[:</span> <span class="n">last</span> <span class="o">+</span> <span class="mi">1</span><span class="p">]</span>
+        <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">invalid</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">tail</span><span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">_reduce_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">cvar</span><span class="p">)</span></div>
+
+
+
 <div class="viewcode-block" id="calc_stability">
 <a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_stability">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">calc_stability</span><span class="p">(</span><span class="n">returns</span><span class="p">):</span>
@@ -4624,6 +4691,245 @@ window.runMermaid = runMermaid;</script>
         <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">curve_dev</span><span class="p">,</span> <span class="n">time_dev</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span> <span class="o">/</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">curve_dev</span><span class="p">,</span> <span class="n">curve_dev</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">time_dev</span><span class="p">,</span> <span class="n">time_dev</span><span class="p">))</span>
 
     <span class="k">return</span> <span class="n">_reduce_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">stability</span><span class="p">)</span></div>
+
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_as_benchmark_pair</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Return ``returns`` as a Series or DataFrame and the benchmark as a Series.</span>
+
+<span class="sd">    An array has no labels to align on, so it is paired with the other side by position.</span>
+<span class="sd">    """</span>
+    <span class="n">returns_is_array</span> <span class="o">=</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">PandasObject</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">returns_is_array</span><span class="p">:</span>
+        <span class="n">returns</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span> <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">ndim</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">1</span> <span class="k">else</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
+    <span class="n">benchmark_is_array</span> <span class="o">=</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">PandasObject</span><span class="p">)</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">benchmark_is_array</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">ndim</span><span class="p">(</span><span class="n">benchmark_returns</span><span class="p">)</span> <span class="o">!=</span> <span class="mi">1</span><span class="p">)</span> <span class="ow">or</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"benchmark_returns must be a single series of returns"</span><span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">returns_is_array</span> <span class="ow">or</span> <span class="n">benchmark_is_array</span><span class="p">:</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span> <span class="o">!=</span> <span class="nb">len</span><span class="p">(</span><span class="n">benchmark_returns</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"returns and benchmark_returns must have the same length when either is an array"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">benchmark_is_array</span><span class="p">:</span>
+            <span class="n">benchmark_returns</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">index</span><span class="o">=</span><span class="n">returns</span><span class="o">.</span><span class="n">index</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">returns</span> <span class="o">=</span> <span class="n">returns</span><span class="o">.</span><span class="n">set_axis</span><span class="p">(</span><span class="n">benchmark_returns</span><span class="o">.</span><span class="n">index</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_reduce_with_benchmark</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">fn</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Apply ``fn`` to the paired float64 returns of each column and the benchmark.</span>
+
+<span class="sd">    Returns are paired with the benchmark by index label, and each column keeps</span>
+<span class="sd">    only the periods where both have a value. A Series gives a float and a</span>
+<span class="sd">    DataFrame gives a Series indexed by column, as in :func:`_reduce_returns`.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">benchmark_returns</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">equals</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">index</span><span class="p">):</span>
+        <span class="n">benchmark_returns</span> <span class="o">=</span> <span class="n">benchmark_returns</span><span class="o">.</span><span class="n">reindex</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">index</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">to_float</span><span class="p">(</span><span class="n">column</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">column</span><span class="o">.</span><span class="n">dtype</span> <span class="o">==</span> <span class="nb">object</span><span class="p">:</span>
+            <span class="c1"># Older pandas casts object arrays before it replaces pd.NA.</span>
+            <span class="k">return</span> <span class="n">column</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">na_value</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">column</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">,</span> <span class="n">na_value</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span>
+
+    <span class="n">benchmark</span> <span class="o">=</span> <span class="n">to_float</span><span class="p">(</span><span class="n">benchmark_returns</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">reduce</span><span class="p">(</span><span class="n">column</span><span class="p">):</span>
+        <span class="n">values</span> <span class="o">=</span> <span class="n">to_float</span><span class="p">(</span><span class="n">column</span><span class="p">)</span>
+        <span class="n">paired</span> <span class="o">=</span> <span class="o">~</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">values</span><span class="p">)</span> <span class="o">|</span> <span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">benchmark</span><span class="p">))</span>
+        <span class="k">return</span> <span class="n">fn</span><span class="p">(</span><span class="n">values</span><span class="p">[</span><span class="n">paired</span><span class="p">],</span> <span class="n">benchmark</span><span class="p">[</span><span class="n">paired</span><span class="p">])</span>
+
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">):</span>
+        <span class="k">return</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">([</span><span class="n">reduce</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">iloc</span><span class="p">[:,</span> <span class="n">i</span><span class="p">])</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">])],</span> <span class="n">index</span><span class="o">=</span><span class="n">returns</span><span class="o">.</span><span class="n">columns</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">reduce</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_regress_on_benchmark</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">benchmark</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Return the least squares ``(alpha, beta)`` of paired returns, or NaNs if undefined."""</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">2</span> <span class="ow">or</span> <span class="ow">not</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">values</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">benchmark</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()):</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+    <span class="c1"># As in _calc_sharpe, treat a spread within rounding as no variation.</span>
+    <span class="k">if</span> <span class="n">benchmark</span><span class="o">.</span><span class="n">max</span><span class="p">()</span> <span class="o">-</span> <span class="n">benchmark</span><span class="o">.</span><span class="n">min</span><span class="p">()</span> <span class="o">&lt;=</span> <span class="mi">4</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">benchmark</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">():</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+    <span class="n">deviation</span> <span class="o">=</span> <span class="n">benchmark</span> <span class="o">-</span> <span class="n">benchmark</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span>
+    <span class="n">beta</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">deviation</span><span class="p">,</span> <span class="n">values</span> <span class="o">-</span> <span class="n">values</span><span class="o">.</span><span class="n">mean</span><span class="p">())</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">deviation</span><span class="p">,</span> <span class="n">deviation</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">values</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span> <span class="o">-</span> <span class="n">beta</span> <span class="o">*</span> <span class="n">benchmark</span><span class="o">.</span><span class="n">mean</span><span class="p">(),</span> <span class="n">beta</span>
+
+
+<div class="viewcode-block" id="calc_beta">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_beta">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_beta</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">rf</span><span class="o">=</span><span class="mf">0.0</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Calculates the `beta &lt;https://www.investopedia.com/terms/b/beta.asp&gt;`_ of a return series to a benchmark.</span>
+
+<span class="sd">    This is the slope of an ordinary least squares fit of the excess returns</span>
+<span class="sd">    on the benchmark's excess returns. A constant risk-free rate shifts both</span>
+<span class="sd">    sides equally and does not change it, so only a rate series has an effect.</span>
+
+<span class="sd">    Returns are paired by index label, or by position if either input is an</span>
+<span class="sd">    array. Periods missing on either side are ignored. Fewer than two pairs, an</span>
+<span class="sd">    infinite return, or a benchmark that does not vary give NaN.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * returns (Series, DataFrame, ndarray): Returns</span>
+<span class="sd">        * benchmark_returns (Series, 1-d ndarray): Benchmark returns</span>
+<span class="sd">        * rf (float, Series): `Risk-free rate &lt;https://www.investopedia.com/terms/r/risk-freerate.asp&gt;`_ expressed as a yearly (annualized) return or *return* series</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * float for a Series or 1-d ndarray, or a Series indexed by column</span>
+<span class="sd">            for a DataFrame or 2-d ndarray (even with a single column)</span>
+<span class="sd">    """</span>
+    <span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span> <span class="o">=</span> <span class="n">_as_benchmark_pair</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">):</span>
+        <span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span> <span class="o">=</span> <span class="n">to_excess_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">rf</span><span class="p">),</span> <span class="n">to_excess_returns</span><span class="p">(</span><span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">rf</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">_reduce_with_benchmark</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">values</span><span class="p">,</span> <span class="n">market</span><span class="p">:</span> <span class="n">_regress_on_benchmark</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">market</span><span class="p">)[</span><span class="mi">1</span><span class="p">])</span></div>
+
+
+
+<div class="viewcode-block" id="calc_alpha">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_alpha">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_alpha</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">rf</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">annualize</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Calculates `Jensen's alpha &lt;https://www.investopedia.com/terms/j/jensensmeasure.asp&gt;`_ of a return series against a benchmark.</span>
+
+<span class="sd">    This is the intercept of the fit described in :func:`calc_beta`: the mean</span>
+<span class="sd">    excess return that the exposure to the benchmark does not explain. The</span>
+<span class="sd">    annualized value compounds the per-period alpha, ``(1 + alpha) ** nperiods - 1``.</span>
+
+<span class="sd">    Returns are paired by index label, or by position if either input is an</span>
+<span class="sd">    array. Periods missing on either side are ignored. Fewer than two pairs, an</span>
+<span class="sd">    infinite return, or a benchmark that does not vary give NaN.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * returns (Series, DataFrame, ndarray): Returns</span>
+<span class="sd">        * benchmark_returns (Series, 1-d ndarray): Benchmark returns</span>
+<span class="sd">        * rf (float, Series): `Risk-free rate &lt;https://www.investopedia.com/terms/r/risk-freerate.asp&gt;`_ expressed as a yearly (annualized) return or *return* series</span>
+<span class="sd">        * nperiods (int): Number of periods per year used for annualization</span>
+<span class="sd">            and to convert a scalar rf. Inferred from the index when omitted.</span>
+<span class="sd">        * annualize (bool): Annualize the result. Defaults to True. A non-zero</span>
+<span class="sd">            scalar risk-free rate still needs nperiods when annualize=False.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        * ValueError: If a finite, positive nperiods is unavailable for</span>
+<span class="sd">            annualization or a non-zero scalar rf.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * float for a Series or 1-d ndarray, or a Series indexed by column</span>
+<span class="sd">            for a DataFrame or 2-d ndarray (even with a single column)</span>
+<span class="sd">    """</span>
+    <span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span> <span class="o">=</span> <span class="n">_as_benchmark_pair</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">nperiods</span> <span class="o">=</span> <span class="n">infer_nperiods</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">annualize</span> <span class="ow">and</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Cannot infer return frequency. Pass nperiods or set annualize=False."</span><span class="p">)</span>
+
+    <span class="n">rf</span> <span class="o">=</span> <span class="n">_scalar_rate</span><span class="p">(</span><span class="n">rf</span><span class="p">)</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">annualize</span> <span class="ow">or</span> <span class="p">(</span><span class="nb">isinstance</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="n">_FLOATING_SCALAR_TYPES</span><span class="p">)</span> <span class="ow">and</span> <span class="n">rf</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">))</span> <span class="ow">and</span> <span class="p">(</span><span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">nperiods</span><span class="p">)</span> <span class="ow">or</span> <span class="n">nperiods</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"nperiods must be finite and positive."</span><span class="p">)</span>
+    <span class="n">returns</span> <span class="o">=</span> <span class="n">to_excess_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">rf</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="n">nperiods</span><span class="p">)</span>
+    <span class="n">benchmark_returns</span> <span class="o">=</span> <span class="n">to_excess_returns</span><span class="p">(</span><span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">rf</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="n">nperiods</span><span class="p">)</span>
+
+    <span class="n">alpha</span> <span class="o">=</span> <span class="n">_reduce_with_benchmark</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">values</span><span class="p">,</span> <span class="n">market</span><span class="p">:</span> <span class="n">_regress_on_benchmark</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">market</span><span class="p">)[</span><span class="mi">0</span><span class="p">])</span>
+    <span class="k">if</span> <span class="n">annualize</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="mf">1.0</span> <span class="o">+</span> <span class="n">alpha</span><span class="p">,</span> <span class="n">nperiods</span><span class="p">)</span> <span class="o">-</span> <span class="mf">1.0</span>
+    <span class="k">return</span> <span class="n">alpha</span></div>
+
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_calc_capture</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">nperiods</span><span class="p">,</span> <span class="n">annualize</span><span class="p">,</span> <span class="n">in_market</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Compare compound returns over the periods ``in_market`` selects from the benchmark."""</span>
+    <span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span> <span class="o">=</span> <span class="n">_as_benchmark_pair</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">annualize</span><span class="p">:</span>
+        <span class="n">nperiods</span> <span class="o">=</span> <span class="mi">1</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">nperiods</span> <span class="o">=</span> <span class="n">infer_nperiods</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">nperiods</span><span class="p">)</span> <span class="ow">or</span> <span class="n">nperiods</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"nperiods must be finite and positive. Pass nperiods or set annualize=False."</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">capture</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">market</span><span class="p">):</span>
+        <span class="n">selected</span> <span class="o">=</span> <span class="n">in_market</span><span class="p">(</span><span class="n">market</span><span class="p">)</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">selected</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+        <span class="n">values</span><span class="p">,</span> <span class="n">market</span> <span class="o">=</span> <span class="n">values</span><span class="p">[</span><span class="n">selected</span><span class="p">],</span> <span class="n">market</span><span class="p">[</span><span class="n">selected</span><span class="p">]</span>
+        <span class="k">if</span> <span class="nb">any</span><span class="p">(</span><span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">side</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()</span> <span class="ow">or</span> <span class="p">(</span><span class="n">side</span> <span class="o">&lt;</span> <span class="o">-</span><span class="mi">1</span><span class="p">)</span><span class="o">.</span><span class="n">any</span><span class="p">()</span> <span class="k">for</span> <span class="n">side</span> <span class="ow">in</span> <span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">market</span><span class="p">)):</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+        <span class="c1"># Average log growth preserves tiny moves and avoids a potentially overflowing product.</span>
+        <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">divide</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">,</span> <span class="n">invalid</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">,</span> <span class="n">over</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+            <span class="n">growth</span> <span class="o">=</span> <span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">expm1</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="n">side</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span> <span class="o">*</span> <span class="n">nperiods</span><span class="p">)</span> <span class="k">for</span> <span class="n">side</span> <span class="ow">in</span> <span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">market</span><span class="p">)]</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">divide</span><span class="p">(</span><span class="o">*</span><span class="n">growth</span><span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">_reduce_with_benchmark</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">capture</span><span class="p">)</span>
+
+
+<div class="viewcode-block" id="calc_up_capture">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_up_capture">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_up_capture</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">annualize</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Calculates the upside capture ratio of a return series.</span>
+
+<span class="sd">    This is the compound return over the periods in which the benchmark rose,</span>
+<span class="sd">    divided by the benchmark's compound return over the same periods. A value</span>
+<span class="sd">    of 1.2 means the series gained 1.2 times what the benchmark did.</span>
+
+<span class="sd">    Returns are paired by index label, or by position if either input is an</span>
+<span class="sd">    array. Periods missing on either side are ignored. The result is NaN if the</span>
+<span class="sd">    benchmark never rose, or a selected return is infinite or below -100%.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * returns (Series, DataFrame, ndarray): Returns</span>
+<span class="sd">        * benchmark_returns (Series, 1-d ndarray): Benchmark returns</span>
+<span class="sd">        * nperiods (int): Number of periods per year used for annualization.</span>
+<span class="sd">            Inferred from the index when omitted.</span>
+<span class="sd">        * annualize (bool): Compare annualized compound returns. If False,</span>
+<span class="sd">            compare the average compound return per period. Defaults to True.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        * ValueError: If annualize is True and no finite, positive nperiods is</span>
+<span class="sd">            available.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * float for a Series or 1-d ndarray, or a Series indexed by column</span>
+<span class="sd">            for a DataFrame or 2-d ndarray (even with a single column)</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="n">_calc_capture</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">nperiods</span><span class="p">,</span> <span class="n">annualize</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">market</span><span class="p">:</span> <span class="n">market</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="calc_down_capture">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_down_capture">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_down_capture</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">annualize</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Calculates the downside capture ratio of a return series.</span>
+
+<span class="sd">    This is the compound return over the periods in which the benchmark fell,</span>
+<span class="sd">    divided by the benchmark's compound return over the same periods. A value</span>
+<span class="sd">    of 0.8 means the series lost 0.8 times what the benchmark did, and a</span>
+<span class="sd">    negative value means it gained while the benchmark fell.</span>
+
+<span class="sd">    Returns are paired by index label, or by position if either input is an</span>
+<span class="sd">    array. Periods missing on either side are ignored. The result is NaN if the</span>
+<span class="sd">    benchmark never fell, or a selected return is infinite or below -100%.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * returns (Series, DataFrame, ndarray): Returns</span>
+<span class="sd">        * benchmark_returns (Series, 1-d ndarray): Benchmark returns</span>
+<span class="sd">        * nperiods (int): Number of periods per year used for annualization.</span>
+<span class="sd">            Inferred from the index when omitted.</span>
+<span class="sd">        * annualize (bool): Compare annualized compound returns. If False,</span>
+<span class="sd">            compare the average compound return per period. Defaults to True.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        * ValueError: If annualize is True and no finite, positive nperiods is</span>
+<span class="sd">            available.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * float for a Series or 1-d ndarray, or a Series indexed by column</span>
+<span class="sd">            for a DataFrame or 2-d ndarray (even with a single column)</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="n">_calc_capture</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">nperiods</span><span class="p">,</span> <span class="n">annualize</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">market</span><span class="p">:</span> <span class="n">market</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">)</span></div>
 
 
 
@@ -5010,6 +5316,10 @@ window.runMermaid = runMermaid;</script>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_information</span> <span class="o">=</span> <span class="n">calc_information_ratio</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_information_ratio</span> <span class="o">=</span> <span class="n">calc_information_ratio</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_prob_mom</span> <span class="o">=</span> <span class="n">calc_prob_mom</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_beta</span> <span class="o">=</span> <span class="n">calc_beta</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_alpha</span> <span class="o">=</span> <span class="n">calc_alpha</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_up_capture</span> <span class="o">=</span> <span class="n">calc_up_capture</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_down_capture</span> <span class="o">=</span> <span class="n">calc_down_capture</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_risk_return</span> <span class="o">=</span> <span class="n">calc_risk_return_ratio</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_risk_return_ratio</span> <span class="o">=</span> <span class="n">calc_risk_return_ratio</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_erc_weights</span> <span class="o">=</span> <span class="n">calc_erc_weights</span>
@@ -5040,6 +5350,7 @@ window.runMermaid = runMermaid;</script>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_tail_ratio</span> <span class="o">=</span> <span class="n">calc_tail_ratio</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_downside_risk</span> <span class="o">=</span> <span class="n">calc_downside_risk</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_value_at_risk</span> <span class="o">=</span> <span class="n">calc_value_at_risk</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_conditional_value_at_risk</span> <span class="o">=</span> <span class="n">calc_conditional_value_at_risk</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_stability</span> <span class="o">=</span> <span class="n">calc_stability</span></div>
 
 </pre></div>
