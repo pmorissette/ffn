@@ -3730,6 +3730,31 @@ def test_plot_corr_heatmap_forwards_mesh_options(path, shading, offset, recwarn)
     ffn.core.plt.close("all")
 
 
+@mark.parametrize("path", ["package", "pandas"])
+@mark.parametrize("options,limits", [({"vmin": 0}, (0.0, 1.0)), ({"vmax": 0.5}, (-1.0, 0.5)), ({"vmin": -0.5, "vmax": 0.5}, (-0.5, 0.5)), ({"norm": None}, (-1.0, 1.0)), ({"norm": "linear"}, (-1.0, 1.0))])
+def test_plot_corr_heatmap_accepts_color_limits(path, options, limits, recwarn):
+    data = pd.DataFrame({"up": [1.0, 2.0, 3.0], "down": [2.0, 3.0, 1.0]})
+
+    ffn.core.plt.close("all")
+    result = ffn.plot_corr_heatmap(data, **options) if path == "package" else data.plot_corr_heatmap(**options)
+
+    assert result.gca().collections[0].get_clim() == limits
+    assert not recwarn
+    ffn.core.plt.close("all")
+
+
+def test_plot_corr_heatmap_accepts_a_norm(recwarn):
+    data = pd.DataFrame({"up": [1.0, 2.0, 3.0], "down": [3.0, 2.0, 1.0]})
+    norm = matplotlib.colors.TwoSlopeNorm(vcenter=0.0, vmin=-1.0, vmax=0.5)
+
+    ffn.core.plt.close("all")
+    result = ffn.plot_corr_heatmap(data, norm=norm)
+
+    assert result.gca().collections[0].norm is norm
+    assert not recwarn
+    ffn.core.plt.close("all")
+
+
 @mark.parametrize("failure", ["unknown_option", "conflicting_norm_bounds"])
 def test_plot_heatmap_preserves_native_option_errors(failure):
     data = pd.DataFrame([[0.01, 0.1], [1.0, 0.01]])

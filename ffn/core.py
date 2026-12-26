@@ -3126,8 +3126,19 @@ def plot_heatmap(data, title="Heatmap", show_legend=True, show_labels=True, labe
 def plot_corr_heatmap(data, **kwargs):
     """
     Plots the correlation heatmap for a given DataFrame.
+
+    The colors span correlations from -1 to 1 unless other limits are given.
+
+    Args:
+        * data (DataFrame): DataFrame whose column correlations are plotted.
+        * kwargs: Passed to :func:`plot_heatmap`, including ``vmin`` and ``vmax``
+
     """
-    return plot_heatmap(data.corr(), vmin=-1, vmax=1, **kwargs)
+    # Named scales accept limits. Normalize instances specify their own limits.
+    if kwargs.get("norm") is None or isinstance(kwargs["norm"], str):
+        kwargs.setdefault("vmin", -1)
+        kwargs.setdefault("vmax", 1)
+    return plot_heatmap(data.corr(), **kwargs)
 
 
 def rollapply(data, window, fn):
