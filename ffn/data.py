@@ -8,6 +8,7 @@ from importlib import metadata
 from typing import Protocol
 
 import pandas as pd
+from packaging.version import Version
 from pandas.api.types import is_bool_dtype, is_complex_dtype, is_numeric_dtype
 
 import ffn
@@ -199,15 +200,22 @@ def yf(ticker: str, field=None, start=None, end=None, mrefresh=False) -> pd.Seri
     return _legacy_download(ticker, field=field, start=start, end=end)
 
 
-def _csv_datetime_index(index):
+def _csv_datetime_index(index, dayfirst=False, date_format=None):
     # Across a DST change, read_csv can leave strings or Python datetimes
     # with different offsets. Never assume UTC for a naive timestamp.
     if isinstance(index, pd.DatetimeIndex) or index.empty:
         return index
+    if isinstance(date_format, dict):
+        date_format = date_format.get(index.name)
+    # Mixed parsing avoids format inference for each scalar and retains fractional seconds.
+    if dayfirst and date_format is None and Version(pd.__version__) >= Version("2.0"):
+        date_format = "mixed"
     try:
         timestamps = []
         for value in index:
-            stamp = pd.Timestamp(value) if isinstance(value, str) else value
+            stamp = value
+            if isinstance(value, str):
+                stamp = pd.to_datetime(value, dayfirst=dayfirst, format=date_format) if dayfirst or date_format else pd.Timestamp(value)
             if not isinstance(stamp, datetime) or stamp.utcoffset() is None:
                 return index
             timestamps.append(stamp)
@@ -254,7 +262,7 @@ def csv(ticker: str, path="data.csv", field="", mrefresh=False, start=None, end=
     series = df[tf]
     parse_dates = kwargs["parse_dates"]
     if parse_dates is True or (isinstance(parse_dates, list) and (series.index.name in parse_dates or kwargs["index_col"] in parse_dates)):
-        series.index = _csv_datetime_index(series.index)
+        series.index = _csv_datetime_index(series.index, dayfirst=kwargs.get("dayfirst", False), date_format=kwargs.get("date_format"))
     series = series[~series.index.duplicated(keep="last")].sort_index()
     if start is not None:
         series = series.loc[series.index >= _csv_date_bound(start, series.index)]
