@@ -541,7 +541,8 @@ def test_csv_dayfirst_mixed_precision_and_naive_values(tmp_path):
     pd.testing.assert_frame_equal(result, pd.DataFrame({"abc": [10, 20]}, index=index))
 
     path.write_text(rows.replace("+0200", ""))
-    with pytest.raises(TypeError, match="DatetimeIndex"):
+    # Pandas can reject mixed datetimes while sorting, before ffn validates the index.
+    with pytest.raises(TypeError, match="offset-naive and offset-aware|DatetimeIndex"):
         ffn.get("ABC", provider="csv", path=path, dayfirst=True, mrefresh=True)
 
 
