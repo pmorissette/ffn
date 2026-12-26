@@ -974,7 +974,7 @@ class GroupStats(dict):
     Attributes:
         * stats (DataFrame): Dataframe containing stats for each
             series provided.  Stats in rows, series in columns.
-        * lookback_returns (DataFrame): Returns for diffrent
+        * lookback_returns (DataFrame): Returns for different
             lookback periods (1m, 3m, 6m, ytd...)
             Period in rows, series in columns.
         * prices (DataFrame): The merged prices at their original levels,
@@ -1758,6 +1758,8 @@ def drawdown_details(drawdown, index_type=pd.DatetimeIndex):
     Args:
         * drawdown (pandas.Series): A drawdown series, such as the result of
             ``to_drawdown_series(prices)``.
+        * index_type (type): Index type of ``drawdown``. With the default
+            ``pd.DatetimeIndex``, ``Length`` is measured in calendar days.
 
     Returns:
         * pandas.DataFrame or None: The columns are ``Start``, ``End``,
@@ -2631,6 +2633,8 @@ def get_num_days_required(offset, period="d", perc_required=0.90, annualization_
         * period (str): Period string.
         * perc_required (float): percentage of number of days
             expected required.
+        * annualization_factor (int): Trading days per year, used when
+            period is 'y'.
 
     """
     x = pd.to_datetime("2010-01-01")
@@ -2900,7 +2904,7 @@ def limit_weights(weights, limit=0.1):
     ex:
         - weights are {a: 0.7, b: 0.2, c: 0.1}
         - call with limit=0.5
-        - excess 0.2 in a is ditributed to b and c
+        - excess 0.2 in a is distributed to b and c
             proportionally.
             - result is {a: 0.5, b: 0.33, c: 0.167}
 
@@ -3060,6 +3064,8 @@ def plot_heatmap(data, title="Heatmap", show_legend=True, show_labels=True, labe
         * label_fmt (str): Label format string
         * vmin (float): Min value for scale
         * vmax (float): Max value for scale
+        * figsize ((x,y)): figure size
+        * label_color (str): Color of the value labels
         * cmap (string): Color map
         * kwargs: Passed to matplotlib's pcolor
 
