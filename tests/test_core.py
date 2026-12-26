@@ -2793,6 +2793,23 @@ def test_limit_weights_preserves_feasible_signed_weights(dtype):
     assert actual.iloc[1] == 0.25
 
 
+def test_limit_weights_caps_when_uncapped_weights_offset_to_zero():
+    # The uncapped hedge/short pair sums to zero, so proportional
+    # redistribution has no basis; it must not divide by that zero sum
+    # (which turned finite input into infinities and a misleading
+    # "weights must contain only finite values" error).
+    weights = pd.Series({"core": 1.0, "hedge": 0.1, "short": -0.1})
+
+    actual = ffn.limit_weights(weights, limit=0.5)
+
+    # Excess 0.5 shared by headroom (0.4 hedge / 0.6 short).
+    expected = pd.Series({"core": 0.5, "hedge": 0.3, "short": 0.2})
+    pd.testing.assert_series_equal(actual, expected)
+    assert actual.sum() == 1.0
+    assert (actual <= 0.5).all()
+    pd.testing.assert_series_equal(weights, pd.Series({"core": 1.0, "hedge": 0.1, "short": -0.1}))
+
+
 @mark.parametrize("limit,element_type", [(np.inf, float), (np.nan, int)])
 def test_limit_weights_preserves_nonfinite_cap_behavior(limit, element_type):
     # Infinity includes all holdings in proportional arithmetic; NaN selects none.

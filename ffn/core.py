@@ -2943,6 +2943,13 @@ def _limit_weights(weights, limit, budget_rtol):
     if len(ok) and (ok == 0).all():
         # Once positive weights are capped, share remaining excess among zero weights.
         ok += to_rebalance / len(ok)
+    elif len(ok) and ok.sum() == 0:
+        # Offsetting long/short weights leave no proportional basis (dividing
+        # by their zero sum would manufacture infinities from finite input).
+        # Share the excess by headroom below the limit instead, which keeps
+        # every recipient at or under the cap in a single pass.
+        headroom = limit - ok
+        ok += (headroom / headroom.sum()) * to_rebalance
     else:
         ok += (ok / ok.sum()) * to_rebalance
 
