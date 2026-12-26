@@ -2905,8 +2905,8 @@ def _calc_ftca(values, labels, threshold):
 
 def limit_weights(weights, limit=0.1):
     """
-    Limits weights and redistributes excedent amount
-    proportionally.
+    Limits weights and redistributes excess proportionally. When uncapped
+    long and short positions offset, shares are based on room below the limit.
 
     Integer weights are converted to floating point when capping is needed,
     so redistribution can retain fractional allocations.
@@ -2954,11 +2954,17 @@ def _limit_weights(weights, limit, budget_rtol):
     to_rebalance = (res[res > limit] - limit).sum()
 
     ok = res[res < limit]
+    total = ok.sum()
     if len(ok) and (ok == 0).all():
         # Once positive weights are capped, share remaining excess among zero weights.
         ok += to_rebalance / len(ok)
+    elif to_rebalance > 0 and len(ok) and abs(total) <= np.finfo(ok.dtype.type if ok.dtype.kind == "f" else float).eps * ok.abs().sum():
+        # Offsetting positions can leave only rounding error in their total.
+        # Distribute by headroom when the total cannot support proportional weights.
+        headroom = limit - ok
+        ok += (headroom / headroom.sum()) * to_rebalance
     else:
-        ok += (ok / ok.sum()) * to_rebalance
+        ok += (ok / total) * to_rebalance
 
     res[res > limit] = limit
     res[res < limit] = ok
