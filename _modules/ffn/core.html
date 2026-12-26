@@ -2879,6 +2879,15 @@ window.runMermaid = runMermaid;</script>
 
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_calc_ledoit_wolf_covariance</span><span class="p">(</span><span class="n">returns</span><span class="p">):</span>
+    <span class="c1"># Scikit-learn rejects mixed feature names. Only the optimizer output needs the asset IDs.</span>
+    <span class="k">if</span> <span class="nb">any</span><span class="p">(</span><span class="nb">isinstance</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">returns</span><span class="o">.</span><span class="n">columns</span><span class="p">)</span> <span class="ow">and</span> <span class="nb">any</span><span class="p">(</span><span class="nb">isinstance</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">integer</span><span class="p">))</span> <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">returns</span><span class="o">.</span><span class="n">columns</span><span class="p">):</span>
+        <span class="c1"># Construct without attrs, then isolate the axes before renaming on older pandas.</span>
+        <span class="n">returns</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">copy</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span><span class="o">.</span><span class="n">copy</span><span class="p">(</span><span class="n">deep</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+        <span class="n">returns</span><span class="o">.</span><span class="n">columns</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">RangeIndex</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">columns</span><span class="p">))</span>
+    <span class="k">return</span> <span class="n">sklearn</span><span class="o">.</span><span class="n">covariance</span><span class="o">.</span><span class="n">ledoit_wolf</span><span class="p">(</span><span class="n">returns</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span>
+
+
 <span class="k">def</span><span class="w"> </span><span class="nf">_calc_standard_covariance</span><span class="p">(</span><span class="n">returns</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Reject material indefiniteness without changing existing non-finite failures."""</span>
     <span class="n">covariance</span> <span class="o">=</span> <span class="n">returns</span><span class="o">.</span><span class="n">cov</span><span class="p">()</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()</span>
@@ -2950,7 +2959,7 @@ window.runMermaid = runMermaid;</script>
 
     <span class="c1"># calc covariance matrix</span>
     <span class="k">if</span> <span class="n">covar_method</span> <span class="o">==</span> <span class="s2">"ledoit-wolf"</span><span class="p">:</span>
-        <span class="n">covar</span> <span class="o">=</span> <span class="n">sklearn</span><span class="o">.</span><span class="n">covariance</span><span class="o">.</span><span class="n">ledoit_wolf</span><span class="p">(</span><span class="n">returns</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span>
+        <span class="n">covar</span> <span class="o">=</span> <span class="n">_calc_ledoit_wolf_covariance</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
     <span class="k">elif</span> <span class="n">covar_method</span> <span class="o">==</span> <span class="s2">"standard"</span><span class="p">:</span>
         <span class="n">covar</span> <span class="o">=</span> <span class="n">_calc_standard_covariance</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
     <span class="k">else</span><span class="p">:</span>
@@ -3165,7 +3174,7 @@ window.runMermaid = runMermaid;</script>
 
     <span class="c1"># calc covariance matrix</span>
     <span class="k">if</span> <span class="n">covar_method</span> <span class="o">==</span> <span class="s2">"ledoit-wolf"</span><span class="p">:</span>
-        <span class="n">covar</span> <span class="o">=</span> <span class="n">sklearn</span><span class="o">.</span><span class="n">covariance</span><span class="o">.</span><span class="n">ledoit_wolf</span><span class="p">(</span><span class="n">returns</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span>
+        <span class="n">covar</span> <span class="o">=</span> <span class="n">_calc_ledoit_wolf_covariance</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
     <span class="k">elif</span> <span class="n">covar_method</span> <span class="o">==</span> <span class="s2">"standard"</span><span class="p">:</span>
         <span class="n">covar</span> <span class="o">=</span> <span class="n">_calc_standard_covariance</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
     <span class="k">else</span><span class="p">:</span>
@@ -3713,7 +3722,7 @@ window.runMermaid = runMermaid;</script>
 
 <span class="sd">    Args:</span>
 <span class="sd">        * data (Series or DataFrame): Series or DataFrame</span>
-<span class="sd">        * window (int): Window size</span>
+<span class="sd">        * window (int): Positive window size</span>
 <span class="sd">        * fn (function): Function to apply over the rolling window.</span>
 <span class="sd">            For a series, the return value is expected to be a single</span>
 <span class="sd">            number. For a DataFrame, it should return a new row. Complete</span>
@@ -3723,6 +3732,10 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    Returns:</span>
 <span class="sd">        * Object of same dimensions as data</span>
 <span class="sd">    """</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">window</span><span class="p">,</span> <span class="p">(</span><span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">bool_</span><span class="p">))</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">window</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">integer</span><span class="p">))</span> <span class="ow">or</span> <span class="n">window</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"window must be a positive integer"</span><span class="p">)</span>
+    <span class="n">window</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">window</span><span class="p">)</span>
+
     <span class="n">res</span> <span class="o">=</span> <span class="n">data</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span>
     <span class="n">res</span><span class="p">[:]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
     <span class="n">n</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
