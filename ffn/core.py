@@ -3114,7 +3114,7 @@ def rollapply(data, window, fn):
 
     Args:
         * data (Series or DataFrame): Series or DataFrame
-        * window (int): Window size
+        * window (int): Positive window size
         * fn (function): Function to apply over the rolling window.
             For a series, the return value is expected to be a single
             number. For a DataFrame, it should return a new row. Complete
@@ -3124,6 +3124,10 @@ def rollapply(data, window, fn):
     Returns:
         * Object of same dimensions as data
     """
+    if isinstance(window, (bool, np.bool_)) or not isinstance(window, (int, np.integer)) or window < 1:
+        raise ValueError("window must be a positive integer")
+    window = int(window)
+
     res = data.copy().astype(float)
     res[:] = np.nan
     n = len(data)
