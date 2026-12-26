@@ -3112,8 +3112,8 @@ def plot_corr_heatmap(data, **kwargs):
         * kwargs: Passed to :func:`plot_heatmap`, including ``vmin`` and ``vmax``
 
     """
-    # Matplotlib rejects limits next to a norm, which carries its own.
-    if kwargs.get("norm") is None:
+    # Named scales accept limits. Normalize instances specify their own limits.
+    if kwargs.get("norm") is None or isinstance(kwargs["norm"], str):
         kwargs.setdefault("vmin", -1)
         kwargs.setdefault("vmax", 1)
     return plot_heatmap(data.corr(), **kwargs)

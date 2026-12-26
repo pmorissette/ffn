@@ -3675,9 +3675,9 @@ def test_plot_corr_heatmap_forwards_mesh_options(path, shading, offset, recwarn)
 
 
 @mark.parametrize("path", ["package", "pandas"])
-@mark.parametrize("options,limits", [({"vmin": 0}, (0.0, 1.0)), ({"vmax": 0.5}, (-1.0, 0.5)), ({"vmin": -0.5, "vmax": 0.5}, (-0.5, 0.5)), ({"norm": None}, (-1.0, 1.0))])
+@mark.parametrize("options,limits", [({"vmin": 0}, (0.0, 1.0)), ({"vmax": 0.5}, (-1.0, 0.5)), ({"vmin": -0.5, "vmax": 0.5}, (-0.5, 0.5)), ({"norm": None}, (-1.0, 1.0)), ({"norm": "linear"}, (-1.0, 1.0))])
 def test_plot_corr_heatmap_accepts_color_limits(path, options, limits, recwarn):
-    data = pd.DataFrame({"up": [1.0, 2.0, 3.0], "down": [3.0, 2.0, 1.0]})
+    data = pd.DataFrame({"up": [1.0, 2.0, 3.0], "down": [2.0, 3.0, 1.0]})
 
     ffn.core.plt.close("all")
     result = ffn.plot_corr_heatmap(data, **options) if path == "package" else data.plot_corr_heatmap(**options)
