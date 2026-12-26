@@ -4073,8 +4073,8 @@ def calc_alpha(returns, benchmark_returns, rf=0.0, nperiods=None, annualize=True
             scalar risk-free rate still needs nperiods when annualize=False.
 
     Raises:
-        * ValueError: If nperiods is missing, cannot be inferred and is needed
-            for annualization or a non-zero scalar rf.
+        * ValueError: If a finite, positive nperiods is unavailable for
+            annualization or a non-zero scalar rf.
 
     Returns:
         * float for a Series or 1-d ndarray, or a Series indexed by column
@@ -4087,8 +4087,8 @@ def calc_alpha(returns, benchmark_returns, rf=0.0, nperiods=None, annualize=True
         raise ValueError("Cannot infer return frequency. Pass nperiods or set annualize=False.")
 
     rf = _scalar_rate(rf)
-    if isinstance(rf, _FLOATING_SCALAR_TYPES) and rf != 0 and nperiods is None:
-        raise ValueError("Must provide nperiods if rf != 0")
+    if (annualize or (isinstance(rf, _FLOATING_SCALAR_TYPES) and rf != 0)) and (nperiods is None or not np.isfinite(nperiods) or nperiods <= 0):
+        raise ValueError("nperiods must be finite and positive.")
     returns = to_excess_returns(returns, rf, nperiods=nperiods)
     benchmark_returns = to_excess_returns(benchmark_returns, rf, nperiods=nperiods)
 
@@ -4103,17 +4103,22 @@ def _calc_capture(returns, benchmark_returns, nperiods, annualize, in_market):
     returns, benchmark_returns = _as_benchmark_pair(returns, benchmark_returns)
     if not annualize:
         nperiods = 1
-    elif nperiods is None:
-        nperiods = infer_nperiods(returns)
+    else:
         if nperiods is None:
-            raise ValueError("Cannot infer return frequency. Pass nperiods or set annualize=False.")
+            nperiods = infer_nperiods(returns)
+        if nperiods is None or not np.isfinite(nperiods) or nperiods <= 0:
+            raise ValueError("nperiods must be finite and positive. Pass nperiods or set annualize=False.")
 
     def capture(values, market):
         selected = in_market(market)
         if not selected.any():
             return np.nan
-        with np.errstate(invalid="ignore", over="ignore"):
-            growth = [np.prod(1.0 + side[selected]) ** (nperiods / selected.sum()) - 1.0 for side in (values, market)]
+        values, market = values[selected], market[selected]
+        if any(not np.isfinite(side).all() or (side < -1).any() for side in (values, market)):
+            return np.nan
+        # Average log growth preserves tiny moves and avoids a potentially overflowing product.
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            growth = [np.expm1(np.log1p(side).mean() * nperiods) for side in (values, market)]
             return np.divide(*growth)
 
     return _reduce_with_benchmark(returns, benchmark_returns, capture)
@@ -4129,7 +4134,7 @@ def calc_up_capture(returns, benchmark_returns, nperiods=None, annualize=True):
 
     Returns are paired by index label, or by position if either input is an
     array. Periods missing on either side are ignored. The result is NaN if the
-    benchmark never rose.
+    benchmark never rose, or a selected return is infinite or below -100%.
 
     Args:
         * returns (Series, DataFrame, ndarray): Returns
@@ -4140,8 +4145,8 @@ def calc_up_capture(returns, benchmark_returns, nperiods=None, annualize=True):
             compare the average compound return per period. Defaults to True.
 
     Raises:
-        * ValueError: If annualize is True and nperiods is missing and cannot
-            be inferred.
+        * ValueError: If annualize is True and no finite, positive nperiods is
+            available.
 
     Returns:
         * float for a Series or 1-d ndarray, or a Series indexed by column
@@ -4161,7 +4166,7 @@ def calc_down_capture(returns, benchmark_returns, nperiods=None, annualize=True)
 
     Returns are paired by index label, or by position if either input is an
     array. Periods missing on either side are ignored. The result is NaN if the
-    benchmark never fell.
+    benchmark never fell, or a selected return is infinite or below -100%.
 
     Args:
         * returns (Series, DataFrame, ndarray): Returns
@@ -4172,8 +4177,8 @@ def calc_down_capture(returns, benchmark_returns, nperiods=None, annualize=True)
             compare the average compound return per period. Defaults to True.
 
     Raises:
-        * ValueError: If annualize is True and nperiods is missing and cannot
-            be inferred.
+        * ValueError: If annualize is True and no finite, positive nperiods is
+            available.
 
     Returns:
         * float for a Series or 1-d ndarray, or a Series indexed by column

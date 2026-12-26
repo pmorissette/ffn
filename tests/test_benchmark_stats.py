@@ -98,6 +98,18 @@ def test_capture_without_a_rising_or_falling_benchmark():
     assert np.isnan(ffn.calc_down_capture(RETURNS, BENCHMARK.abs(), annualize=False))
 
 
+def test_capture_preserves_small_moves_and_long_sample_growth():
+    assert ffn.calc_up_capture([2e-20], [1e-20], annualize=False) == pytest.approx(2)
+    assert ffn.calc_down_capture(np.full(10_000, -0.3), np.full(10_000, -0.2), annualize=False) == pytest.approx(1.5)
+
+
+@pytest.mark.parametrize("name", ["calc_alpha", "calc_up_capture", "calc_down_capture"])
+@pytest.mark.parametrize("nperiods", [0, -1, np.nan, np.inf])
+def test_benchmark_statistics_reject_invalid_annualization(name, nperiods):
+    with pytest.raises(ValueError, match="nperiods"):
+        getattr(ffn, name)(RETURNS, BENCHMARK, nperiods=nperiods)
+
+
 @pytest.mark.filterwarnings("error::RuntimeWarning")
 @pytest.mark.parametrize(
     "returns, market",
