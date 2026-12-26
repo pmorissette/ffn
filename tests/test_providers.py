@@ -1,6 +1,7 @@
 import subprocess
 import sys
 from importlib.metadata import EntryPoint
+from inspect import signature
 from types import SimpleNamespace
 
 import pandas as pd
@@ -507,6 +508,41 @@ def test_csv_parses_mixed_timestamp_formats(tmp_path, options):
 
     index = pd.DatetimeIndex([pd.Timestamp("2024-11-03 05:30:00Z"), pd.Timestamp("2024-11-03 06:30:00.123456Z")], name="date")
     pd.testing.assert_frame_equal(result, pd.DataFrame({"abc": [11, 12]}, index=index))
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"dayfirst": True},
+        {"date_format": "%d/%m/%Y %H:%M:%S%z"},
+        {"date_format": {"Date": "%d/%m/%Y %H:%M:%S%z"}},
+    ],
+)
+def test_csv_mixed_offsets_respect_date_options(tmp_path, options):
+    """Swapping month and day also swaps which price belongs to the April window."""
+    if "date_format" in options and "date_format" not in signature(pd.read_csv).parameters:
+        pytest.skip("pandas read_csv does not support date_format")
+    path = tmp_path / "prices.csv"
+    path.write_text("Date,ABC\n04/03/2024 10:00:00+0100,10\n03/04/2024 10:00:00+0200,20\n")
+    index = pd.DatetimeIndex(["2024-03-04 09:00Z", "2024-04-03 08:00Z"], name="Date")
+    expected = pd.Series([10, 20], index=index, name="ABC")
+    pd.testing.assert_series_equal(ffn.data.csv("ABC", path=path, **options), expected)
+    result = ffn.get("ABC", provider="csv", path=path, start="2024-04-01", end="2024-05-01", **options)
+    pd.testing.assert_frame_equal(result, expected.iloc[1:].to_frame("abc"))
+
+
+def test_csv_dayfirst_mixed_precision_and_naive_values(tmp_path):
+    """Date order must survive fractional seconds without assigning UTC to naive quotes."""
+    path = tmp_path / "prices.csv"
+    rows = "Date,ABC\n04/03/2024 10:00:00+0100,10\n03/04/2024 10:00:00.123456+0200,20\n"
+    path.write_text(rows)
+    result = ffn.get("ABC", provider="csv", path=path, dayfirst=True)
+    index = pd.DatetimeIndex([pd.Timestamp("2024-03-04 09:00Z"), pd.Timestamp("2024-04-03 08:00:00.123456Z")], name="Date")
+    pd.testing.assert_frame_equal(result, pd.DataFrame({"abc": [10, 20]}, index=index))
+
+    path.write_text(rows.replace("+0200", ""))
+    with pytest.raises(TypeError, match="DatetimeIndex"):
+        ffn.get("ABC", provider="csv", path=path, dayfirst=True, mrefresh=True)
 
 
 @pytest.mark.parametrize("other", ["2024-11-03T01:30:00", "not a date"])
