@@ -2309,6 +2309,15 @@ def calc_inv_vol_weights(returns):
     return vol / volsum
 
 
+def _calc_ledoit_wolf_covariance(returns):
+    # Scikit-learn rejects mixed feature names. Only the optimizer output needs the asset IDs.
+    if any(isinstance(name, str) for name in returns.columns) and any(isinstance(name, (int, np.integer)) for name in returns.columns):
+        # Construct without attrs, then isolate the axes before renaming on older pandas.
+        returns = pd.DataFrame(returns, copy=False).copy(deep=False)
+        returns.columns = pd.RangeIndex(len(returns.columns))
+    return sklearn.covariance.ledoit_wolf(returns)[0]
+
+
 def _calc_standard_covariance(returns):
     """Reject material indefiniteness without changing existing non-finite failures."""
     covariance = returns.cov().to_numpy()
@@ -2378,7 +2387,7 @@ def calc_mean_var_weights(returns, weight_bounds=(0.0, 1.0), rf=0.0, covar_metho
 
     # calc covariance matrix
     if covar_method == "ledoit-wolf":
-        covar = sklearn.covariance.ledoit_wolf(returns)[0]
+        covar = _calc_ledoit_wolf_covariance(returns)
     elif covar_method == "standard":
         covar = _calc_standard_covariance(returns)
     else:
@@ -2590,7 +2599,7 @@ def calc_erc_weights(
 
     # calc covariance matrix
     if covar_method == "ledoit-wolf":
-        covar = sklearn.covariance.ledoit_wolf(returns)[0]
+        covar = _calc_ledoit_wolf_covariance(returns)
     elif covar_method == "standard":
         covar = _calc_standard_covariance(returns)
     else:

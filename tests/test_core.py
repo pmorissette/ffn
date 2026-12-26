@@ -6,6 +6,7 @@ import math
 import random
 import matplotlib
 from io import BytesIO, StringIO
+from threading import Lock
 from zoneinfo import ZoneInfo
 from matplotlib.colors import LogNorm
 from pytest import approx, fixture, mark, param, raises, warns
@@ -1402,6 +1403,42 @@ def test_calc_inv_vol_weights_excludes_insufficient_observations(dtype):
     ):
         pd.testing.assert_series_equal(actual, expected)
     pd.testing.assert_frame_equal(returns, original)
+
+
+@mark.parametrize("labels", [["stock", 17], [1, "1"]])
+@mark.parametrize("use_pandas_method", [False, True], ids=["package", "pandas"])
+def test_default_portfolio_weights_preserve_mixed_asset_identifiers(labels, use_pandas_method):
+    """The two assets can share a printed name but must retain distinct allocations."""
+    returns = pd.DataFrame([[0.03, 0.04], [0.03, 0], [-0.01, 0.04], [-0.01, 0]], columns=labels)
+    original = returns.copy()
+    for panel, targets in [(returns, [1, 4]), (returns.iloc[:, ::-1], [4, 1])]:
+        mean_var = panel.calc_mean_var_weights() if use_pandas_method else ffn.calc_mean_var_weights(panel)
+        erc = panel.calc_erc_weights(risk_weights=targets) if use_pandas_method else ffn.calc_erc_weights(panel, risk_weights=targets)
+
+        # The centered columns are orthogonal with equal variance. Maximum Sharpe
+        # weights follow the means (1:2), and risk contributions follow squared weights.
+        expected = np.sqrt(targets) / 3
+        for weights in (mean_var, erc):
+            pd.testing.assert_index_equal(weights.index, panel.columns)
+            np.testing.assert_allclose(weights, expected, rtol=0, atol=0.0005)
+            assert weights.sum() == approx(1)
+    pd.testing.assert_frame_equal(returns, original)
+
+
+@mark.parametrize("dtype", ["float64", "Float64"])
+def test_calc_erc_weights_mixed_identifiers_preserve_metadata(dtype):
+    """The covariance calculation must neither copy unrelated metadata nor rename the caller's columns."""
+    returns = pd.DataFrame([[0.03, 0.04], [0.03, 0], [-0.01, 0.04], [-0.01, 0]], columns=[1, "1"], dtype=dtype)
+    original = returns.copy()
+    lock = Lock()
+    returns.attrs["lock"] = lock
+
+    weights = returns.calc_erc_weights(risk_weights=[1, 4])
+
+    pd.testing.assert_index_equal(weights.index, original.columns)
+    np.testing.assert_allclose(weights, [1 / 3, 2 / 3], rtol=0, atol=0.0005)
+    assert returns.attrs["lock"] is lock
+    assert returns.equals(original)
 
 
 def test_calc_mean_var_weights(df):
