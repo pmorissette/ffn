@@ -3953,8 +3953,8 @@ def calc_conditional_value_at_risk(returns, cutoff=0.05):
         if len(values) == 0:
             return np.nan
         rank = cutoff * (len(values) - 1)
-        # 0.29 * 100 is just below 29: snap to a whole rank that rounding missed.
-        last = int(np.rint(rank)) if np.isclose(rank, np.rint(rank), rtol=1e-12, atol=0) else int(rank)
+        # 0.29 * 100 is one floating-point step below 29.
+        last = int(np.nextafter(rank, np.inf))
         tail = np.partition(values, last)[: last + 1]
         with np.errstate(invalid="ignore"):
             return np.mean(tail)

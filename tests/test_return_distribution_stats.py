@@ -148,6 +148,11 @@ def test_conditional_value_at_risk_keeps_a_whole_rank_that_rounds_down():
     assert returns.calc_conditional_value_at_risk(cutoff=0.29) == pytest.approx(14.5)
 
 
+def test_conditional_value_at_risk_keeps_nearby_noninteger_rank():
+    returns = pd.Series(np.arange(101, dtype=float))
+    assert returns.calc_conditional_value_at_risk(cutoff=0.29 - 1e-13) == pytest.approx(14.0)
+
+
 @pytest.mark.parametrize("cutoff", [0.0, 0.01, 0.05, 0.1, 0.5, 0.95, 1.0])
 def test_conditional_value_at_risk_is_at_or_below_value_at_risk(cutoff):
     returns = pd.Series(np.random.default_rng(0).standard_t(3, 250) / 100)
