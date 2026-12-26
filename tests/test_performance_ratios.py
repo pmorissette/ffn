@@ -567,6 +567,42 @@ def test_performance_stats_same_holding_as_riskfree_has_no_daily_excess(calendar
     pd.testing.assert_series_equal(risk_free, original_rf)
 
 
+@pytest.mark.parametrize("timezone", [None, "Asia/Kolkata"])
+def test_daily_riskfree_stops_at_last_observed_asset_price(timezone):
+    dates = pd.date_range("2025-01-06 15:30", periods=5, tz=timezone)
+    prices = pd.Series([100.0, 102.0, 101.0, 104.0, np.nan], index=dates, name="asset")
+    # The benchmark matches the asset until the asset stops trading.
+    risk_free = prices.dropna().rename("rf")
+    risk_free.loc[dates[3] + pd.Timedelta(hours=1)] = 120.0
+    if timezone:
+        risk_free = risk_free.tz_convert("UTC")
+    original = risk_free.copy()
+
+    stats = ffn.PerformanceStats(prices, rf=risk_free)
+
+    assert stats.end == dates[3]
+    assert np.isnan(stats.daily_sharpe)
+    assert np.isnan(stats.daily_sortino)
+    pd.testing.assert_series_equal(risk_free, original)
+
+
+def test_daily_riskfree_cutoff_follows_selected_window():
+    dates = pd.date_range("2025-01-06 15:30", periods=5)
+    prices = pd.Series([100.0, 102.0, 101.0, 104.0, 103.0], index=dates, name="asset")
+    risk_free = prices.rename("rf").copy()
+    risk_free.loc[dates[3] + pd.Timedelta(hours=1)] = 120.0
+    stats = ffn.PerformanceStats(prices, rf=risk_free)
+    full_sharpe = stats.daily_sharpe
+    assert np.isfinite(full_sharpe)
+
+    stats.set_date_range(end=dates[3])
+    assert np.isnan(stats.daily_sharpe)
+    assert np.isnan(stats.daily_sortino)
+
+    stats.set_date_range()
+    assert stats.daily_sharpe == pytest.approx(full_sharpe)
+
+
 def test_performance_stats_daily_riskfree_prices_match_asset_interval_oracle():
     """Nonzero daily excess returns use rf prices at each observed asset interval's endpoints."""
     risk_free = _daily_riskfree_prices(1.0002)
