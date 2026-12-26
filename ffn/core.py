@@ -184,7 +184,7 @@ def _resolve_date_bound(bound, default, index, period_end=False):
     return resolved
 
 
-def _riskfree_interval_returns(rf_prices, dates):
+def _riskfree_interval_returns(rf_prices, dates, end):
     """Risk-free price returns between consecutive observed daily asset ``dates``.
 
     Risk-free prices use the asset's daily sampling (last value per calendar day) and are
@@ -194,6 +194,8 @@ def _riskfree_interval_returns(rf_prices, dates):
         raise TypeError("Cannot align tz-naive and tz-aware risk-free and asset prices")
     if dates.tz is not None:
         rf_prices = rf_prices.tz_convert(dates.tz)
+    # Daily labels are midnight, so use the raw asset timestamp to bound the final bin.
+    rf_prices = rf_prices[rf_prices.index <= end]
     endpoint_prices = rf_prices.resample("D").last().reindex(dates)
     return endpoint_prices / endpoint_prices.shift(1) - 1
 
@@ -224,11 +226,10 @@ class PerformanceStats:
             calc_sortino_ratio, which take rf as a return series. Passing a
             return series here treats its values as price levels rather than
             returns, so it does not generally behave like rf=0.
-            Daily statistics use risk-free prices on the asset's own observed daily
+            Risk-free prices are sampled in the asset's timezone, excluding observations
+            after the asset's last usable price. Daily statistics use the asset's observed daily
             endpoints; an interval missing either risk-free price is excluded, not filled.
-            Monthly and yearly risk-free prices are sampled in the asset's timezone,
-            excluding observations after the asset's last usable price, before their
-            returns are aligned with the asset's calendar-period returns.
+            Monthly and yearly risk-free returns are aligned with the asset's calendar-period returns.
         * annualization_factor (float, optional): Periods per year used to annualize
             daily statistics. Overrides frequency inference; it does not resample prices
             or enable daily statistics for weekly or monthly input.
@@ -465,7 +466,7 @@ class PerformanceStats:
                 rf = self.rf
             # rf is a price series; measure it over the same observed asset intervals
             else:
-                rf = _riskfree_interval_returns(self.rf, dp.index)
+                rf = _riskfree_interval_returns(self.rf, dp.index, self.end)
             er = r.to_excess_returns(rf, nperiods=self.annualization_factor)
             self.daily_sharpe = _calc_sharpe(er, nperiods=self.annualization_factor)
             self.daily_sortino = _calc_sortino_ratio(er, nperiods=self.annualization_factor)
