@@ -4026,6 +4026,233 @@ def calc_stability(returns):
     return _reduce_returns(returns, stability)
 
 
+def _as_benchmark_pair(returns, benchmark_returns):
+    """
+    Return ``returns`` as a Series or DataFrame and the benchmark as a Series.
+
+    An array has no labels to align on, so it is paired with the other side by position.
+    """
+    returns_is_array = not isinstance(returns, PandasObject)
+    if returns_is_array:
+        returns = pd.DataFrame(returns) if np.ndim(returns) > 1 else pd.Series(returns)
+    benchmark_is_array = not isinstance(benchmark_returns, PandasObject)
+    if (benchmark_is_array and np.ndim(benchmark_returns) != 1) or isinstance(benchmark_returns, pd.DataFrame):
+        raise TypeError("benchmark_returns must be a single series of returns")
+
+    if returns_is_array or benchmark_is_array:
+        if len(returns) != len(benchmark_returns):
+            raise ValueError("returns and benchmark_returns must have the same length when either is an array")
+        if benchmark_is_array:
+            benchmark_returns = pd.Series(benchmark_returns, index=returns.index)
+        else:
+            returns = returns.set_axis(benchmark_returns.index)
+    return returns, benchmark_returns
+
+
+def _reduce_with_benchmark(returns, benchmark_returns, fn):
+    """
+    Apply ``fn`` to the paired float64 returns of each column and the benchmark.
+
+    Returns are paired with the benchmark by index label, and each column keeps
+    only the periods where both have a value. A Series gives a float and a
+    DataFrame gives a Series indexed by column, as in :func:`_reduce_returns`.
+    """
+    if not benchmark_returns.index.equals(returns.index):
+        benchmark_returns = benchmark_returns.reindex(returns.index)
+
+    def to_float(column):
+        if column.dtype == object:
+            # Older pandas casts object arrays before it replaces pd.NA.
+            return column.to_numpy(na_value=np.nan).astype(float)
+        return column.to_numpy(dtype=float, na_value=np.nan)
+
+    benchmark = to_float(benchmark_returns)
+
+    def reduce(column):
+        values = to_float(column)
+        paired = ~(np.isnan(values) | np.isnan(benchmark))
+        return fn(values[paired], benchmark[paired])
+
+    if isinstance(returns, pd.DataFrame):
+        return pd.Series([reduce(returns.iloc[:, i]) for i in range(returns.shape[1])], index=returns.columns, dtype=float)
+    return reduce(returns)
+
+
+def _regress_on_benchmark(values, benchmark):
+    """Return the least squares ``(alpha, beta)`` of paired returns, or NaNs if undefined."""
+    if len(values) < 2 or not (np.isfinite(values).all() and np.isfinite(benchmark).all()):
+        return np.nan, np.nan
+    # As in _calc_sharpe, treat a spread within rounding as no variation.
+    if benchmark.max() - benchmark.min() <= 4 * np.finfo(float).eps * np.abs(benchmark).max():
+        return np.nan, np.nan
+    deviation = benchmark - benchmark.mean()
+    beta = np.dot(deviation, values - values.mean()) / np.dot(deviation, deviation)
+    return values.mean() - beta * benchmark.mean(), beta
+
+
+def calc_beta(returns, benchmark_returns, rf=0.0):
+    """
+    Calculates the `beta <https://www.investopedia.com/terms/b/beta.asp>`_ of a return series to a benchmark.
+
+    This is the slope of an ordinary least squares fit of the excess returns
+    on the benchmark's excess returns. A constant risk-free rate shifts both
+    sides equally and does not change it, so only a rate series has an effect.
+
+    Returns are paired by index label, or by position if either input is an
+    array. Periods missing on either side are ignored. Fewer than two pairs, an
+    infinite return, or a benchmark that does not vary give NaN.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * benchmark_returns (Series, 1-d ndarray): Benchmark returns
+        * rf (float, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ expressed as a yearly (annualized) return or *return* series
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    returns, benchmark_returns = _as_benchmark_pair(returns, benchmark_returns)
+    if isinstance(rf, pd.Series):
+        returns, benchmark_returns = to_excess_returns(returns, rf), to_excess_returns(benchmark_returns, rf)
+    return _reduce_with_benchmark(returns, benchmark_returns, lambda values, market: _regress_on_benchmark(values, market)[1])
+
+
+def calc_alpha(returns, benchmark_returns, rf=0.0, nperiods=None, annualize=True):
+    """
+    Calculates `Jensen's alpha <https://www.investopedia.com/terms/j/jensensmeasure.asp>`_ of a return series against a benchmark.
+
+    This is the intercept of the fit described in :func:`calc_beta`: the mean
+    excess return that the exposure to the benchmark does not explain. The
+    annualized value compounds the per-period alpha, ``(1 + alpha) ** nperiods - 1``.
+
+    Returns are paired by index label, or by position if either input is an
+    array. Periods missing on either side are ignored. Fewer than two pairs, an
+    infinite return, or a benchmark that does not vary give NaN.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * benchmark_returns (Series, 1-d ndarray): Benchmark returns
+        * rf (float, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ expressed as a yearly (annualized) return or *return* series
+        * nperiods (int): Number of periods per year used for annualization
+            and to convert a scalar rf. Inferred from the index when omitted.
+        * annualize (bool): Annualize the result. Defaults to True. A non-zero
+            scalar risk-free rate still needs nperiods when annualize=False.
+
+    Raises:
+        * ValueError: If a finite, positive nperiods is unavailable for
+            annualization or a non-zero scalar rf.
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    returns, benchmark_returns = _as_benchmark_pair(returns, benchmark_returns)
+    if nperiods is None:
+        nperiods = infer_nperiods(returns)
+    if annualize and nperiods is None:
+        raise ValueError("Cannot infer return frequency. Pass nperiods or set annualize=False.")
+
+    rf = _scalar_rate(rf)
+    if (annualize or (isinstance(rf, _FLOATING_SCALAR_TYPES) and rf != 0)) and (nperiods is None or not np.isfinite(nperiods) or nperiods <= 0):
+        raise ValueError("nperiods must be finite and positive.")
+    returns = to_excess_returns(returns, rf, nperiods=nperiods)
+    benchmark_returns = to_excess_returns(benchmark_returns, rf, nperiods=nperiods)
+
+    alpha = _reduce_with_benchmark(returns, benchmark_returns, lambda values, market: _regress_on_benchmark(values, market)[0])
+    if annualize:
+        return np.power(1.0 + alpha, nperiods) - 1.0
+    return alpha
+
+
+def _calc_capture(returns, benchmark_returns, nperiods, annualize, in_market):
+    """Compare compound returns over the periods ``in_market`` selects from the benchmark."""
+    returns, benchmark_returns = _as_benchmark_pair(returns, benchmark_returns)
+    if not annualize:
+        nperiods = 1
+    else:
+        if nperiods is None:
+            nperiods = infer_nperiods(returns)
+        if nperiods is None or not np.isfinite(nperiods) or nperiods <= 0:
+            raise ValueError("nperiods must be finite and positive. Pass nperiods or set annualize=False.")
+
+    def capture(values, market):
+        selected = in_market(market)
+        if not selected.any():
+            return np.nan
+        values, market = values[selected], market[selected]
+        if any(not np.isfinite(side).all() or (side < -1).any() for side in (values, market)):
+            return np.nan
+        # Average log growth preserves tiny moves and avoids a potentially overflowing product.
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            growth = [np.expm1(np.log1p(side).mean() * nperiods) for side in (values, market)]
+            return np.divide(*growth)
+
+    return _reduce_with_benchmark(returns, benchmark_returns, capture)
+
+
+def calc_up_capture(returns, benchmark_returns, nperiods=None, annualize=True):
+    """
+    Calculates the upside capture ratio of a return series.
+
+    This is the compound return over the periods in which the benchmark rose,
+    divided by the benchmark's compound return over the same periods. A value
+    of 1.2 means the series gained 1.2 times what the benchmark did.
+
+    Returns are paired by index label, or by position if either input is an
+    array. Periods missing on either side are ignored. The result is NaN if the
+    benchmark never rose, or a selected return is infinite or below -100%.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * benchmark_returns (Series, 1-d ndarray): Benchmark returns
+        * nperiods (int): Number of periods per year used for annualization.
+            Inferred from the index when omitted.
+        * annualize (bool): Compare annualized compound returns. If False,
+            compare the average compound return per period. Defaults to True.
+
+    Raises:
+        * ValueError: If annualize is True and no finite, positive nperiods is
+            available.
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    return _calc_capture(returns, benchmark_returns, nperiods, annualize, lambda market: market > 0)
+
+
+def calc_down_capture(returns, benchmark_returns, nperiods=None, annualize=True):
+    """
+    Calculates the downside capture ratio of a return series.
+
+    This is the compound return over the periods in which the benchmark fell,
+    divided by the benchmark's compound return over the same periods. A value
+    of 0.8 means the series lost 0.8 times what the benchmark did, and a
+    negative value means it gained while the benchmark fell.
+
+    Returns are paired by index label, or by position if either input is an
+    array. Periods missing on either side are ignored. The result is NaN if the
+    benchmark never fell, or a selected return is infinite or below -100%.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * benchmark_returns (Series, 1-d ndarray): Benchmark returns
+        * nperiods (int): Number of periods per year used for annualization.
+            Inferred from the index when omitted.
+        * annualize (bool): Compare annualized compound returns. If False,
+            compare the average compound return per period. Defaults to True.
+
+    Raises:
+        * ValueError: If annualize is True and no finite, positive nperiods is
+            available.
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    return _calc_capture(returns, benchmark_returns, nperiods, annualize, lambda market: market < 0)
+
+
 def calc_expected_max_sharpe(n_trials, sr_std):
     """
     Calculates the expected maximum `Sharpe ratio <https://www.investopedia.com/terms/s/sharperatio.asp>`_
@@ -4395,6 +4622,10 @@ def extend_pandas():
     PandasObject.calc_information = calc_information_ratio
     PandasObject.calc_information_ratio = calc_information_ratio
     PandasObject.calc_prob_mom = calc_prob_mom
+    PandasObject.calc_beta = calc_beta
+    PandasObject.calc_alpha = calc_alpha
+    PandasObject.calc_up_capture = calc_up_capture
+    PandasObject.calc_down_capture = calc_down_capture
     PandasObject.calc_risk_return = calc_risk_return_ratio
     PandasObject.calc_risk_return_ratio = calc_risk_return_ratio
     PandasObject.calc_erc_weights = calc_erc_weights
