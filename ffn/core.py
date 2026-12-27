@@ -4671,6 +4671,112 @@ def calc_deflated_sharpe_ratio(returns, trial_sharpe_ratios, rf=0.0, nperiods=No
     return scipy.stats.norm.cdf((sr - sr0) * np.sqrt(n - 1) / np.sqrt(variance_adj))
 
 
+def calc_fdr_hurdle(returns, target_fdr=0.05, n_boot=1000, seed=0, grid_step=0.05):
+    """Estimate a two-sided t-statistic hurdle for a strategy search.
+
+    Supply every trial that was evaluated, with one column per trial. At each
+    grid point, divide the expected number of false discoveries under a
+    centered bootstrap null by the number of observed discoveries. The result
+    is a plug-in estimate of ``E[V] / R``. The function returns the smallest
+    grid point at which the target holds for that and all stricter grid points.
+    Trials with an absolute t-statistic at or above the hurdle count as
+    discoveries, including trials with negative returns.
+
+    The bootstrap draws the same periods for all trials to retain cross-trial
+    dependence. It assumes observations are exchangeable across periods.
+    Serial dependence can invalidate the estimate. Centering treats each
+    trial as null when estimating the number of false discoveries. This is
+    a diagnostic for the supplied panel and supplies no formal error control.
+
+    Only periods observed by all trials enter the calculation. The function
+    warns when this drops periods observed by some trials. Columns without
+    meaningful dispersion are excluded. In the null, a zero-variance draw
+    with nonzero mean counts as exceeding every finite hurdle.
+
+    Args:
+        * returns (DataFrame): Aligned returns of all evaluated trials.
+        * target_fdr (float): Target estimated share of false discoveries.
+        * n_boot (int): Number of bootstrap draws, at least 100.
+        * seed (int): Random seed used by the bootstrap.
+        * grid_step (float): Positive spacing of candidate hurdles in t units.
+
+    Returns:
+        * float: First acceptable hurdle in absolute t units. A hurdle above
+          the largest observed absolute t-statistic marks a panel with no
+          discoveries. Returns NaN when fewer than three complete periods
+          remain or all trials have no meaningful dispersion.
+
+    Raises:
+        * ValueError: If an input parameter is invalid, a complete observation
+          is infinite, or there are fewer than two trials before screening or
+          exactly one after screening.
+    """
+    if not 0 < target_fdr < 1:
+        raise ValueError("target_fdr must be between 0 and 1")
+    if not isinstance(n_boot, (int, np.integer)) or n_boot < 100:
+        raise ValueError("n_boot must be an integer of at least 100")
+    if not np.isfinite(grid_step) or grid_step <= 0:
+        raise ValueError("grid_step must be finite and positive")
+    grid_step = float(grid_step)
+
+    panel = pd.DataFrame(returns).dropna(how="all")
+    complete = panel.dropna(how="any")
+    n, m = complete.shape
+    if m < 2:
+        raise ValueError("need at least 2 trials; the hurdle comes from the multiplicity")
+    if n < len(panel):
+        warnings.warn(f"calc_fdr_hurdle kept {n} of {len(panel)} periods observed by all {m} trials.", stacklevel=2)
+    if n < 3:
+        return np.nan
+
+    values = complete.to_numpy(dtype=float)
+    if not np.isfinite(values).all():
+        raise ValueError("complete returns must contain only finite values")
+    # Normalize before reductions to keep the statistic independent of return units.
+    scale = np.abs(values).max(axis=0)
+    values = values / np.where(scale > 0, scale, 1.0)
+    values = values[:, np.ptp(values, axis=0) > 4 * np.finfo(float).eps]
+    m = values.shape[1]
+    if m == 0:
+        return np.nan
+    if m == 1:
+        raise ValueError("need at least 2 trials with dispersion")
+
+    root_n = np.sqrt(n)
+    mean = values.mean(axis=0)
+    obs = np.sort(np.abs(mean) * root_n / values.std(axis=0, ddof=1))
+    demeaned = values - mean
+    rng = np.random.default_rng(seed)
+    null = np.empty((n_boot, m), dtype=float)
+    for row in null:
+        sample = demeaned[rng.integers(0, n, size=n)]
+        mean = np.abs(sample.mean(axis=0))
+        deviation = sample.std(axis=0, ddof=1)
+        constant = np.ptp(sample, axis=0) == 0
+        row[:] = np.where(mean == 0, 0.0, np.inf)
+        np.divide(mean * root_n, deviation, out=row, where=~constant & (deviation > 0))
+    null = np.sort(null.ravel())
+
+    # Between successive observed t-statistics the discovery count is fixed.
+    # Within that interval, the last failing point is bounded by a null order statistic.
+    hurdle = 0.0
+    for index, observed in enumerate(obs):
+        allowed = int(target_fdr * (m - index) * n_boot)
+        bound = min(observed, null[-allowed - 1])
+        if bound / 2**52 >= grid_step:
+            last_bad, next_hurdle = bound, np.nextafter(bound, np.inf)
+        else:
+            step = int(bound / grid_step)
+            if step * grid_step > bound:
+                step -= 1
+            elif (step + 1) * grid_step <= bound:
+                step += 1
+            last_bad, next_hurdle = step * grid_step, (step + 1) * grid_step
+        if index == 0 or last_bad > obs[index - 1]:
+            hurdle = max(hurdle, next_hurdle)
+    return float(hurdle)
+
+
 def calc_prob_backtest_overfitting(trial_returns, n_blocks=16, metric=None, full_output=False):
     """
     Calculates the probability of `backtest overfitting <https://doi.org/10.21314/JCF.2016.322>`_
@@ -4926,6 +5032,7 @@ def extend_pandas():
     PandasObject.calc_sharpe = calc_sharpe
     PandasObject.calc_sharpe_ratio = calc_sharpe
     PandasObject.calc_deflated_sharpe_ratio = calc_deflated_sharpe_ratio
+    PandasObject.calc_fdr_hurdle = calc_fdr_hurdle
     PandasObject.calc_prob_backtest_overfitting = calc_prob_backtest_overfitting
     PandasObject.to_excess_returns = to_excess_returns
     PandasObject.to_ulcer_index = to_ulcer_index
