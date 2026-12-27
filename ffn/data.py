@@ -7,6 +7,7 @@ from datetime import datetime
 from importlib import metadata
 from typing import Protocol
 
+import numpy as np
 import pandas as pd
 from packaging.version import Version
 from pandas.api.types import is_bool_dtype, is_complex_dtype, is_numeric_dtype
@@ -162,7 +163,14 @@ def get(
         df = df.dropna()
 
     if forward_fill:
+        # pandas cannot fill float16 directly. Widen only those columns, by position
+        # because existing data and new quotes can share a label.
+        half_columns = {i: dtype for i, dtype in enumerate(df.dtypes) if isinstance(dtype, np.dtype) and dtype.type is np.float16}
+        for i in half_columns:
+            df.isetitem(i, df.iloc[:, i].astype("float32"))
         df = df.ffill()
+        for i, dtype in half_columns.items():
+            df.isetitem(i, df.iloc[:, i].astype(dtype))
 
     if column_names:
         cnames = utils.parse_arg(column_names)
