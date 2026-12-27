@@ -1957,11 +1957,10 @@ def calc_sharpe(returns, rf=0.0, nperiods=None, annualize=True):
             use annualize=False for a per-period ratio with no scalar rate conversion.
 
     """
-    rf = _scalar_rate(rf)
     if nperiods is None:
         nperiods = infer_nperiods(returns)
 
-    if isinstance(rf, _FLOATING_SCALAR_TYPES) and rf != 0 and nperiods is None:
+    if nperiods is None and isinstance(_scalar_rate(rf), _FLOATING_SCALAR_TYPES) and rf != 0:
         raise ValueError("Must provide nperiods if rf != 0")
 
     return _calc_sharpe(returns.to_excess_returns(rf, nperiods=nperiods), nperiods, annualize)
@@ -3544,12 +3543,11 @@ def calc_sortino_ratio(returns, rf=0.0, nperiods=None, annualize=True):
             use annualize=False for a per-period ratio with no scalar rate conversion.
 
     """
-    rf = _scalar_rate(rf)
     # An inferable return frequency is sufficient to deannualize a scalar rate.
     if nperiods is None:
         nperiods = infer_nperiods(returns)
 
-    if isinstance(rf, _FLOATING_SCALAR_TYPES) and rf != 0 and nperiods is None:
+    if nperiods is None and isinstance(_scalar_rate(rf), _FLOATING_SCALAR_TYPES) and rf != 0:
         raise ValueError("nperiods must be set or inferable if rf is a non-zero scalar")
 
     dtypes = (returns.dtype,) if isinstance(returns, pd.Series) else returns.dtypes
@@ -3587,6 +3585,8 @@ def to_excess_returns(returns, rf, nperiods=None):
     A Series risk-free return is aligned to the return index. For DataFrame
     returns, it is subtracted from every column by date. Float16 returns
     are promoted to float64 before subtraction to preserve small excess returns.
+    Without a supplied or inferable frequency, a scalar rate is subtracted
+    directly as a per-period rate.
 
     Args:
         * returns (Series, DataFrame): Returns
@@ -3597,17 +3597,16 @@ def to_excess_returns(returns, rf, nperiods=None):
         * excess_returns (Series, DataFrame): Returns - rf
 
     """
-    rf = _scalar_rate(rf)
     if nperiods is None:
         nperiods = infer_nperiods(returns)
 
-    if isinstance(rf, _FLOATING_SCALAR_TYPES) and nperiods is not None:
-        # Promote low-precision NumPy scalars before calculating a much smaller
-        # per-period rate, which could otherwise round to zero.
-        scalar_rf = float(rf.item()) if isinstance(rf, np.floating) else rf
-        _rf = deannualize(scalar_rf, nperiods)
-    else:
-        _rf = rf
+    _rf = rf
+    # Integer zero needs no conversion, which preserves exact integer returns.
+    if nperiods is not None and not (isinstance(rf, (int, np.integer)) and rf == 0):
+        annual_rate = _scalar_rate(rf)
+        if isinstance(annual_rate, _FLOATING_SCALAR_TYPES):
+            # Promote NumPy scalars before calculating a much smaller per-period rate.
+            _rf = deannualize(float(annual_rate), nperiods)
 
     # Small float16 moves can lose the rate adjustment or square to zero in risk ratios.
     returns = _widen_float_returns(returns, _volatility_dtype)

@@ -98,3 +98,10 @@ def test_return_ratios_integer_annual_risk_free_rate(risk_free):
 def test_integer_annual_risk_free_rate_needs_nperiods(calculate):
     with pytest.raises(ValueError, match="nperiods"):
         calculate(pd.Series([0.01, -0.02, 0.03]), rf=1, annualize=False)
+
+
+@pytest.mark.parametrize("risk_free", [0, np.int64(0)])
+def test_integer_zero_risk_free_rate_preserves_large_returns(risk_free):
+    limit = np.iinfo(np.int64).max
+    returns = pd.Series([-limit - 1, 0, limit, pd.NA], dtype="Int64")
+    pd.testing.assert_series_equal(ffn.to_excess_returns(returns, risk_free, nperiods=252), returns)
