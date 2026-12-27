@@ -137,6 +137,46 @@ def test_get_forward_fill(forward_fill, common_dates):
     pd.testing.assert_frame_equal(result, expected, check_freq=False)
 
 
+@pytest.mark.parametrize("common_dates", [False, True])
+@pytest.mark.parametrize("dtype", [np.dtype("float16"), np.dtype("float16").newbyteorder("S")])
+def test_get_forward_fill_half_precision(common_dates, dtype):
+    """Preserve both byte orders even when common dates have removed every gap."""
+    index = pd.date_range("2024-01-01", periods=4, tz="UTC")
+    prices = {
+        "ABC": pd.Series([np.nan, 10, np.nan, 12], index=index, dtype=dtype),
+        "DEF": pd.Series([20, np.nan, 22, 23], index=index),
+    }
+    original = pd.DataFrame(prices).copy()
+
+    def provider(ticker, field):
+        return prices[ticker]
+
+    result = ffn.get("ABC,DEF", provider=provider, common_dates=common_dates, forward_fill=True)
+
+    expected = pd.DataFrame(
+        {"abc": pd.Series([np.nan, 10, 10, 12], index=index, dtype=dtype), "def": [20.0, 20.0, 22.0, 23.0]},
+        index=index,
+    )
+    pd.testing.assert_frame_equal(result, expected.iloc[-1:] if common_dates else expected, check_freq=False, check_exact=True)
+    result.iloc[-1, 0] = 0
+    pd.testing.assert_frame_equal(pd.DataFrame(prices), original)
+
+
+def test_get_forward_fill_preserves_duplicate_column_dtypes():
+    """An existing column and a new quote can share a label but have different precision."""
+    dates = pd.date_range("2024-01-01", periods=3, tz="UTC")
+    existing = pd.DataFrame({"ABC": [1, np.nan, 3]}, index=dates, dtype="float16")
+    original = existing.copy()
+    prices = pd.Series([1.000001, np.nan, 2], index=dates)
+
+    result = ffn.get("ABC", provider=lambda ticker, field: prices, existing=existing, common_dates=False, forward_fill=True, clean_tickers=False)
+
+    expected = pd.concat([pd.Series([1, 1, 3], index=dates, dtype="float16"), pd.Series([1.000001, 1.000001, 2], index=dates)], axis=1)
+    expected.columns = ["ABC", "ABC"]
+    pd.testing.assert_frame_equal(result, expected, check_exact=True)
+    pd.testing.assert_frame_equal(existing, original)
+
+
 @pytest.mark.parametrize(
     ("tickers", "existing"),
     [
