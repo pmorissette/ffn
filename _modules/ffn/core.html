@@ -455,6 +455,7 @@ window.runMermaid = runMermaid;</script>
 <span class="kn">import</span><span class="w"> </span><span class="nn">matplotlib</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">scipy.optimize</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">scipy.stats</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">sklearn.cluster</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">sklearn.covariance</span>
@@ -849,7 +850,7 @@ window.runMermaid = runMermaid;</script>
         <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">observed_prices</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">1</span><span class="p">:</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">start</span> <span class="o">=</span> <span class="n">observed_prices</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">end</span> <span class="o">=</span> <span class="n">observed_prices</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">total_return</span> <span class="o">=</span> <span class="n">observed_prices</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">/</span> <span class="n">observed_prices</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">-</span> <span class="mi">1</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">total_return</span> <span class="o">=</span> <span class="n">_endpoint_price_ratio</span><span class="p">(</span><span class="n">observed_prices</span><span class="p">,</span> <span class="n">observed_prices</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">observed_prices</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span> <span class="o">-</span> <span class="mi">1</span>
 
         <span class="c1"># save daily prices for future use</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">daily_prices</span> <span class="o">=</span> <span class="n">obj</span><span class="o">.</span><span class="n">resample</span><span class="p">(</span><span class="s2">"D"</span><span class="p">)</span><span class="o">.</span><span class="n">last</span><span class="p">()</span>
@@ -885,8 +886,8 @@ window.runMermaid = runMermaid;</script>
         <span class="bp">self</span><span class="o">.</span><span class="n">ytd</span> <span class="o">=</span> <span class="n">calc_ytd</span><span class="p">(</span><span class="n">dp</span><span class="p">,</span> <span class="n">yp</span><span class="o">.</span><span class="n">loc</span><span class="p">[:</span><span class="n">year_end</span><span class="p">])</span>
 
         <span class="c1"># stats using daily data</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">returns</span> <span class="o">=</span> <span class="n">dp</span><span class="o">.</span><span class="n">to_returns</span><span class="p">()</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">log_returns</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">returns</span><span class="p">)</span>
+        <span class="c1"># A small positive ratio can round to a total loss after subtracting one.</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">returns</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">log_returns</span> <span class="o">=</span> <span class="n">_adjacent_price_returns</span><span class="p">(</span><span class="n">dp</span><span class="p">,</span> <span class="n">log</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
         <span class="n">r</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">returns</span>
 
         <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">r</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">2</span><span class="p">:</span>
@@ -1862,7 +1863,11 @@ window.runMermaid = runMermaid;</script>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_adjacent_price_returns</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">log</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Use one set of price ratios for simple returns, log returns, or both when log is None."""</span>
+
     <span class="k">def</span><span class="w"> </span><span class="nf">finish</span><span class="p">(</span><span class="n">ratio</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">log</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">ratio</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">ratio</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">ratio</span><span class="p">)</span> <span class="k">if</span> <span class="n">log</span> <span class="k">else</span> <span class="n">ratio</span> <span class="o">-</span> <span class="mi">1</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">is_half</span><span class="p">(</span><span class="n">dtype</span><span class="p">):</span>
@@ -1910,7 +1915,7 @@ window.runMermaid = runMermaid;</script>
         <span class="c1"># pandas copy-on-write can replace a Series index during assignment.</span>
         <span class="n">data</span><span class="o">.</span><span class="n">index</span> <span class="o">=</span> <span class="n">index</span>
 
-    <span class="k">if</span> <span class="n">log</span><span class="p">:</span>
+    <span class="k">if</span> <span class="n">log</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">False</span><span class="p">:</span>
         <span class="c1"># A positive half-precision quotient may already have rounded to zero.</span>
         <span class="n">replace_half</span><span class="p">(</span><span class="n">ratio</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">float16</span><span class="p">(</span><span class="mi">1</span><span class="p">))</span>
     <span class="n">result</span> <span class="o">=</span> <span class="n">finish</span><span class="p">(</span><span class="n">ratio</span><span class="p">)</span>
@@ -1918,8 +1923,12 @@ window.runMermaid = runMermaid;</script>
     <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">divide</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">,</span> <span class="n">invalid</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
         <span class="n">quotient</span> <span class="o">=</span> <span class="n">values</span><span class="p">[</span><span class="mi">1</span><span class="p">:]</span> <span class="o">/</span> <span class="n">values</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
     <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">over</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
-        <span class="n">corrected</span> <span class="o">=</span> <span class="n">finish</span><span class="p">(</span><span class="n">quotient</span><span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="s2">"float16"</span><span class="p">)</span>
-    <span class="n">replace_half</span><span class="p">(</span><span class="n">result</span><span class="p">,</span> <span class="n">corrected</span><span class="p">)</span>
+        <span class="n">corrected</span> <span class="o">=</span> <span class="n">finish</span><span class="p">(</span><span class="n">quotient</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">log</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">for</span> <span class="n">output</span><span class="p">,</span> <span class="n">values</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">result</span><span class="p">,</span> <span class="n">corrected</span><span class="p">):</span>
+                <span class="n">replace_half</span><span class="p">(</span><span class="n">output</span><span class="p">,</span> <span class="n">values</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="s2">"float16"</span><span class="p">))</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">replace_half</span><span class="p">(</span><span class="n">result</span><span class="p">,</span> <span class="n">corrected</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="s2">"float16"</span><span class="p">))</span>
     <span class="k">return</span> <span class="n">result</span>
 
 
@@ -2709,8 +2718,13 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    Each Series or DataFrame column uses its first and last observed prices when</span>
 <span class="sd">    at least two observations are available.</span>
 
+<span class="sd">    An input with no rows returns a missing value for each price series.</span>
+
 <span class="sd">    last / first - 1</span>
 <span class="sd">    """</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">prices</span><span class="o">.</span><span class="n">index</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">)</span> <span class="k">else</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span> <span class="n">index</span><span class="o">=</span><span class="n">prices</span><span class="o">.</span><span class="n">columns</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+
     <span class="c1"># Keep vectorized endpoint arithmetic unless an endpoint is missing.</span>
     <span class="k">if</span> <span class="ow">not</span> <span class="n">prices</span><span class="o">.</span><span class="n">empty</span> <span class="ow">and</span> <span class="n">prices</span><span class="o">.</span><span class="n">iloc</span><span class="p">[[</span><span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">]]</span><span class="o">.</span><span class="n">isna</span><span class="p">()</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
         <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">):</span>
@@ -4421,6 +4435,12 @@ window.runMermaid = runMermaid;</script>
 
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_observed_values</span><span class="p">(</span><span class="n">column</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Return the non-missing values of a Series as a float64 array."""</span>
+    <span class="n">values</span> <span class="o">=</span> <span class="n">_to_float_array</span><span class="p">(</span><span class="n">column</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">values</span><span class="p">[</span><span class="o">~</span><span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">values</span><span class="p">)]</span>
+
+
 <span class="k">def</span><span class="w"> </span><span class="nf">_reduce_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">fn</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""</span>
 <span class="sd">    Apply ``fn`` to the non-missing float64 values of each return column.</span>
@@ -4432,17 +4452,9 @@ window.runMermaid = runMermaid;</script>
     <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">PandasObject</span><span class="p">):</span>
         <span class="n">returns</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span> <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">ndim</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">1</span> <span class="k">else</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
 
-    <span class="k">def</span><span class="w"> </span><span class="nf">reduce</span><span class="p">(</span><span class="n">column</span><span class="p">):</span>
-        <span class="k">if</span> <span class="n">column</span><span class="o">.</span><span class="n">dtype</span> <span class="o">==</span> <span class="nb">object</span><span class="p">:</span>
-            <span class="c1"># Older pandas casts object arrays before it replaces pd.NA.</span>
-            <span class="n">values</span> <span class="o">=</span> <span class="n">column</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">na_value</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span>
-        <span class="k">else</span><span class="p">:</span>
-            <span class="n">values</span> <span class="o">=</span> <span class="n">column</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">,</span> <span class="n">na_value</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span>
-        <span class="k">return</span> <span class="n">fn</span><span class="p">(</span><span class="n">values</span><span class="p">[</span><span class="o">~</span><span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">values</span><span class="p">)])</span>
-
     <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">):</span>
-        <span class="k">return</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">([</span><span class="n">reduce</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">iloc</span><span class="p">[:,</span> <span class="n">i</span><span class="p">])</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">])],</span> <span class="n">index</span><span class="o">=</span><span class="n">returns</span><span class="o">.</span><span class="n">columns</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
-    <span class="k">return</span> <span class="n">reduce</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">([</span><span class="n">fn</span><span class="p">(</span><span class="n">_observed_values</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">iloc</span><span class="p">[:,</span> <span class="n">i</span><span class="p">]))</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">])],</span> <span class="n">index</span><span class="o">=</span><span class="n">returns</span><span class="o">.</span><span class="n">columns</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">fn</span><span class="p">(</span><span class="n">_observed_values</span><span class="p">(</span><span class="n">returns</span><span class="p">))</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_return_quantiles</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">cutoffs</span><span class="p">):</span>
@@ -4656,6 +4668,145 @@ window.runMermaid = runMermaid;</script>
 
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_fit_gpd</span><span class="p">(</span><span class="n">excesses</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Fit a generalized Pareto distribution to positive excesses by maximum likelihood.</span>
+
+<span class="sd">    Returns the scale and the shape. For a fixed ratio of shape to scale the best</span>
+<span class="sd">    shape is known in closed form, which leaves a search in one variable</span>
+<span class="sd">    (Grimshaw, 1993, "Computing Maximum Likelihood Estimates for the Generalized</span>
+<span class="sd">    Pareto Distribution"). As there, the shape is kept at or above -1, because</span>
+<span class="sd">    the likelihood is unbounded below that.</span>
+<span class="sd">    """</span>
+    <span class="n">largest</span> <span class="o">=</span> <span class="n">excesses</span><span class="o">.</span><span class="n">max</span><span class="p">()</span>
+    <span class="n">x</span> <span class="o">=</span> <span class="n">excesses</span> <span class="o">/</span> <span class="n">largest</span>
+    <span class="n">n</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+    <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">divide</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+        <span class="n">log_x</span><span class="p">,</span> <span class="n">log_rest</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">x</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="o">-</span><span class="n">x</span><span class="p">)</span>
+
+    <span class="c1"># s = log(1 + shape / scale) for excesses scaled to a maximum of one, so</span>
+    <span class="c1"># every real s is a valid distribution and s = 0 is the exponential one.</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">shape_at</span><span class="p">(</span><span class="n">s</span><span class="p">):</span>
+        <span class="k">if</span> <span class="nb">abs</span><span class="p">(</span><span class="n">s</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">expm1</span><span class="p">(</span><span class="n">s</span><span class="p">)</span> <span class="o">*</span> <span class="n">x</span><span class="p">))</span>
+        <span class="c1"># The same logarithm, without rounding 1 - x + x * exp(s) to zero.</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">logaddexp</span><span class="p">(</span><span class="n">log_rest</span><span class="p">,</span> <span class="n">log_x</span> <span class="o">+</span> <span class="n">s</span><span class="p">))</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">scale_at</span><span class="p">(</span><span class="n">s</span><span class="p">):</span>
+        <span class="k">return</span> <span class="n">shape_at</span><span class="p">(</span><span class="n">s</span><span class="p">)</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">expm1</span><span class="p">(</span><span class="n">s</span><span class="p">)</span> <span class="k">if</span> <span class="n">s</span> <span class="k">else</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">loss</span><span class="p">(</span><span class="n">s</span><span class="p">):</span>
+        <span class="c1"># Mean negative log-likelihood, less one.</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">scale_at</span><span class="p">(</span><span class="n">s</span><span class="p">))</span> <span class="o">+</span> <span class="n">shape_at</span><span class="p">(</span><span class="n">s</span><span class="p">)</span>
+
+    <span class="n">lower</span> <span class="o">=</span> <span class="n">scipy</span><span class="o">.</span><span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span><span class="k">lambda</span> <span class="n">s</span><span class="p">:</span> <span class="n">shape_at</span><span class="p">(</span><span class="n">s</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="n">n</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span>
+    <span class="c1"># No stationary point lies above this ratio of shape to scale (Grimshaw).</span>
+    <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">over</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">,</span> <span class="n">divide</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+        <span class="n">upper</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="mi">2</span> <span class="o">*</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">-</span> <span class="n">x</span><span class="o">.</span><span class="n">min</span><span class="p">())</span> <span class="o">/</span> <span class="n">x</span><span class="o">.</span><span class="n">min</span><span class="p">()</span> <span class="o">**</span> <span class="mi">2</span><span class="p">),</span> <span class="mf">700.0</span><span class="p">)</span>
+
+    <span class="c1"># The likelihood can have more than one peak, so bracket the best one first.</span>
+    <span class="n">grid</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sinh</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">arcsinh</span><span class="p">(</span><span class="n">lower</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">arcsinh</span><span class="p">(</span><span class="n">upper</span><span class="p">),</span> <span class="mi">200</span><span class="p">))</span>
+    <span class="n">grid</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">grid</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="n">lower</span><span class="p">,</span> <span class="n">upper</span>
+    <span class="n">losses</span> <span class="o">=</span> <span class="p">[</span><span class="n">loss</span><span class="p">(</span><span class="n">s</span><span class="p">)</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">grid</span><span class="p">]</span>
+    <span class="n">best</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">argmin</span><span class="p">(</span><span class="n">losses</span><span class="p">))</span>
+    <span class="n">bounds</span> <span class="o">=</span> <span class="n">grid</span><span class="p">[</span><span class="nb">max</span><span class="p">(</span><span class="n">best</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">)],</span> <span class="n">grid</span><span class="p">[</span><span class="nb">min</span><span class="p">(</span><span class="n">best</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">grid</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)]</span>
+    <span class="n">s</span> <span class="o">=</span> <span class="n">grid</span><span class="p">[</span><span class="n">best</span><span class="p">]</span>
+    <span class="k">if</span> <span class="n">bounds</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">&lt;</span> <span class="n">bounds</span><span class="p">[</span><span class="mi">1</span><span class="p">]:</span>
+        <span class="n">fit</span> <span class="o">=</span> <span class="n">scipy</span><span class="o">.</span><span class="n">optimize</span><span class="o">.</span><span class="n">minimize_scalar</span><span class="p">(</span><span class="n">loss</span><span class="p">,</span> <span class="n">bounds</span><span class="o">=</span><span class="n">bounds</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"bounded"</span><span class="p">,</span> <span class="n">options</span><span class="o">=</span><span class="p">{</span><span class="s2">"xatol"</span><span class="p">:</span> <span class="mf">1e-10</span><span class="p">})</span>
+        <span class="k">if</span> <span class="n">fit</span><span class="o">.</span><span class="n">fun</span> <span class="o">&lt;</span> <span class="n">losses</span><span class="p">[</span><span class="n">best</span><span class="p">]:</span>
+            <span class="n">s</span> <span class="o">=</span> <span class="n">fit</span><span class="o">.</span><span class="n">x</span>
+    <span class="k">if</span> <span class="n">loss</span><span class="p">(</span><span class="n">s</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="c1"># At a shape of -1 the best fit is uniform up to the largest excess.</span>
+        <span class="k">return</span> <span class="n">largest</span><span class="p">,</span> <span class="o">-</span><span class="mf">1.0</span>
+    <span class="k">return</span> <span class="n">scale_at</span><span class="p">(</span><span class="n">s</span><span class="p">)</span> <span class="o">*</span> <span class="n">largest</span><span class="p">,</span> <span class="n">shape_at</span><span class="p">(</span><span class="n">s</span><span class="p">)</span>
+
+
+<div class="viewcode-block" id="calc_gpd_risk_estimates">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_gpd_risk_estimates">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_gpd_risk_estimates</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">cutoff</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">threshold</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Estimates value at risk and conditional value at risk from a `generalized Pareto distribution &lt;https://en.wikipedia.org/wiki/Generalized_Pareto_distribution&gt;`_ fitted to the worst returns.</span>
+
+<span class="sd">    :func:`calc_value_at_risk` and :func:`calc_conditional_value_at_risk` read</span>
+<span class="sd">    the tail off the observed returns, which leaves little to go on for a small</span>
+<span class="sd">    ``cutoff``. This is the peaks-over-threshold method of extreme value theory:</span>
+<span class="sd">    it fits a curve to all returns below ``threshold`` and reads both numbers</span>
+<span class="sd">    off the curve, also beyond the worst observed return. The formulas are (10)</span>
+<span class="sd">    and (12) of `Gilli and Kellezi (2006) &lt;https://doi.org/10.1007/s10614-006-9025-7&gt;`_.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * returns (Series, DataFrame, ndarray): Returns</span>
+<span class="sd">        * cutoff (float): Share of all periods in the tail to estimate, above</span>
+<span class="sd">            0 and below 1. Defaults to 0.01.</span>
+<span class="sd">        * threshold (float): Return below which the curve is fitted. Defaults</span>
+<span class="sd">            to the 10% quantile of each return series.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * Series, or a DataFrame with one column per return column for a</span>
+<span class="sd">            DataFrame or 2-d ndarray, with the rows</span>
+
+<span class="sd">            * threshold: the return below which the curve was fitted</span>
+<span class="sd">            * scale: scale of the fitted distribution, above 0</span>
+<span class="sd">            * shape: shape of the fitted distribution, at least -1. Higher</span>
+<span class="sd">              means heavier tails, and 0 is an exponential tail.</span>
+<span class="sd">            * value_at_risk: as a return, so a loss is negative</span>
+<span class="sd">            * conditional_value_at_risk: as a return, and ``-inf`` if the</span>
+<span class="sd">              shape is 1 or more, because such a tail has no finite mean</span>
+
+<span class="sd">    The fit is by maximum likelihood and depends on the threshold. It needs</span>
+<span class="sd">    some dozens of returns below it to be of use.</span>
+
+<span class="sd">    Missing returns are ignored. Everything but the threshold is NaN if fewer</span>
+<span class="sd">    than two different returns are below it, and both risk estimates are NaN if</span>
+<span class="sd">    a smaller share of the returns than ``cutoff`` is below it, because the</span>
+<span class="sd">    curve does not describe returns above the threshold. An empty series or one</span>
+<span class="sd">    with an infinite return gives NaN throughout.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="mi">0</span> <span class="o">&lt;</span> <span class="n">cutoff</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"cutoff must be above 0 and below 1"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">threshold</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">threshold</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"threshold must be finite"</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">estimate</span><span class="p">(</span><span class="n">values</span><span class="p">):</span>
+        <span class="n">result</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span> <span class="n">index</span><span class="o">=</span><span class="p">[</span><span class="s2">"threshold"</span><span class="p">,</span> <span class="s2">"scale"</span><span class="p">,</span> <span class="s2">"shape"</span><span class="p">,</span> <span class="s2">"value_at_risk"</span><span class="p">,</span> <span class="s2">"conditional_value_at_risk"</span><span class="p">])</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">values</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
+            <span class="k">return</span> <span class="n">result</span>
+        <span class="n">limit</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">quantile</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="mf">0.1</span><span class="p">)</span> <span class="k">if</span> <span class="n">threshold</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">threshold</span><span class="p">)</span>
+        <span class="n">result</span><span class="p">[</span><span class="s2">"threshold"</span><span class="p">]</span> <span class="o">=</span> <span class="n">limit</span>
+        <span class="n">excesses</span> <span class="o">=</span> <span class="n">limit</span> <span class="o">-</span> <span class="n">values</span><span class="p">[</span><span class="n">values</span> <span class="o">&lt;</span> <span class="n">limit</span><span class="p">]</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">unique</span><span class="p">(</span><span class="n">excesses</span><span class="p">))</span> <span class="o">&lt;</span> <span class="mi">2</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">result</span>
+        <span class="n">scale</span><span class="p">,</span> <span class="n">shape</span> <span class="o">=</span> <span class="n">_fit_gpd</span><span class="p">(</span><span class="n">excesses</span><span class="p">)</span>
+        <span class="n">result</span><span class="p">[</span><span class="s2">"scale"</span><span class="p">],</span> <span class="n">result</span><span class="p">[</span><span class="s2">"shape"</span><span class="p">]</span> <span class="o">=</span> <span class="n">scale</span><span class="p">,</span> <span class="n">shape</span>
+
+        <span class="n">share</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">excesses</span><span class="p">)</span> <span class="o">/</span> <span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">cutoff</span> <span class="o">&gt;</span> <span class="n">share</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">result</span>
+        <span class="n">depth</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">share</span><span class="p">)</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">cutoff</span><span class="p">)</span>
+        <span class="n">exponent</span> <span class="o">=</span> <span class="n">shape</span> <span class="o">*</span> <span class="n">depth</span>
+        <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">over</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+            <span class="k">if</span> <span class="n">exponent</span> <span class="o">&gt;</span> <span class="mi">700</span><span class="p">:</span>
+                <span class="c1"># Include the scale before exponentiating. Here exp(exponent) - 1 rounds to exp(exponent).</span>
+                <span class="n">beyond</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">exponent</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">scale</span><span class="p">)</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">shape</span><span class="p">))</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">beyond</span> <span class="o">=</span> <span class="n">scale</span> <span class="o">*</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">expm1</span><span class="p">(</span><span class="n">exponent</span><span class="p">)</span> <span class="o">/</span> <span class="n">shape</span> <span class="k">if</span> <span class="n">shape</span> <span class="k">else</span> <span class="n">depth</span><span class="p">)</span>
+        <span class="n">result</span><span class="p">[</span><span class="s2">"value_at_risk"</span><span class="p">]</span> <span class="o">=</span> <span class="n">limit</span> <span class="o">-</span> <span class="n">beyond</span>
+        <span class="n">result</span><span class="p">[</span><span class="s2">"conditional_value_at_risk"</span><span class="p">]</span> <span class="o">=</span> <span class="n">limit</span> <span class="o">-</span> <span class="p">(</span><span class="n">beyond</span> <span class="o">+</span> <span class="n">scale</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">shape</span><span class="p">)</span> <span class="k">if</span> <span class="n">shape</span> <span class="o">&lt;</span> <span class="mi">1</span> <span class="k">else</span> <span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">inf</span>
+        <span class="k">return</span> <span class="n">result</span>
+
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">PandasObject</span><span class="p">):</span>
+        <span class="n">returns</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span> <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">ndim</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">1</span> <span class="k">else</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">):</span>
+        <span class="n">columns</span> <span class="o">=</span> <span class="p">[</span><span class="n">estimate</span><span class="p">(</span><span class="n">_observed_values</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">iloc</span><span class="p">[:,</span> <span class="n">i</span><span class="p">]))</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">])]</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">columns</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">(</span><span class="n">index</span><span class="o">=</span><span class="n">estimate</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([]))</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="n">columns</span><span class="o">=</span><span class="n">returns</span><span class="o">.</span><span class="n">columns</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+        <span class="n">result</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">concat</span><span class="p">(</span><span class="n">columns</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="n">result</span><span class="o">.</span><span class="n">columns</span> <span class="o">=</span> <span class="n">returns</span><span class="o">.</span><span class="n">columns</span>
+        <span class="k">return</span> <span class="n">result</span>
+    <span class="k">return</span> <span class="n">estimate</span><span class="p">(</span><span class="n">_observed_values</span><span class="p">(</span><span class="n">returns</span><span class="p">))</span></div>
+
+
+
 <div class="viewcode-block" id="calc_stability">
 <a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_stability">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">calc_stability</span><span class="p">(</span><span class="n">returns</span><span class="p">):</span>
@@ -4720,6 +4871,14 @@ window.runMermaid = runMermaid;</script>
     <span class="k">return</span> <span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span>
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_to_float_array</span><span class="p">(</span><span class="n">series</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Return the values of a Series as float64, with NaN for missing ones."""</span>
+    <span class="k">if</span> <span class="n">series</span><span class="o">.</span><span class="n">dtype</span> <span class="o">==</span> <span class="nb">object</span><span class="p">:</span>
+        <span class="c1"># Older pandas casts object arrays before it replaces pd.NA.</span>
+        <span class="k">return</span> <span class="n">series</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">na_value</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">series</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">,</span> <span class="n">na_value</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span>
+
+
 <span class="k">def</span><span class="w"> </span><span class="nf">_reduce_with_benchmark</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">fn</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""</span>
 <span class="sd">    Apply ``fn`` to the paired float64 returns of each column and the benchmark.</span>
@@ -4731,16 +4890,10 @@ window.runMermaid = runMermaid;</script>
     <span class="k">if</span> <span class="ow">not</span> <span class="n">benchmark_returns</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">equals</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">index</span><span class="p">):</span>
         <span class="n">benchmark_returns</span> <span class="o">=</span> <span class="n">benchmark_returns</span><span class="o">.</span><span class="n">reindex</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">index</span><span class="p">)</span>
 
-    <span class="k">def</span><span class="w"> </span><span class="nf">to_float</span><span class="p">(</span><span class="n">column</span><span class="p">):</span>
-        <span class="k">if</span> <span class="n">column</span><span class="o">.</span><span class="n">dtype</span> <span class="o">==</span> <span class="nb">object</span><span class="p">:</span>
-            <span class="c1"># Older pandas casts object arrays before it replaces pd.NA.</span>
-            <span class="k">return</span> <span class="n">column</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">na_value</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span>
-        <span class="k">return</span> <span class="n">column</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">,</span> <span class="n">na_value</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span>
-
-    <span class="n">benchmark</span> <span class="o">=</span> <span class="n">to_float</span><span class="p">(</span><span class="n">benchmark_returns</span><span class="p">)</span>
+    <span class="n">benchmark</span> <span class="o">=</span> <span class="n">_to_float_array</span><span class="p">(</span><span class="n">benchmark_returns</span><span class="p">)</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">reduce</span><span class="p">(</span><span class="n">column</span><span class="p">):</span>
-        <span class="n">values</span> <span class="o">=</span> <span class="n">to_float</span><span class="p">(</span><span class="n">column</span><span class="p">)</span>
+        <span class="n">values</span> <span class="o">=</span> <span class="n">_to_float_array</span><span class="p">(</span><span class="n">column</span><span class="p">)</span>
         <span class="n">paired</span> <span class="o">=</span> <span class="o">~</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">values</span><span class="p">)</span> <span class="o">|</span> <span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">benchmark</span><span class="p">))</span>
         <span class="k">return</span> <span class="n">fn</span><span class="p">(</span><span class="n">values</span><span class="p">[</span><span class="n">paired</span><span class="p">],</span> <span class="n">benchmark</span><span class="p">[</span><span class="n">paired</span><span class="p">])</span>
 
@@ -4788,6 +4941,72 @@ window.runMermaid = runMermaid;</script>
     <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">):</span>
         <span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span> <span class="o">=</span> <span class="n">to_excess_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">rf</span><span class="p">),</span> <span class="n">to_excess_returns</span><span class="p">(</span><span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">rf</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">_reduce_with_benchmark</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">values</span><span class="p">,</span> <span class="n">market</span><span class="p">:</span> <span class="n">_regress_on_benchmark</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">market</span><span class="p">)[</span><span class="mi">1</span><span class="p">])</span></div>
+
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_calc_market_beta</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">rf</span><span class="p">,</span> <span class="n">in_market</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Calculate beta over the periods ``in_market`` selects from the benchmark's own returns."""</span>
+    <span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span> <span class="o">=</span> <span class="n">_as_benchmark_pair</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">)</span>
+    <span class="c1"># The rate changes the fit but not which periods count as up or down.</span>
+    <span class="n">benchmark_returns</span> <span class="o">=</span> <span class="n">benchmark_returns</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">in_market</span><span class="p">(</span><span class="n">_to_float_array</span><span class="p">(</span><span class="n">benchmark_returns</span><span class="p">)))</span>
+    <span class="k">return</span> <span class="n">calc_beta</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">rf</span><span class="o">=</span><span class="n">rf</span><span class="p">)</span>
+
+
+<div class="viewcode-block" id="calc_up_beta">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_up_beta">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_up_beta</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">rf</span><span class="o">=</span><span class="mf">0.0</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Calculates the upside beta of a return series to a benchmark.</span>
+
+<span class="sd">    This is :func:`calc_beta` over the periods in which the benchmark rose,</span>
+<span class="sd">    before any risk-free rate is subtracted. Together with</span>
+<span class="sd">    :func:`calc_down_beta` it shows whether the exposure to the benchmark</span>
+<span class="sd">    differs between rising and falling markets.</span>
+
+<span class="sd">    Returns are paired by index label, or by position if either input is an</span>
+<span class="sd">    array. Periods missing on either side are ignored. Fewer than two such</span>
+<span class="sd">    periods, an infinite return in one of them, or a benchmark that does not</span>
+<span class="sd">    vary over them give NaN.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * returns (Series, DataFrame, ndarray): Returns</span>
+<span class="sd">        * benchmark_returns (Series, 1-d ndarray): Benchmark returns</span>
+<span class="sd">        * rf (float, Series): `Risk-free rate &lt;https://www.investopedia.com/terms/r/risk-freerate.asp&gt;`_ expressed as a yearly (annualized) return or *return* series</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * float for a Series or 1-d ndarray, or a Series indexed by column</span>
+<span class="sd">            for a DataFrame or 2-d ndarray (even with a single column)</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="n">_calc_market_beta</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">rf</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">market</span><span class="p">:</span> <span class="n">market</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="calc_down_beta">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_down_beta">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_down_beta</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">rf</span><span class="o">=</span><span class="mf">0.0</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Calculates the `downside beta &lt;https://en.wikipedia.org/wiki/Downside_beta&gt;`_ of a return series to a benchmark.</span>
+
+<span class="sd">    This is :func:`calc_beta` over the periods in which the benchmark fell,</span>
+<span class="sd">    before any risk-free rate is subtracted. A value above the beta of the</span>
+<span class="sd">    whole sample means that the series follows the benchmark more closely in</span>
+<span class="sd">    falling markets.</span>
+
+<span class="sd">    Returns are paired by index label, or by position if either input is an</span>
+<span class="sd">    array. Periods missing on either side are ignored. Fewer than two such</span>
+<span class="sd">    periods, an infinite return in one of them, or a benchmark that does not</span>
+<span class="sd">    vary over them give NaN.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * returns (Series, DataFrame, ndarray): Returns</span>
+<span class="sd">        * benchmark_returns (Series, 1-d ndarray): Benchmark returns</span>
+<span class="sd">        * rf (float, Series): `Risk-free rate &lt;https://www.investopedia.com/terms/r/risk-freerate.asp&gt;`_ expressed as a yearly (annualized) return or *return* series</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * float for a Series or 1-d ndarray, or a Series indexed by column</span>
+<span class="sd">            for a DataFrame or 2-d ndarray (even with a single column)</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="n">_calc_market_beta</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">rf</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">market</span><span class="p">:</span> <span class="n">market</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">)</span></div>
 
 
 
@@ -4933,6 +5152,38 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">            for a DataFrame or 2-d ndarray (even with a single column)</span>
 <span class="sd">    """</span>
     <span class="k">return</span> <span class="n">_calc_capture</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">nperiods</span><span class="p">,</span> <span class="n">annualize</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">market</span><span class="p">:</span> <span class="n">market</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="calc_batting_average">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_batting_average">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_batting_average</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Calculates the `batting average &lt;https://www.investopedia.com/terms/b/batting-average.asp&gt;`_ of a return series.</span>
+
+<span class="sd">    This is the share of periods in which the series returned more than the</span>
+<span class="sd">    benchmark, from 0 to 1. A period with equal returns counts as not beaten.</span>
+
+<span class="sd">    Returns are paired by index label, or by position if either input is an</span>
+<span class="sd">    array. Periods missing on either side are ignored. No pairs or an infinite</span>
+<span class="sd">    return give NaN.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * returns (Series, DataFrame, ndarray): Returns</span>
+<span class="sd">        * benchmark_returns (Series, 1-d ndarray): Benchmark returns</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * float for a Series or 1-d ndarray, or a Series indexed by column</span>
+<span class="sd">            for a DataFrame or 2-d ndarray (even with a single column)</span>
+<span class="sd">    """</span>
+    <span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span> <span class="o">=</span> <span class="n">_as_benchmark_pair</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">batting_average</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">market</span><span class="p">):</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">values</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">market</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()):</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+        <span class="k">return</span> <span class="nb">float</span><span class="p">((</span><span class="n">values</span> <span class="o">&gt;</span> <span class="n">market</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">())</span>
+
+    <span class="k">return</span> <span class="n">_reduce_with_benchmark</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">batting_average</span><span class="p">)</span></div>
 
 
 
@@ -5320,9 +5571,12 @@ window.runMermaid = runMermaid;</script>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_information_ratio</span> <span class="o">=</span> <span class="n">calc_information_ratio</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_prob_mom</span> <span class="o">=</span> <span class="n">calc_prob_mom</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_beta</span> <span class="o">=</span> <span class="n">calc_beta</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_up_beta</span> <span class="o">=</span> <span class="n">calc_up_beta</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_down_beta</span> <span class="o">=</span> <span class="n">calc_down_beta</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_alpha</span> <span class="o">=</span> <span class="n">calc_alpha</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_up_capture</span> <span class="o">=</span> <span class="n">calc_up_capture</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_down_capture</span> <span class="o">=</span> <span class="n">calc_down_capture</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_batting_average</span> <span class="o">=</span> <span class="n">calc_batting_average</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_risk_return</span> <span class="o">=</span> <span class="n">calc_risk_return_ratio</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_risk_return_ratio</span> <span class="o">=</span> <span class="n">calc_risk_return_ratio</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_erc_weights</span> <span class="o">=</span> <span class="n">calc_erc_weights</span>
@@ -5354,6 +5608,7 @@ window.runMermaid = runMermaid;</script>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_downside_risk</span> <span class="o">=</span> <span class="n">calc_downside_risk</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_value_at_risk</span> <span class="o">=</span> <span class="n">calc_value_at_risk</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_conditional_value_at_risk</span> <span class="o">=</span> <span class="n">calc_conditional_value_at_risk</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_gpd_risk_estimates</span> <span class="o">=</span> <span class="n">calc_gpd_risk_estimates</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_stability</span> <span class="o">=</span> <span class="n">calc_stability</span></div>
 
 </pre></div>

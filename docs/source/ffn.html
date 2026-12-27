@@ -518,6 +518,35 @@ scalar risk-free rate still needs nperiods when annualize=False.</p></li>
 </dd></dl>
 
 <dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_batting_average">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_batting_average</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">benchmark_returns</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_batting_average"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_batting_average" title="Link to this definition">¶</a></dt>
+<dd><p>Calculates the <a class="reference external" href="https://www.investopedia.com/terms/b/batting-average.asp">batting average</a> of a return series.</p>
+<p>This is the share of periods in which the series returned more than the
+benchmark, from 0 to 1. A period with equal returns counts as not beaten.</p>
+<p>Returns are paired by index label, or by position if either input is an
+array. Periods missing on either side are ignored. No pairs or an infinite
+return give NaN.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>returns</strong> (<em>*</em>) – Returns</p></li>
+<li><p><strong>benchmark_returns</strong> (<em>*</em>) – Benchmark returns</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><dl class="simple">
+<dt>float for a Series or 1-d ndarray, or a Series indexed by column</dt><dd><p>for a DataFrame or 2-d ndarray (even with a single column)</p>
+</dd>
+</dl>
+</li>
+</ul>
+</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
 <dt class="sig sig-object py" id="ffn.core.calc_beta">
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_beta</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">benchmark_returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">rf</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.0</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_beta"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_beta" title="Link to this definition">¶</a></dt>
 <dd><p>Calculates the <a class="reference external" href="https://www.investopedia.com/terms/b/beta.asp">beta</a> of a return series to a benchmark.</p>
@@ -705,6 +734,40 @@ is greater than zero, or <code class="docutils literal notranslate"><span class=
 </dd></dl>
 
 <dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_down_beta">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_down_beta</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">benchmark_returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">rf</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.0</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_down_beta"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_down_beta" title="Link to this definition">¶</a></dt>
+<dd><p>Calculates the <a class="reference external" href="https://en.wikipedia.org/wiki/Downside_beta">downside beta</a> of a return series to a benchmark.</p>
+<p>This is <a class="reference internal" href="#ffn.core.calc_beta" title="ffn.core.calc_beta"><code class="xref py py-func docutils literal notranslate"><span class="pre">calc_beta()</span></code></a> over the periods in which the benchmark fell,
+before any risk-free rate is subtracted. A value above the beta of the
+whole sample means that the series follows the benchmark more closely in
+falling markets.</p>
+<p>Returns are paired by index label, or by position if either input is an
+array. Periods missing on either side are ignored. Fewer than two such
+periods, an infinite return in one of them, or a benchmark that does not
+vary over them give NaN.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>returns</strong> (<em>*</em>) – Returns</p></li>
+<li><p><strong>benchmark_returns</strong> (<em>*</em>) – Benchmark returns</p></li>
+<li><p><strong>rf</strong> (<em>*</em>) – <p><a class="reference external" href="https://www.investopedia.com/terms/r/risk-freerate.asp">Risk-free rate</a> expressed as a yearly (annualized) return or <em>return</em> series</p>
+</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><dl class="simple">
+<dt>float for a Series or 1-d ndarray, or a Series indexed by column</dt><dd><p>for a DataFrame or 2-d ndarray (even with a single column)</p>
+</dd>
+</dl>
+</li>
+</ul>
+</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
 <dt class="sig sig-object py" id="ffn.core.calc_down_capture">
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_down_capture</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">benchmark_returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">nperiods</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">annualize</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">True</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_down_capture"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_down_capture" title="Link to this definition">¶</a></dt>
 <dd><p>Calculates the downside capture ratio of a return series.</p>
@@ -869,6 +932,55 @@ for more clusters. Basically controls how similar
 <dd class="field-even"><p>dict of cluster name (a number) and list of securities in cluster</p>
 </dd>
 </dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_gpd_risk_estimates">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_gpd_risk_estimates</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">cutoff</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.01</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">threshold</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_gpd_risk_estimates"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_gpd_risk_estimates" title="Link to this definition">¶</a></dt>
+<dd><p>Estimates value at risk and conditional value at risk from a <a class="reference external" href="https://en.wikipedia.org/wiki/Generalized_Pareto_distribution">generalized Pareto distribution</a> fitted to the worst returns.</p>
+<p><a class="reference internal" href="#ffn.core.calc_value_at_risk" title="ffn.core.calc_value_at_risk"><code class="xref py py-func docutils literal notranslate"><span class="pre">calc_value_at_risk()</span></code></a> and <a class="reference internal" href="#ffn.core.calc_conditional_value_at_risk" title="ffn.core.calc_conditional_value_at_risk"><code class="xref py py-func docutils literal notranslate"><span class="pre">calc_conditional_value_at_risk()</span></code></a> read
+the tail off the observed returns, which leaves little to go on for a small
+<code class="docutils literal notranslate"><span class="pre">cutoff</span></code>. This is the peaks-over-threshold method of extreme value theory:
+it fits a curve to all returns below <code class="docutils literal notranslate"><span class="pre">threshold</span></code> and reads both numbers
+off the curve, also beyond the worst observed return. The formulas are (10)
+and (12) of <a class="reference external" href="https://doi.org/10.1007/s10614-006-9025-7">Gilli and Kellezi (2006)</a>.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>returns</strong> (<em>*</em>) – Returns</p></li>
+<li><p><strong>cutoff</strong> (<em>*</em>) – Share of all periods in the tail to estimate, above
+0 and below 1. Defaults to 0.01.</p></li>
+<li><p><strong>threshold</strong> (<em>*</em>) – Return below which the curve is fitted. Defaults
+to the 10% quantile of each return series.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><dl class="simple">
+<dt>Series, or a DataFrame with one column per return column for a</dt><dd><p>DataFrame or 2-d ndarray, with the rows</p>
+<ul>
+<li><p>threshold: the return below which the curve was fitted</p></li>
+<li><p>scale: scale of the fitted distribution, above 0</p></li>
+<li><p>shape: shape of the fitted distribution, at least -1. Higher
+means heavier tails, and 0 is an exponential tail.</p></li>
+<li><p>value_at_risk: as a return, so a loss is negative</p></li>
+<li><p>conditional_value_at_risk: as a return, and <code class="docutils literal notranslate"><span class="pre">-inf</span></code> if the
+shape is 1 or more, because such a tail has no finite mean</p></li>
+</ul>
+</dd>
+</dl>
+</li>
+</ul>
+</p>
+</dd>
+</dl>
+<p>The fit is by maximum likelihood and depends on the threshold. It needs
+some dozens of returns below it to be of use.</p>
+<p>Missing returns are ignored. Everything but the threshold is NaN if fewer
+than two different returns are below it, and both risk estimates are NaN if
+a smaller share of the returns than <code class="docutils literal notranslate"><span class="pre">cutoff</span></code> is below it, because the
+curve does not describe returns above the threshold. An empty series or one
+with an infinite return gives NaN throughout.</p>
 </dd></dl>
 
 <dl class="py function">
@@ -1220,7 +1332,42 @@ between opposite infinities also gives NaN.</p>
 <dd><p>Calculates the total return of given prices.</p>
 <p>Each Series or DataFrame column uses its first and last observed prices when
 at least two observations are available.</p>
+<p>An input with no rows returns a missing value for each price series.</p>
 <p>last / first - 1</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_up_beta">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_up_beta</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">benchmark_returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">rf</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.0</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_up_beta"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_up_beta" title="Link to this definition">¶</a></dt>
+<dd><p>Calculates the upside beta of a return series to a benchmark.</p>
+<p>This is <a class="reference internal" href="#ffn.core.calc_beta" title="ffn.core.calc_beta"><code class="xref py py-func docutils literal notranslate"><span class="pre">calc_beta()</span></code></a> over the periods in which the benchmark rose,
+before any risk-free rate is subtracted. Together with
+<a class="reference internal" href="#ffn.core.calc_down_beta" title="ffn.core.calc_down_beta"><code class="xref py py-func docutils literal notranslate"><span class="pre">calc_down_beta()</span></code></a> it shows whether the exposure to the benchmark
+differs between rising and falling markets.</p>
+<p>Returns are paired by index label, or by position if either input is an
+array. Periods missing on either side are ignored. Fewer than two such
+periods, an infinite return in one of them, or a benchmark that does not
+vary over them give NaN.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>returns</strong> (<em>*</em>) – Returns</p></li>
+<li><p><strong>benchmark_returns</strong> (<em>*</em>) – Benchmark returns</p></li>
+<li><p><strong>rf</strong> (<em>*</em>) – <p><a class="reference external" href="https://www.investopedia.com/terms/r/risk-freerate.asp">Risk-free rate</a> expressed as a yearly (annualized) return or <em>return</em> series</p>
+</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><dl class="simple">
+<dt>float for a Series or 1-d ndarray, or a Series indexed by column</dt><dd><p>for a DataFrame or 2-d ndarray (even with a single column)</p>
+</dd>
+</dl>
+</li>
+</ul>
+</p>
+</dd>
+</dl>
 </dd></dl>
 
 <dl class="py function">
