@@ -400,7 +400,7 @@ class PerformanceStats:
         if len(observed_prices) > 1:
             self.start = observed_prices.index[0]
             self.end = observed_prices.index[-1]
-            self.total_return = observed_prices.iloc[-1] / observed_prices.iloc[0] - 1
+            self.total_return = _endpoint_price_ratio(observed_prices, observed_prices.iloc[0], observed_prices.iloc[-1]) - 1
 
         # save daily prices for future use
         self.daily_prices = obj.resample("D").last()
