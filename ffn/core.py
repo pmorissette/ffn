@@ -4063,6 +4063,14 @@ def _as_benchmark_pair(returns, benchmark_returns):
     return returns, benchmark_returns
 
 
+def _to_float_array(series):
+    """Return the values of a Series as float64, with NaN for missing ones."""
+    if series.dtype == object:
+        # Older pandas casts object arrays before it replaces pd.NA.
+        return series.to_numpy(na_value=np.nan).astype(float)
+    return series.to_numpy(dtype=float, na_value=np.nan)
+
+
 def _reduce_with_benchmark(returns, benchmark_returns, fn):
     """
     Apply ``fn`` to the paired float64 returns of each column and the benchmark.
@@ -4074,16 +4082,10 @@ def _reduce_with_benchmark(returns, benchmark_returns, fn):
     if not benchmark_returns.index.equals(returns.index):
         benchmark_returns = benchmark_returns.reindex(returns.index)
 
-    def to_float(column):
-        if column.dtype == object:
-            # Older pandas casts object arrays before it replaces pd.NA.
-            return column.to_numpy(na_value=np.nan).astype(float)
-        return column.to_numpy(dtype=float, na_value=np.nan)
-
-    benchmark = to_float(benchmark_returns)
+    benchmark = _to_float_array(benchmark_returns)
 
     def reduce(column):
-        values = to_float(column)
+        values = _to_float_array(column)
         paired = ~(np.isnan(values) | np.isnan(benchmark))
         return fn(values[paired], benchmark[paired])
 
@@ -4129,6 +4131,66 @@ def calc_beta(returns, benchmark_returns, rf=0.0):
     if isinstance(rf, pd.Series):
         returns, benchmark_returns = to_excess_returns(returns, rf), to_excess_returns(benchmark_returns, rf)
     return _reduce_with_benchmark(returns, benchmark_returns, lambda values, market: _regress_on_benchmark(values, market)[1])
+
+
+def _calc_market_beta(returns, benchmark_returns, rf, in_market):
+    """Calculate beta over the periods ``in_market`` selects from the benchmark's own returns."""
+    returns, benchmark_returns = _as_benchmark_pair(returns, benchmark_returns)
+    # The rate changes the fit but not which periods count as up or down.
+    benchmark_returns = benchmark_returns.where(in_market(_to_float_array(benchmark_returns)))
+    return calc_beta(returns, benchmark_returns, rf=rf)
+
+
+def calc_up_beta(returns, benchmark_returns, rf=0.0):
+    """
+    Calculates the upside beta of a return series to a benchmark.
+
+    This is :func:`calc_beta` over the periods in which the benchmark rose,
+    before any risk-free rate is subtracted. Together with
+    :func:`calc_down_beta` it shows whether the exposure to the benchmark
+    differs between rising and falling markets.
+
+    Returns are paired by index label, or by position if either input is an
+    array. Periods missing on either side are ignored. Fewer than two such
+    periods, an infinite return in one of them, or a benchmark that does not
+    vary over them give NaN.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * benchmark_returns (Series, 1-d ndarray): Benchmark returns
+        * rf (float, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ expressed as a yearly (annualized) return or *return* series
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    return _calc_market_beta(returns, benchmark_returns, rf, lambda market: market > 0)
+
+
+def calc_down_beta(returns, benchmark_returns, rf=0.0):
+    """
+    Calculates the `downside beta <https://en.wikipedia.org/wiki/Downside_beta>`_ of a return series to a benchmark.
+
+    This is :func:`calc_beta` over the periods in which the benchmark fell,
+    before any risk-free rate is subtracted. A value above the beta of the
+    whole sample means that the series follows the benchmark more closely in
+    falling markets.
+
+    Returns are paired by index label, or by position if either input is an
+    array. Periods missing on either side are ignored. Fewer than two such
+    periods, an infinite return in one of them, or a benchmark that does not
+    vary over them give NaN.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * benchmark_returns (Series, 1-d ndarray): Benchmark returns
+        * rf (float, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ expressed as a yearly (annualized) return or *return* series
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    return _calc_market_beta(returns, benchmark_returns, rf, lambda market: market < 0)
 
 
 def calc_alpha(returns, benchmark_returns, rf=0.0, nperiods=None, annualize=True):
@@ -4265,6 +4327,35 @@ def calc_down_capture(returns, benchmark_returns, nperiods=None, annualize=True)
             for a DataFrame or 2-d ndarray (even with a single column)
     """
     return _calc_capture(returns, benchmark_returns, nperiods, annualize, lambda market: market < 0)
+
+
+def calc_batting_average(returns, benchmark_returns):
+    """
+    Calculates the `batting average <https://www.investopedia.com/terms/b/batting-average.asp>`_ of a return series.
+
+    This is the share of periods in which the series returned more than the
+    benchmark, from 0 to 1. A period with equal returns counts as not beaten.
+
+    Returns are paired by index label, or by position if either input is an
+    array. Periods missing on either side are ignored. No pairs or an infinite
+    return give NaN.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * benchmark_returns (Series, 1-d ndarray): Benchmark returns
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    returns, benchmark_returns = _as_benchmark_pair(returns, benchmark_returns)
+
+    def batting_average(values, market):
+        if not len(values) or not (np.isfinite(values).all() and np.isfinite(market).all()):
+            return np.nan
+        return float((values > market).mean())
+
+    return _reduce_with_benchmark(returns, benchmark_returns, batting_average)
 
 
 def calc_expected_max_sharpe(n_trials, sr_std):
@@ -4637,9 +4728,12 @@ def extend_pandas():
     PandasObject.calc_information_ratio = calc_information_ratio
     PandasObject.calc_prob_mom = calc_prob_mom
     PandasObject.calc_beta = calc_beta
+    PandasObject.calc_up_beta = calc_up_beta
+    PandasObject.calc_down_beta = calc_down_beta
     PandasObject.calc_alpha = calc_alpha
     PandasObject.calc_up_capture = calc_up_capture
     PandasObject.calc_down_capture = calc_down_capture
+    PandasObject.calc_batting_average = calc_batting_average
     PandasObject.calc_risk_return = calc_risk_return_ratio
     PandasObject.calc_risk_return_ratio = calc_risk_return_ratio
     PandasObject.calc_erc_weights = calc_erc_weights
