@@ -11,11 +11,12 @@ BENCHMARK = pd.Series([0.01, -0.01, 0.02, -0.02, 0.0])
 # Twice the benchmark plus 0.001 a period, so alpha and beta are exact.
 RETURNS = 2.0 * BENCHMARK + 0.001
 
-FUNCTIONS = ["calc_beta", "calc_alpha", "calc_up_capture", "calc_down_capture"]
+FUNCTIONS = ["calc_beta", "calc_up_beta", "calc_down_beta", "calc_alpha", "calc_up_capture", "calc_down_capture", "calc_batting_average"]
+ANNUALIZED = ["calc_alpha", "calc_up_capture", "calc_down_capture"]
 
 
 def _call(name, use_pandas, returns, market=BENCHMARK, **kwargs):
-    if name != "calc_beta":
+    if name in ANNUALIZED:
         kwargs.setdefault("annualize", False)
     if use_pandas:
         return getattr(returns, name)(market, **kwargs)
@@ -70,6 +71,55 @@ def test_risk_free_series_is_subtracted_by_date():
     assert RETURNS.calc_alpha(BENCHMARK, rf=rates, annualize=False) == pytest.approx(expected[1])
 
 
+def test_beta_in_rising_and_falling_markets(use_pandas):
+    # Three times the benchmark when it rises and half of it when it falls. The flat period counts for neither.
+    returns = pd.Series([0.03, -0.005, 0.06, -0.01, 0.5])
+
+    assert _call("calc_up_beta", use_pandas, returns) == pytest.approx(3.0)
+    assert _call("calc_down_beta", use_pandas, returns) == pytest.approx(0.5)
+
+
+def test_risk_free_rate_does_not_change_which_periods_rise():
+    # The rate exceeds every gain of the benchmark, whose excess returns are all negative.
+    rates = pd.Series([0.05, 0.02, 0.07, 0.03, 0.04])
+    excess, market = RETURNS - rates, BENCHMARK - rates
+
+    assert RETURNS.calc_up_beta(BENCHMARK, rf=rates) == pytest.approx(np.polyfit(market[[0, 2]], excess[[0, 2]], 1)[0])
+    assert RETURNS.calc_down_beta(BENCHMARK, rf=rates) == pytest.approx(np.polyfit(market[[1, 3]], excess[[1, 3]], 1)[0])
+
+
+@pytest.mark.parametrize("name, market", [("calc_up_beta", -BENCHMARK.abs()), ("calc_down_beta", BENCHMARK.abs())])
+def test_beta_without_a_rising_or_falling_benchmark(name, market):
+    assert np.isnan(_call(name, False, RETURNS, market))
+
+
+def test_infinite_benchmark_return_only_affects_its_own_side():
+    returns = pd.Series([*RETURNS, 0.01])
+    market = pd.Series([*BENCHMARK, np.inf])
+
+    assert np.isnan(returns.calc_up_beta(market))
+    assert returns.calc_down_beta(market) == pytest.approx(2.0)
+
+
+def test_batting_average_is_the_share_of_periods_ahead(use_pandas):
+    # Ahead twice, behind once, equal once.
+    returns = pd.Series([0.02, -0.02, 0.02, -0.01, np.nan])
+
+    assert _call("calc_batting_average", use_pandas, returns) == 0.5
+
+
+def test_batting_average_compares_returns_exactly():
+    # The difference of these two returns is too small to survive in float32.
+    market = pd.Series([0.01, 0.01])
+
+    assert pd.Series([np.nextafter(0.01, 1), np.nextafter(0.01, 0)]).calc_batting_average(market) == 0.5
+
+
+@pytest.mark.parametrize("returns, market", [([0.01, np.inf], [0.0, 0.0]), ([0.01, 0.0], [0.0, -np.inf])])
+def test_batting_average_of_infinite_returns_is_undefined(returns, market):
+    assert np.isnan(ffn.calc_batting_average(returns, market))
+
+
 def test_capture_compares_compound_returns(use_pandas):
     # The benchmark rises in the first and third periods and falls in the second and fourth.
     returns = pd.Series([0.02, -0.01, 0.03, 0.02, 0.5])
@@ -88,7 +138,7 @@ def test_capture_compares_compound_returns(use_pandas):
 
 @pytest.mark.parametrize("name", FUNCTIONS)
 def test_benchmark_against_itself(use_pandas, name):
-    expected = 0.0 if name == "calc_alpha" else 1.0
+    expected = 0.0 if name in ["calc_alpha", "calc_batting_average"] else 1.0
 
     assert _call(name, use_pandas, BENCHMARK) == pytest.approx(expected)
 
@@ -103,7 +153,7 @@ def test_capture_preserves_small_moves_and_long_sample_growth():
     assert ffn.calc_down_capture(np.full(10_000, -0.3), np.full(10_000, -0.2), annualize=False) == pytest.approx(1.5)
 
 
-@pytest.mark.parametrize("name", ["calc_alpha", "calc_up_capture", "calc_down_capture"])
+@pytest.mark.parametrize("name", ANNUALIZED)
 @pytest.mark.parametrize("nperiods", [0, -1, np.nan, np.inf])
 def test_benchmark_statistics_reject_invalid_annualization(name, nperiods):
     with pytest.raises(ValueError, match="nperiods"):
@@ -127,7 +177,7 @@ def test_alpha_and_beta_are_undefined(returns, market):
     assert np.isnan(ffn.calc_alpha(returns, market, annualize=False))
 
 
-@pytest.mark.parametrize("name", ["calc_alpha", "calc_up_capture", "calc_down_capture"])
+@pytest.mark.parametrize("name", ANNUALIZED)
 def test_annualizing_needs_a_frequency(name):
     with pytest.raises(ValueError, match="nperiods"):
         getattr(ffn, name)(RETURNS, BENCHMARK)
@@ -144,7 +194,7 @@ def test_returns_are_paired_by_label(use_pandas, name):
     # Different order, extra dates on both sides and a gap on each side.
     dates = pd.date_range("2020-01-01", periods=8)
     returns = pd.Series([0.02, -0.01, 0.03, 0.02, 0.5, np.nan, 0.1], index=dates[:7])
-    market = pd.Series([0.3, 0.2, 0.0, -0.02, 0.02, np.nan, 0.01], index=dates[[7, 5, 4, 3, 2, 1, 0]])
+    market = pd.Series([0.3, 0.2, -0.01, -0.02, 0.02, np.nan, 0.01], index=dates[[7, 5, 4, 3, 2, 1, 0]])
 
     expected = _call(name, False, returns.iloc[[0, 2, 3, 4]], market.iloc[[6, 4, 3, 2]])
 
@@ -221,6 +271,9 @@ def test_values_match_empyrical_reloaded():
     market = pd.Series(data["fixtures"]["gaussian_n500"]["returns"][:24], dtype=float)
 
     assert returns.calc_beta(market) == pytest.approx(0.9562018171420992)
+    assert returns.calc_up_beta(market) == pytest.approx(4.901212516547036)
+    assert returns.calc_down_beta(market) == pytest.approx(2.510269318273473)
+    assert returns.calc_batting_average(market) == pytest.approx(2 / 3)
     assert returns.calc_alpha(market, nperiods=12) == pytest.approx(0.1575082875145799)
     assert returns.calc_alpha(market, rf=0.03, nperiods=12) == pytest.approx(0.15602695184854087)
     assert returns.calc_up_capture(market, nperiods=12) == pytest.approx(1.727647276052826)
