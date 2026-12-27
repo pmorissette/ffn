@@ -2450,7 +2450,7 @@ def _erc_weights_slsqp(x0, cov, b, maximum_iterations, tolerance):
     normalizing the weights preserves these risk shares.
 
     Args:
-        * x0 (np.array): Starting asset weights.
+        * x0 (np.array or None): Starting asset weights, or None for inverse volatility.
         * cov (np.array): Covariance matrix.
         * b (np.array): Relative risk target weights.
         * maximum_iterations (int): Maximum iterations in iterative solutions.
@@ -2462,9 +2462,24 @@ def _erc_weights_slsqp(x0, cov, b, maximum_iterations, tolerance):
     Reference: F. Spinu, An Algorithm for Computing Risk Parity Weights (2013).
 
     """
-    vol = np.sqrt(np.diag(cov))
-    if not np.all(np.isfinite(vol) & (vol > 0)):
-        raise RuntimeError("Risk budgeting requires positive finite asset volatilities")
+    variances = np.diag(cov)
+    if not np.isfinite(cov).all() or (variances < 0).any():
+        raise RuntimeError("Risk budgeting requires finite covariances and nonnegative asset variances")
+    active = variances > 0
+    if not active.all():
+        if (b[~active] > 0).any() or (cov[~active] != 0).any():
+            raise RuntimeError("A zero-variance asset cannot carry a positive risk budget or nonzero covariance")
+        # Zero-variance positions do not affect risk shares. Keep a feasible starting allocation to them.
+        weights = np.zeros_like(variances)
+        if x0 is not None:
+            weights[~active] = np.maximum(x0[~active], 0.0)
+            if weights.sum() >= 1.0:
+                weights.fill(0.0)
+        start = x0[active] if x0 is not None else None
+        weights[active] = (1.0 - weights.sum()) * _erc_weights_slsqp(start, cov[np.ix_(active, active)], b[active], maximum_iterations, tolerance)
+        return weights
+
+    vol = np.sqrt(variances)
     corr = cov / np.outer(vol, vol)
     positive = b > 0
 
@@ -2477,7 +2492,7 @@ def _erc_weights_slsqp(x0, cov, b, maximum_iterations, tolerance):
         gradient[positive] -= b[positive] / x[positive]
         return value, gradient
 
-    start = x0 * vol
+    start = x0 * vol if x0 is not None else np.ones_like(vol)
     initial_variance = start @ corr @ start
     if initial_variance > 0:
         start /= np.sqrt(initial_variance)
@@ -2581,6 +2596,8 @@ def calc_erc_weights(
         * risk_parity_method (str): Risk parity estimation method:
           ``ccd`` (cyclical coordinate descent, default) or ``slsqp``
           (scipy's implementation of sequential least squares programming).
+          With SLSQP, zero-variance assets must have zero risk budgets. Their
+          allocation defaults to zero or follows a feasible starting allocation.
         * maximum_iterations (int): Maximum iterations in iterative solutions.
         * tolerance (float): Tolerance level in iterative solutions.
 
@@ -2628,10 +2645,10 @@ def calc_erc_weights(
         raise NotImplementedError("covar_method not implemented")
 
     # initial weights (default to inverse vol)
-    if initial_weights is None:
+    if initial_weights is None and risk_parity_method == "ccd":
         inv_vol = 1.0 / np.sqrt(np.diagonal(covar))
         initial_weights = inv_vol / inv_vol.sum()
-    else:
+    elif initial_weights is not None:
         initial_weights = np.asarray(initial_weights)
         initial_weights = initial_weights.astype(np.result_type(initial_weights.dtype, np.float64), copy=False)
 

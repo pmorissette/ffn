@@ -2073,6 +2073,16 @@ def test_calc_erc_weights_slsqp_zero_portfolio_risk():
         returns.calc_erc_weights(covar_method="standard", risk_parity_method="slsqp")
 
 
+@mark.parametrize("start, cash", [(None, 0.0), ([0.8, 0.2], 0.2)])
+def test_calc_erc_weights_slsqp_zero_variance_with_zero_budget(start, cash):
+    returns = pd.DataFrame({"asset": [1.0, -1.0], "cash": [0.0, 0.0]})
+    weights = returns.calc_erc_weights(initial_weights=start, risk_weights=[1, 0], covar_method="standard", risk_parity_method="slsqp")
+    pd.testing.assert_series_equal(weights, pd.Series([1 - cash, cash], index=returns.columns, name="erc"))
+
+    with raises(RuntimeError, match="zero-variance asset"):
+        returns.calc_erc_weights(covar_method="standard", risk_parity_method="slsqp")
+
+
 def test_calc_erc_weights_slsqp_checks_successful_result(monkeypatch):
     def false_success(*args, **kwargs):
         return type("Result", (), {"success": True, "x": np.array([0.75, 0.25])})()
