@@ -2445,13 +2445,12 @@ def _erc_weights_slsqp(x0, cov, b, maximum_iterations, tolerance):
     """
     Calculates long-only risk-budget weights with SLSQP.
 
-    The objective matches each asset's raw component contribution to its
-    requested share of portfolio variance. Both the target and covariance are
-    normalized so equivalent target proportions and return units produce the
-    same optimization problem.
+    Solve the convex risk-budgeting problem in volatility-scaled coordinates.
+    At the minimum, x * (corr @ x) = b. Dividing by asset volatilities and
+    normalizing the weights preserves these risk shares.
 
     Args:
-        * x0 (np.array): Starting asset weights.
+        * x0 (np.array or None): Starting asset weights, or None for inverse volatility.
         * cov (np.array): Covariance matrix.
         * b (np.array): Relative risk target weights.
         * maximum_iterations (int): Maximum iterations in iterative solutions.
@@ -2460,44 +2459,63 @@ def _erc_weights_slsqp(x0, cov, b, maximum_iterations, tolerance):
     Returns:
         np.array {weight}
 
-    You can read more about ERC at
-    http://thierry-roncalli.com/download/erc.pdf
+    Reference: F. Spinu, An Algorithm for Computing Risk Parity Weights (2013).
 
     """
-    covariance_scale = np.mean(np.diagonal(cov))
-    # Keep SLSQP's absolute tolerance independent of the units used for returns.
-    if np.isfinite(covariance_scale) and covariance_scale > 0:
-        cov = cov / covariance_scale
+    variances = np.diag(cov)
+    if not np.isfinite(cov).all() or (variances < 0).any():
+        raise RuntimeError("Risk budgeting requires finite covariances and nonnegative asset variances")
+    active = variances > 0
+    if not active.all():
+        if (b[~active] > 0).any() or (cov[~active] != 0).any():
+            raise RuntimeError("A zero-variance asset cannot carry a positive risk budget or nonzero covariance")
+        # Zero-variance positions do not affect risk shares. Keep a feasible starting allocation to them.
+        weights = np.zeros_like(variances)
+        if x0 is not None:
+            weights[~active] = np.maximum(x0[~active], 0.0)
+            if weights.sum() >= 1.0:
+                weights.fill(0.0)
+        start = x0[active] if x0 is not None else None
+        weights[active] = (1.0 - weights.sum()) * _erc_weights_slsqp(start, cov[np.ix_(active, active)], b[active], maximum_iterations, tolerance)
+        return weights
 
-    def fitness(weights, covar):
-        # Raw component contributions sum to portfolio variance.
-        trc = weights * np.matmul(covar, weights)
-        target_trc = b * trc.sum()
-        # Preserve the accepted absolute-deviation objective's numerical stability.
-        return np.sum(np.abs(trc - target_trc))
+    vol = np.sqrt(variances)
+    corr = cov / np.outer(vol, vol)
+    positive = b > 0
 
-    # nonnegative
-    bounds = [(0, None) for i in range(len(x0))]
-    # sum of weights must be equal to 1
-    constraints = {"type": "eq", "fun": lambda W: sum(W) - 1.0}
-    options = {"maxiter": maximum_iterations}
+    # At the solution x.T @ corr @ x = 1. Cauchy-Schwarz gives (corr @ x)[i] <= 1,
+    # so x[i] >= b[i]. Solve for x - b >= 0 to keep logs away from zero.
+    def fitness(slack):
+        x = b + slack
+        gradient = corr @ x
+        value = 0.5 * (x @ gradient) - b[positive] @ np.log(x[positive])
+        gradient[positive] -= b[positive] / x[positive]
+        return value, gradient
 
+    start = x0 * vol if x0 is not None else np.ones_like(vol)
+    initial_variance = start @ corr @ start
+    if initial_variance > 0:
+        start /= np.sqrt(initial_variance)
     optimized = minimize(
         fitness,
-        x0,
-        (cov),
+        np.maximum(start - b, 0.0),
         method="SLSQP",
-        constraints=constraints,
-        bounds=bounds,
-        options=options,
-        tol=tolerance,
+        jac=True,
+        bounds=[(0, None)] * len(b),
+        options={"maxiter": maximum_iterations},
+        # The objective changes quadratically near the minimum.
+        tol=max(tolerance**2, np.finfo(float).eps),
     )
-    # check if success
     if not optimized.success:
         raise RuntimeError(optimized.message)
 
-    # return weight vector
-    return optimized.x
+    weights = (optimized.x + b) / vol
+    weights /= weights.sum()
+    contributions = weights * (cov @ weights)
+    variance = contributions.sum()
+    if not (variance > 0 and np.allclose(contributions / variance, b, rtol=0, atol=np.sqrt(tolerance))):
+        raise RuntimeError("SLSQP failed to match the requested risk contributions")
+    return weights
 
 
 def _erc_weights_ccd(x0, cov, b, maximum_iterations, tolerance):
@@ -2578,6 +2596,8 @@ def calc_erc_weights(
         * risk_parity_method (str): Risk parity estimation method:
           ``ccd`` (cyclical coordinate descent, default) or ``slsqp``
           (scipy's implementation of sequential least squares programming).
+          With SLSQP, zero-variance assets must have zero risk budgets. Their
+          allocation defaults to zero or follows a feasible starting allocation.
         * maximum_iterations (int): Maximum iterations in iterative solutions.
         * tolerance (float): Tolerance level in iterative solutions.
 
@@ -2587,6 +2607,8 @@ def calc_erc_weights(
     Raises:
         * ValueError: If the standard covariance matrix is not positive semidefinite.
         * ValueError: If return columns are duplicated or risk targets are invalid.
+        * RuntimeError: If SLSQP fails to find a portfolio with positive variance
+          and risk shares within ``sqrt(tolerance)`` of the normalized targets.
 
     """
     n = len(returns.columns)
@@ -2623,10 +2645,10 @@ def calc_erc_weights(
         raise NotImplementedError("covar_method not implemented")
 
     # initial weights (default to inverse vol)
-    if initial_weights is None:
+    if initial_weights is None and risk_parity_method == "ccd":
         inv_vol = 1.0 / np.sqrt(np.diagonal(covar))
         initial_weights = inv_vol / inv_vol.sum()
-    else:
+    elif initial_weights is not None:
         initial_weights = np.asarray(initial_weights)
         initial_weights = initial_weights.astype(np.result_type(initial_weights.dtype, np.float64), copy=False)
 
