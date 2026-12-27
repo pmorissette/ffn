@@ -3,10 +3,22 @@ from __future__ import annotations
 import pickle
 import re
 from collections.abc import Sequence
+from copy import deepcopy
 
 import decorator
 import pandas as pd
 from packaging.version import Version
+
+
+def _copy_memoized_result(result):
+    if isinstance(result, (pd.Series, pd.DataFrame)):
+        result = result.copy(deep=True)
+        # pandas can still share axis data and nested attrs after a deep copy.
+        result.index = result.index.copy(deep=True)
+        if isinstance(result, pd.DataFrame):
+            result.columns = result.columns.copy(deep=True)
+        result.attrs = deepcopy(result.attrs)
+    return result
 
 
 def _memoize(func, *args, **kw):
@@ -25,20 +37,35 @@ def _memoize(func, *args, **kw):
     if not refresh and refresh_kw in kw and kw[refresh_kw]:
         refresh = True
 
-    key = pickle.dumps(args, 1) + pickle.dumps(kw, 1)
+    try:
+        key = pickle.dumps(args, 1) + pickle.dumps(kw, 1)
+    except (pickle.PicklingError, AttributeError, TypeError):
+        # Lambdas, local functions, and some callable state cannot form reusable
+        # pickle keys. Execute without caching rather than inventing a key that
+        # could alias a different provider or its captured state.
+        return func(*args, **kw)
 
     cache = func.mcache
     if not refresh and key in cache:
-        return cache[key]
-    else:
-        cache[key] = result = func(*args, **kw)
-        return result
+        return _copy_memoized_result(cache[key])
+
+    result = func(*args, **kw)
+    # Keep the cached pandas snapshot private from the caller receiving this result.
+    cache[key] = _copy_memoized_result(result)
+    return result
 
 
 def memoize(f, refresh_keyword="mrefresh"):
     """
     Memoize decorator. The refresh keyword is the keyword
     used to bypass the cache (in the function call).
+    If pickle rejects arguments with PicklingError, AttributeError, or TypeError,
+    the call runs without caching. Other serialization errors propagate.
+    Exceptions raised by the wrapped function are propagated unchanged.
+    Pandas Series and DataFrame results are copied at the cache boundary
+    so assignments through returned containers do not change cached data.
+    Axes and attrs are copied independently. As with pandas deep copies,
+    mutable Python objects stored in cells are not recursively copied.
     """
     f.mcache = {}
     f.mrefresh_keyword = refresh_keyword
@@ -117,39 +144,75 @@ def fmtn(number: float) -> str:
     return format(number, ".2f")
 
 
-def get_freq_name(period: str) -> str | None:
-    period = period.upper()
+def get_freq_name(period: str | pd.offsets.BaseOffset) -> str | None:
+    """Return a unit name or retain the alias for a positive nonunit frequency."""
+    if isinstance(period, pd.offsets.BaseOffset):
+        period = period.freqstr
+    match = re.fullmatch(r"(-?\d+)?([A-Za-z]+)(?:-([A-Za-z]+))?", period)
+    if match is None:
+        return None
+
+    multiplier, base, anchor = match.groups()
+    if anchor is not None:
+        base_upper = base.upper()
+        month_anchored = {"Q", "QE", "BQ", "BQE", "QS", "BQS", "Y", "YE", "A", "BA", "BY", "BYE", "AS", "YS", "BAS", "BYS"}
+        valid_anchors = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN") if base_upper == "W" else ()
+        if base_upper in month_anchored:
+            valid_anchors = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
+        if anchor.upper() not in valid_anchors:
+            return None
+
+    # These aliases are case sensitive in pandas: "ms" is milliseconds while
+    # "MS" is month start, so they take precedence over case-insensitive aliases.
+    case_sensitive = {
+        "min": "minutely",
+        "ms": "milliseconds",
+        "us": "microseconds",
+        "ns": "nanoseconds",
+    }
     periods = {
         "B": "business day",
         "C": "custom business day",
         "D": "daily",
         "W": "weekly",
         "M": "monthly",
+        "ME": "monthly",
         "BM": "business month end",
+        "BME": "business month end",
         "CBM": "custom business month end",
+        "CBME": "custom business month end",
         "MS": "month start",
         "BMS": "business month start",
         "CBMS": "custom business month start",
         "Q": "quarterly",
+        "QE": "quarterly",
         "BQ": "business quarter end",
+        "BQE": "business quarter end",
         "QS": "quarter start",
         "BQS": "business quarter start",
         "Y": "yearly",
+        "YE": "yearly",
         "A": "yearly",
         "BA": "business year end",
+        "BY": "business year end",
+        "BYE": "business year end",
         "AS": "year start",
+        "YS": "year start",
         "BAS": "business year start",
+        "BYS": "business year start",
         "H": "hourly",
         "T": "minutely",
         "S": "secondly",
-        "L": "milliseonds",
+        "L": "milliseconds",
         "U": "microseconds",
+        "N": "nanoseconds",
     }
 
-    if period in periods:
-        return periods[period]
-    else:
-        return None
+    name = case_sensitive.get(base, periods.get(base.upper()))
+    # Only distinguish integers above one; float avoids int's digit limit on padded aliases.
+    if name is not None and multiplier is not None and float(multiplier) > 1:
+        return period
+    return name
 
 
 def scale(val: float, src: Sequence[float], dst: Sequence[float]) -> float:

@@ -1,20 +1,73 @@
 from __future__ import annotations
 
+import inspect
 import warnings
 from collections.abc import Sequence
+from datetime import datetime
+from importlib import metadata
+from typing import Protocol
 
+import numpy as np
 import pandas as pd
-import yfinance
+from packaging.version import Version
+from pandas.api.types import is_bool_dtype, is_complex_dtype, is_numeric_dtype
 
 import ffn
 
 from . import utils
 
 
-@utils.memoize
+class DataProvider(Protocol):
+    """Callable accepting ticker/field keywords and returning one price Series.
+
+    Additional request options, including start/end, are passed unchanged.
+    The response must have a unique, increasing DatetimeIndex without NaT,
+    and real numeric values. Missing values and timezone-aware indexes are
+    supported. Providers own authentication, transport, and optional caching.
+    """
+
+    def __call__(self, *, ticker: str, field: str | None = None, **kwargs) -> pd.Series: ...
+
+
+def get_provider(name: str) -> DataProvider:
+    """Load one callable registered in the ``ffn.providers`` entry-point group.
+
+    Raises ValueError for unknown or duplicate names, and TypeError if the
+    selected entry point is not callable. Unselected providers are not loaded.
+    """
+    entries = metadata.entry_points()
+    if hasattr(entries, "select"):
+        matches = list(entries.select(group="ffn.providers", name=name))
+    else:  # Python 3.9's importlib.metadata returns a mapping.
+        matches = [entry for entry in entries.get("ffn.providers", ()) if entry.name == name]
+    if not matches:
+        raise ValueError(f"Unknown data provider {name!r}; install its package or pass a callable")
+    if len(matches) != 1:
+        raise ValueError(f"Multiple data providers registered as {name!r}")
+    provider = matches[0].load()
+    if not callable(provider):
+        raise TypeError(f"Data provider {name!r} must be callable")
+    return provider
+
+
+def _validate_response(series, ticker):
+    if not isinstance(series, pd.Series):
+        raise TypeError(f"Provider response for {ticker!r} must be a Series")
+    if not isinstance(series.index, pd.DatetimeIndex):
+        raise TypeError(f"Provider response for {ticker!r} must have a DatetimeIndex")
+    # A provider can refill its date buffer after pandas has cached index properties.
+    dates = series.index.asi8
+    if (dates == pd.NaT.value).any():
+        raise ValueError(f"Provider response for {ticker!r} must not contain NaT dates")
+    if (dates[1:] <= dates[:-1]).any():
+        raise ValueError(f"Provider response for {ticker!r} must have unique, increasing dates")
+    if not is_numeric_dtype(series.dtype) or is_bool_dtype(series.dtype) or is_complex_dtype(series.dtype):
+        raise TypeError(f"Provider response for {ticker!r} must contain real numeric values")
+
+
 def get(
     tickers: Sequence[str],
-    provider=None,
+    provider: DataProvider | str | None = None,
     common_dates=True,
     forward_fill=False,
     clean_tickers=True,
@@ -28,9 +81,10 @@ def get(
     Helper function for retrieving data as a DataFrame.
 
     Args:
-        * tickers (list, string, csv string): Tickers to download.
-        * provider (function): Provider to use for downloading data.
-            By default it will be ffn.DEFAULT_PROVIDER if not provided.
+        * tickers (list, tuple, string, csv string): Tickers to download.
+        * provider (callable, str): A DataProvider or an ``ffn.providers``
+            entry-point name. Defaults to ffn.data.DEFAULT_PROVIDER.
+            An unset default falls back to Yahoo with a deprecation warning.
         * common_dates (bool): Keep common dates only? Drop na's.
         * forward_fill (bool): forward fill values if missing. Only works
             if common_dates is False, since common_dates will remove
@@ -38,13 +92,18 @@ def get(
         * clean_tickers (bool): Should the tickers be 'cleaned' using
             ffn.utils.clean_tickers? Basically remove non-standard
             characters (^VIX -> vix) and standardize to lower case.
+            Raises ValueError if distinct columns would clean to the
+            same name; disable cleaning or provide column_names to
+            preserve their identities.
         * column_names (list): List of column names if clean_tickers
             is not satisfactory.
         * ticker_field_sep (char): separator used to determine the
             ticker and field. This is in case we want to specify
             particular, non-default fields. For example, we might
             want: AAPL:Low,AAPL:High,AAPL:Close. ':' is the separator.
-        * mrefresh (bool): Ignore memoization.
+        * mrefresh (bool): Request a refresh from providers that explicitly
+            declare an mrefresh keyword. Legacy providers without it are
+            called normally. This function does not cache requests or results.
         * existing (DataFrame): Existing DataFrame to append returns
             to - used when we download from multiple sources
         * kwargs: passed to provider
@@ -53,8 +112,27 @@ def get(
 
     if provider is None:
         provider = DEFAULT_PROVIDER
+    if provider is None:
+        warnings.warn(
+            "Implicit Yahoo data access is deprecated; pass provider='yahoo' or configure ffn.data.DEFAULT_PROVIDER",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        provider = "yahoo"
+    if isinstance(provider, str):
+        provider = get_provider(provider)
+    if not callable(provider):
+        raise TypeError("provider must be callable or a registered provider name")
 
-    tickers = utils.parse_arg(tickers)
+    if mrefresh:
+        try:
+            refresh_parameter = inspect.signature(provider).parameters.get("mrefresh")
+        except (TypeError, ValueError):
+            refresh_parameter = None
+        if refresh_parameter is not None and refresh_parameter.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY):
+            kwargs["mrefresh"] = True
+
+    tickers = list(utils.parse_arg(tickers))
 
     data = {}
     for ticker in tickers:
@@ -67,17 +145,11 @@ def get(
             t = bits[0]
             f = bits[1]
 
-        # call provider - check if supports memoization
-        if hasattr(provider, "mcache"):
-            data[ticker] = provider(ticker=t, field=f, mrefresh=mrefresh, **kwargs)
-        else:
-            data[ticker] = provider(ticker=t, field=f, **kwargs)
-
-        data[ticker] = data[ticker][~data[ticker].index.duplicated(keep="last")]
-        if isinstance(data[ticker], pd.DataFrame):
-            # newer yfinance returns as dataframe,
-            # convert to series
-            data[ticker] = data[ticker][data[ticker].columns[0]]
+        series = provider(ticker=t, field=f, **kwargs)
+        _validate_response(series, ticker)
+        # Snapshot before the next request can reuse the provider's buffers.
+        data[ticker] = series.copy(deep=True)
+        data[ticker].index = series.index.copy(deep=True)
 
     df = pd.DataFrame(data)
 
@@ -91,7 +163,14 @@ def get(
         df = df.dropna()
 
     if forward_fill:
-        df = df.fillna(method="ffill")
+        # pandas cannot fill float16 directly. Widen only those columns, by position
+        # because existing data and new quotes can share a label.
+        half_columns = {i: dtype for i, dtype in enumerate(df.dtypes) if isinstance(dtype, np.dtype) and dtype.type is np.float16}
+        for i in half_columns:
+            df.isetitem(i, df.iloc[:, i].astype("float32"))
+        df = df.ffill()
+        for i, dtype in half_columns.items():
+            df.isetitem(i, df.iloc[:, i].astype(dtype))
 
     if column_names:
         cnames = utils.parse_arg(column_names)
@@ -99,7 +178,10 @@ def get(
             raise ValueError("column_names must be of same length as tickers")
         df.columns = cnames
     elif clean_tickers:
-        df.columns = map(utils.clean_ticker, df.columns)
+        cleaned_columns = [utils.clean_ticker(column) for column in df.columns]
+        if len(set(cleaned_columns)) < len(set(df.columns)):
+            raise ValueError("cleaned ticker names are not unique; set clean_tickers=False or provide unique column_names")
+        df.columns = cleaned_columns
 
     return df
 
@@ -119,25 +201,54 @@ def web(ticker: str, field=None, start=None, end=None, mrefresh=False, source="y
 
 
 @utils.memoize
-def yf(ticker: str, field, start=None, end=None, mrefresh=False) -> pd.Series | pd.DataFrame:
-    if field is None:
-        field = "Adj Close"
+def yf(ticker: str, field=None, start=None, end=None, mrefresh=False) -> pd.Series | pd.DataFrame:
+    """Memoized Yahoo wrapper preserving legacy field selection and shapes."""
+    from .yahoo import _legacy_download
 
-    tmp = yfinance.download(ticker, auto_adjust=False, start=start, end=end)
+    return _legacy_download(ticker, field=field, start=start, end=end)
 
-    if tmp is None:
-        raise ValueError(f"failed to retrieve data for {ticker}:{field}")
 
-    if field:
-        return tmp[field]
-    else:
-        return tmp
+def _csv_datetime_index(index, dayfirst=False, date_format=None):
+    # Across a DST change, read_csv can leave strings or Python datetimes
+    # with different offsets. Never assume UTC for a naive timestamp.
+    if isinstance(index, pd.DatetimeIndex) or index.empty:
+        return index
+    if isinstance(date_format, dict):
+        date_format = date_format.get(index.name)
+    # Mixed parsing avoids format inference for each scalar and retains fractional seconds.
+    if dayfirst and date_format is None and Version(pd.__version__) >= Version("2.0"):
+        date_format = "mixed"
+    try:
+        timestamps = []
+        for value in index:
+            stamp = value
+            if isinstance(value, str):
+                stamp = pd.to_datetime(value, dayfirst=dayfirst, format=date_format) if dayfirst or date_format else pd.Timestamp(value)
+            if not isinstance(stamp, datetime) or stamp.utcoffset() is None:
+                return index
+            timestamps.append(stamp)
+        # Parse each string once so mixed formats and fractional seconds survive.
+        return pd.to_datetime(timestamps, utc=True).rename(index.name)
+    except (ValueError, TypeError, OverflowError):
+        return index
+
+
+def _csv_date_bound(value, index):
+    bound = pd.Timestamp(value)
+    if isinstance(index, pd.DatetimeIndex) and index.tz is not None and bound.tzinfo is None:
+        bound = bound.tz_localize(index.tz)
+    return bound
 
 
 @utils.memoize
-def csv(ticker: str, path="data.csv", field="", mrefresh=False, **kwargs) -> pd.Series:
+def csv(ticker: str, path="data.csv", field="", mrefresh=False, start=None, end=None, **kwargs) -> pd.Series:
     """
     Data provider wrapper around pandas' read_csv. Provides memoization.
+    The date window includes start and excludes end. Duplicate dates keep
+    the last observation, and the result is sorted by date. Naive bounds are
+    interpreted in the price index timezone when the index is timezone-aware.
+    Timestamps with mixed UTC offsets are indexed in UTC, since the CSV
+    records offsets but not the original timezone name.
     """
     # set defaults if not specified
     if "index_col" not in kwargs:
@@ -156,7 +267,16 @@ def csv(ticker: str, path="data.csv", field="", mrefresh=False, **kwargs) -> pd.
     if tf not in df:
         raise ValueError("Ticker(field) not present in csv file!")
 
-    return df[tf]
+    series = df[tf]
+    parse_dates = kwargs["parse_dates"]
+    if parse_dates is True or (isinstance(parse_dates, list) and (series.index.name in parse_dates or kwargs["index_col"] in parse_dates)):
+        series.index = _csv_datetime_index(series.index, dayfirst=kwargs.get("dayfirst", False), date_format=kwargs.get("date_format"))
+    series = series[~series.index.duplicated(keep="last")].sort_index()
+    if start is not None:
+        series = series.loc[series.index >= _csv_date_bound(start, series.index)]
+    if end is not None:
+        series = series.loc[series.index < _csv_date_bound(end, series.index)]
+    return series
 
 
-DEFAULT_PROVIDER = yf
+DEFAULT_PROVIDER: DataProvider | str | None = None

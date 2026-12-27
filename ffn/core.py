@@ -1,9 +1,17 @@
+import copy
+import itertools
+import os
 import random
 import warnings
+from collections import defaultdict as _defaultdict
+from datetime import timedelta
+from math import comb as _comb
+from zoneinfo import ZoneInfo
 
 import matplotlib
 import numpy as np
 import pandas as pd
+import scipy.optimize
 import scipy.stats
 import sklearn.cluster
 import sklearn.covariance
@@ -19,7 +27,6 @@ from tabulate import tabulate
 from . import utils
 from .utils import fmtn, fmtp, fmtpn, get_freq_name
 
-_PANDAS_TWO = Version(pd.__version__) >= Version("2")
 _PANDAS_TWO_TWO = Version(pd.__version__) >= Version("2.2")
 
 if _PANDAS_TWO_TWO:
@@ -31,6 +38,167 @@ else:
 
 # module level variable, can be different for non traditional markets (eg. crypto - 360)
 TRADING_DAYS_PER_YEAR = 252
+_FLOATING_SCALAR_TYPES = (float, np.floating)
+
+_STATISTICS = (
+    ("start", "Start", "dt"),
+    ("end", "End", "dt"),
+    ("rf", "Risk-free rate", "p"),
+    (None, None, None),
+    ("total_return", "Total Return", "p"),
+    ("cagr", "CAGR", "p"),
+    ("max_drawdown", "Max Drawdown", "p"),
+    ("calmar", "Calmar Ratio", "n"),
+    (None, None, None),
+    ("mtd", "MTD", "p"),
+    ("three_month", "3m", "p"),
+    ("six_month", "6m", "p"),
+    ("ytd", "YTD", "p"),
+    ("one_year", "1Y", "p"),
+    ("three_year", "3Y (ann.)", "p"),
+    ("five_year", "5Y (ann.)", "p"),
+    ("ten_year", "10Y (ann.)", "p"),
+    ("incep", "Since Incep. (ann.)", "p"),
+    (None, None, None),
+    ("daily_sharpe", "Daily Sharpe", "n"),
+    ("daily_sortino", "Daily Sortino", "n"),
+    ("daily_mean", "Daily Mean (ann.)", "p"),
+    ("daily_vol", "Daily Vol (ann.)", "p"),
+    ("daily_skew", "Daily Skew", "n"),
+    ("daily_kurt", "Daily Kurt", "n"),
+    ("best_day", "Best Day", "p"),
+    ("worst_day", "Worst Day", "p"),
+    (None, None, None),
+    ("monthly_sharpe", "Monthly Sharpe", "n"),
+    ("monthly_sortino", "Monthly Sortino", "n"),
+    ("monthly_mean", "Monthly Mean (ann.)", "p"),
+    ("monthly_vol", "Monthly Vol (ann.)", "p"),
+    ("monthly_skew", "Monthly Skew", "n"),
+    ("monthly_kurt", "Monthly Kurt", "n"),
+    ("best_month", "Best Month", "p"),
+    ("worst_month", "Worst Month", "p"),
+    (None, None, None),
+    ("yearly_sharpe", "Yearly Sharpe", "n"),
+    ("yearly_sortino", "Yearly Sortino", "n"),
+    ("yearly_mean", "Yearly Mean", "p"),
+    ("yearly_vol", "Yearly Vol", "p"),
+    ("yearly_skew", "Yearly Skew", "n"),
+    ("yearly_kurt", "Yearly Kurt", "n"),
+    ("best_year", "Best Year", "p"),
+    ("worst_year", "Worst Year", "p"),
+    (None, None, None),
+    ("avg_drawdown", "Avg. Drawdown", "p"),
+    ("avg_drawdown_days", "Avg. Drawdown Days", "n"),
+    ("avg_up_month", "Avg. Up Month", "p"),
+    ("avg_down_month", "Avg. Down Month", "p"),
+    ("win_year_perc", "Win Year %", "p"),
+    ("twelve_month_win_perc", "Win 12m %", "p"),
+)
+
+
+def _format_stat_value(value, fmt):
+    """Apply the shared format schema without normalizing raw values.
+
+    Risk-free suppression and row construction remain the report callers' policies.
+    """
+    if fmt is None:
+        return value
+    elif fmt == "p":
+        return fmtp(value)
+    elif fmt == "n":
+        return fmtn(value)
+    elif fmt == "dt":
+        return value.strftime("%Y-%m-%d")
+    else:
+        raise NotImplementedError(f"unsupported format {fmt}")
+
+
+def _quote_csv_field(text, sep):
+    """Quote text as needed, leaving field validation to the row join."""
+    if not isinstance(text, str):
+        return text
+
+    # CR and LF both delimit CSV records, even though this report joins rows with LF.
+    if (sep and sep in text) or any(char in text for char in '"\r\n'):
+        return '"' + text.replace('"', '""') + '"'
+    return text
+
+
+def _scalar_rate(rf):
+    """Store integer annual risk-free rates as floats so they are not read as prices."""
+    # Booleans and NumPy durations also subclass integers.
+    if isinstance(rf, (int, np.integer)) and not isinstance(rf, (bool, np.timedelta64)):
+        return float(rf)
+    return rf
+
+
+def _validate_prices_index(prices):
+    """Require datetime price indexes to be monotonic increasing."""
+    if isinstance(prices, (pd.Series, pd.DataFrame)) and isinstance(prices.index, pd.DatetimeIndex) and not prices.index.is_monotonic_increasing:
+        raise ValueError("prices index must be monotonic increasing")
+
+
+def _resolve_date_bound(bound, default, index, period_end=False):
+    """Parse a date-range bound and align it to any timezone on ``index``.
+
+    With ``period_end``, a string without a UTC offset resolves to the end of the period it
+    names, as in pandas string slicing: ``"2022"`` ends with 2022 and ``"2022-03-30"`` ends
+    with that day, including prices stamped later in the day.
+    """
+    if bound is None:
+        return default
+    resolved = pd.to_datetime(bound)
+    calendar_end = False
+    matched_period = False
+    if period_end and isinstance(bound, str) and isinstance(resolved, pd.Timestamp) and resolved.tzinfo is None:
+        try:
+            period = pd.Period(bound)
+            # Time-only strings use different default dates in the two parsers.
+            matched_period = period.start_time == resolved
+        except ValueError:
+            # Keep an instant such as "today", which names no period.
+            pass
+    if matched_period:
+        try:
+            resolved = period.end_time
+        except pd.errors.OutOfBoundsDatetime:
+            # A period with a representable start can run past the timestamp limit.
+            return default
+        calendar_end = isinstance(period.freq, pd.offsets.Day) or not isinstance(period.freq, pd.offsets.Tick)
+    index_tz = getattr(index, "tz", None)
+    if index_tz is not None and isinstance(resolved, pd.Timestamp):
+        if resolved.tzinfo is not None:
+            resolved = resolved.tz_convert(index_tz)
+        elif calendar_end:
+            # pandas 1.5 honors ambiguous and nonexistent only when ZoneInfo is passed by name.
+            zone = index_tz.key if isinstance(index_tz, ZoneInfo) and index_tz.key is not None else index_tz
+            resolved = resolved.tz_localize(zone, ambiguous=False, nonexistent="shift_backward").tz_convert(index_tz)
+        else:
+            resolved = resolved.tz_localize(index_tz)
+    if matched_period and getattr(index, "unit", None) == "ns" and resolved.unit == "us":
+        # pandas 3 reports calendar period ends at microsecond precision.
+        try:
+            resolved += pd.Timedelta(nanoseconds=999)
+        except pd.errors.OutOfBoundsDatetime:
+            if resolved > default:
+                return default
+    return resolved
+
+
+def _riskfree_interval_returns(rf_prices, dates, end):
+    """Risk-free price returns between consecutive observed daily asset ``dates``.
+
+    Risk-free prices use the asset's daily sampling (last value per calendar day) and are
+    read only at ``dates``; a missing endpoint leaves its interval NaN rather than filled.
+    """
+    if (getattr(rf_prices.index, "tz", None) is None) != (dates.tz is None):
+        raise TypeError("Cannot align tz-naive and tz-aware risk-free and asset prices")
+    if dates.tz is not None:
+        rf_prices = rf_prices.tz_convert(dates.tz)
+    # Daily labels are midnight, so use the raw asset timestamp to bound the final bin.
+    rf_prices = rf_prices[rf_prices.index <= end]
+    endpoint_prices = rf_prices.resample("D").last().reindex(dates)
+    return endpoint_prices / endpoint_prices.shift(1) - 1
 
 
 class PerformanceStats:
@@ -40,19 +208,40 @@ class PerformanceStats:
     to help with plotting and contains a large amount of descriptive
     statistics.
 
+    Statistics are calculated only at frequencies supported by the observed
+    prices. With weekly or monthly prices, daily statistics such as
+    ``daily_vol`` and ``daily_sharpe`` remain ``NaN``. Monthly and yearly
+    statistics, and full-period measures such as ``cagr``, can still be
+    calculated when sufficient observations are available.
+
     Args:
-        * prices (Series): A price series.
-        * rf (float, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ used in various calculation. Should be
-            expressed as a yearly (annualized) return if it is a float. Otherwise
+        * prices (Series): A price series. A DatetimeIndex must be monotonic increasing.
+            Unavailable outer observations are excluded from endpoint statistics when total
+            return is available.
+            MTD and YTD use the last observed daily price's month and year, even when later
+            dates contain only unavailable prices.
+        * rf (int, float, np.integer, np.floating, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ used in various calculation. Should be
+            expressed as a yearly (annualized) return if it is a scalar. Otherwise
             rf should be a *price* series — it is converted internally with
             to_returns(). Note this differs from calc_sharpe and
             calc_sortino_ratio, which take rf as a return series. Passing a
-            return series here silently behaves like rf=0.
+            return series here treats its values as price levels rather than
+            returns, so it does not generally behave like rf=0.
+            Risk-free prices are sampled in the asset's timezone, excluding observations
+            after the asset's last usable price. Daily statistics use the asset's observed daily
+            endpoints; an interval missing either risk-free price is excluded, not filled.
+            Monthly and yearly risk-free returns are aligned with the asset's calendar-period returns.
+        * annualization_factor (float, optional): Periods per year used to annualize
+            daily statistics. Overrides frequency inference; it does not resample prices
+            or enable daily statistics for weekly or monthly input.
+
+    Raises:
+        * ValueError: If the price series contains no usable value.
 
     Attributes:
-        * name (str): Name, derived from price series name
-        * return_table (DataFrame): A table of monthly returns with
-            YTD figures as well.
+        * name: Name, derived from price series name
+        * return_table (DataFrame): Monthly returns and price-based YTD returns.
+            Missing monthly returns within the reporting range are NaN.
         * lookback_returns (Series): Returns for different
             lookback periods (1m, 3m, 6m, ytd...)
         * stats (Series): A series that contains all the stats
@@ -61,13 +250,16 @@ class PerformanceStats:
     """
 
     def __init__(self, prices, rf=0.0, annualization_factor=None):
+        _validate_prices_index(prices)
         super().__init__()
         self.prices = prices
         self.name = self.prices.name
+        if self.prices.dropna().empty:
+            raise ValueError("Input prices must contain at least one usable value.")
         self._start = self.prices.index[0]
         self._end = self.prices.index[-1]
 
-        self.rf = rf
+        self.rf = _scalar_rate(rf)
         # None means "infer from data"; a numeric value means "user-provided"
         self._annualization_factor_override = annualization_factor
         self.annualization_factor = TRADING_DAYS_PER_YEAR if annualization_factor is None else annualization_factor
@@ -79,15 +271,20 @@ class PerformanceStats:
         Set annual risk-free rate property and calculate properly annualized
         monthly and daily rates. Then performance stats are recalculated.
         Affects only this instance of the PerformanceStats.
+        The selected date range is preserved; call ``set_date_range()`` to restore
+        the original range.
 
         Args:
-            * rf (float, Series): Annual `risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_,
+            * rf (int, float, np.integer, np.floating, Series): Annual `risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_,
                 or a risk-free *price* series (not returns)
         """
-        self.rf = rf
-
-        # Note, that we recalculate everything.
-        self._update(self.prices)
+        # Recalculate off-object so a rejected risk-free input cannot leave stale state.
+        updated = copy.copy(self)
+        updated.rf = _scalar_rate(rf)
+        updated._update(updated._current_prices)
+        # Commit removed fields as well as recalculated values after the staged update succeeds.
+        self.__dict__.clear()
+        self.__dict__.update(updated.__dict__)
 
     def _update(self, obj):
         # calc
@@ -131,9 +328,16 @@ class PerformanceStats:
         self.lookback_returns.name = self.name
 
         self.stats = self._create_stats_series()
+        # Retain raw selected prices: daily samples lose intraday endpoints and empty reporting bins.
+        # self.prices remains the original input for date-range resets.
+        self._current_prices = obj
 
     def _calculate(self, obj):
         # default values
+        # Infer each date range afresh: a range without an inferable frequency uses the
+        # default factor, not one inferred for a range selected earlier.
+        if self._annualization_factor_override is None:
+            self.annualization_factor = TRADING_DAYS_PER_YEAR
         self.daily_mean = np.nan
         self.daily_vol = np.nan
         self.daily_sharpe = np.nan
@@ -192,6 +396,13 @@ class PerformanceStats:
         self.start = obj.index[0]
         self.end = obj.index[-1]
 
+        # Keep full-period fields on observed raw prices; resampling can alter intraday endpoints.
+        observed_prices = obj.dropna()
+        if len(observed_prices) > 1:
+            self.start = observed_prices.index[0]
+            self.end = observed_prices.index[-1]
+            self.total_return = _endpoint_price_ratio(observed_prices, observed_prices.iloc[0], observed_prices.iloc[-1]) - 1
+
         # save daily prices for future use
         self.daily_prices = obj.resample("D").last()
         # resample('D') imputes na values for any day that didn't have a price
@@ -199,10 +410,14 @@ class PerformanceStats:
         #  price series didn't have any na values
         #  if months or years are missing then we will need .dropna() too
         self.daily_prices = self.daily_prices.dropna()
+        # Missing leading prices would become empty months and years before the first
+        # observation. Trim only that prefix: trailing bins stay for MTD/YTD.
+        first_valid = obj.first_valid_index()
+        periodic = obj.loc[first_valid:] if first_valid is not None else obj
         # M = month end frequency
-        self.monthly_prices = obj.resample(_MonthEnd).last()  # .dropna()
+        self.monthly_prices = periodic.resample(_MonthEnd).last()  # .dropna()
         # A == year end frequency
-        self.yearly_prices = obj.resample(_YearEnd).last()  # .dropna()
+        self.yearly_prices = periodic.resample(_YearEnd).last()  # .dropna()
 
         # let's save some typing
         dp = self.daily_prices
@@ -210,18 +425,31 @@ class PerformanceStats:
         yp = self.yearly_prices
 
         if len(dp) == 1:
+            # Match a fresh one-price instance rather than retain an earlier window's returns.
+            self.__dict__.pop("returns", None)
+            self.__dict__.pop("log_returns", None)
             return
 
-        self.mtd = calc_mtd(dp, mp)
-        self.ytd = calc_ytd(dp, yp)
+        # Keep empty reporting bins, but end current-period lookups at the last observed day.
+        month_end = dp.index[-1] + pd.offsets.MonthEnd(0)
+        year_end = dp.index[-1] + pd.offsets.YearEnd(0)
+        self.mtd = calc_mtd(dp, mp.loc[:month_end])
+        self.ytd = calc_ytd(dp, yp.loc[:year_end])
 
         # stats using daily data
-        self.returns = dp.to_returns()
-        self.log_returns = dp.to_log_returns()
+        # A small positive ratio can round to a total loss after subtracting one.
+        self.returns, self.log_returns = _adjacent_price_returns(dp, log=None)
         r = self.returns
 
         if len(r) < 2:
             return
+
+        # Gate each block on the typical spacing: one short gap, such as the row bt
+        # prepends a day before a weekly or monthly backtest, must not make it daily.
+        typical_period = r.index.to_series().diff().median()
+        # A short business-day series can have equal weekday and weekend gaps.
+        if typical_period >= pd.Timedelta("2 days") and infer_freq(r) == "B":
+            typical_period = pd.Timedelta("1 day")
 
         # Auto-infer annualization factor from data frequency when not explicitly provided
         if self._annualization_factor_override is None:
@@ -231,23 +459,21 @@ class PerformanceStats:
 
         # Will calculate daily figures only if the input data has at least daily frequency or higher (e.g hourly)
         # Rather < 2 days than <= 1 days in case of data taken at different hours of the days
-        if r.index.to_series().diff().min() < pd.Timedelta("2 days"):
+        if typical_period < pd.Timedelta("2 days"):
             self.daily_mean = r.mean() * self.annualization_factor
             self.daily_vol = r.std(ddof=1) * np.sqrt(self.annualization_factor)
 
-            if isinstance(self.rf, float):
-                self.daily_sharpe = r.calc_sharpe(rf=self.rf, nperiods=self.annualization_factor)
-                self.daily_sortino = calc_sortino_ratio(r, rf=self.rf, nperiods=self.annualization_factor)
-            # rf is a price series
+            if isinstance(self.rf, _FLOATING_SCALAR_TYPES):
+                rf = self.rf
+            # rf is a price series; measure it over the same observed asset intervals
             else:
-                _rf_daily_price_returns = self.rf.to_returns()
-                self.daily_sharpe = r.calc_sharpe(rf=_rf_daily_price_returns, nperiods=self.annualization_factor)
-                self.daily_sortino = calc_sortino_ratio(r, rf=_rf_daily_price_returns, nperiods=self.annualization_factor)
+                rf = _riskfree_interval_returns(self.rf, dp.index, self.end)
+            er = r.to_excess_returns(rf, nperiods=self.annualization_factor)
+            self.daily_sharpe = _calc_sharpe(er, nperiods=self.annualization_factor)
+            self.daily_sortino = _calc_sortino_ratio(er, nperiods=self.annualization_factor)
 
             self.best_day = r.max()
             self.worst_day = r.min()
-
-        self.total_return = obj.iloc[-1] / obj.iloc[0] - 1
 
         self.cagr = calc_cagr(dp)
         self.incep = self.cagr
@@ -262,10 +488,9 @@ class PerformanceStats:
         with np.errstate(invalid="ignore", divide="ignore"):
             self.calmar = np.divide(self.cagr, np.abs(self.max_drawdown))
 
-        if len(r) < 4:
-            return
-
-        if r.index.to_series().diff().min() <= pd.Timedelta("2 days"):
+        # Daily skew and kurtosis need four daily rows; shorter series still reach
+        # the monthly and yearly statistics, which apply their own length gates.
+        if typical_period < pd.Timedelta("2 days") and len(r) >= 4:
             self.daily_skew = r.skew()
 
             # if all zero/nan kurt fails division by zero
@@ -279,95 +504,89 @@ class PerformanceStats:
         if len(mr) < 2:
             return
 
+        # Use the same annual endpoints for the return table and yearly statistics.
+        yr = yp.to_returns()
+
+        # Calendar bins belong to the asset's timezone, not the RF series' storage timezone.
+        # Keep self.rf unchanged for callers and rebuilds; convert before selecting endpoints.
+        periodic_rf = self.rf
+        if not isinstance(periodic_rf, _FLOATING_SCALAR_TYPES) and mp.index.tz is not None and getattr(periodic_rf.index, "tz", None) is not None:
+            periodic_rf = periodic_rf.tz_convert(mp.index.tz)
+        if not isinstance(periodic_rf, _FLOATING_SCALAR_TYPES) and (mp.index.tz is None) == (getattr(periodic_rf.index, "tz", None) is None):
+            periodic_rf = periodic_rf[periodic_rf.index <= self.end]
         # Will calculate monthly figures only if the input data has at least monthly frequency or higher (e.g daily)
         # Rather < 32 days than <= 31 days in case of data taken at different hours of the days
-        if r.index.to_series().diff().min() < pd.Timedelta("32 days"):
+        if typical_period < pd.Timedelta("32 days"):
             self.monthly_mean = mr.mean() * 12
             self.monthly_vol = mr.std(ddof=1) * np.sqrt(12)
 
-            if isinstance(self.rf, float):
-                self.monthly_sharpe = mr.calc_sharpe(rf=self.rf, nperiods=12)
-                self.monthly_sortino = calc_sortino_ratio(mr, rf=self.rf, nperiods=12)
+            if isinstance(self.rf, _FLOATING_SCALAR_TYPES):
+                rf = self.rf
             # rf is a price series
             else:
-                _rf_monthly_price_returns = self.rf.resample(_MonthEnd).last().to_returns()
-                self.monthly_sharpe = mr.calc_sharpe(rf=_rf_monthly_price_returns, nperiods=12)
-                self.monthly_sortino = calc_sortino_ratio(mr, rf=_rf_monthly_price_returns, nperiods=12)
+                rf = periodic_rf.resample(_MonthEnd).last().to_returns()
+            er = mr.to_excess_returns(rf, nperiods=12)
+            self.monthly_sharpe = _calc_sharpe(er, nperiods=12)
+            self.monthly_sortino = _calc_sortino_ratio(er, nperiods=12)
             self.best_month = mr.max()
             self.worst_month = mr.min()
 
-            # -1 here to account for first return that will be nan
-            self.pos_month_perc = len(mr[mr > 0]) / float(len(mr) - 1)
-            self.avg_up_month = mr[mr > 0].mean()
+            up_months = mr[mr > 0]
+            # gaps in the data leave NaN returns, which are neither wins nor losses
+            month_count = mr.count()
+            if month_count > 0:
+                self.pos_month_perc = len(up_months) / float(month_count)
+            self.avg_up_month = up_months.mean()
             self.avg_down_month = mr[mr <= 0].mean()
 
-            # return_table
-            for idx in mr.index:
+            # Preserve NumPy scalar precision when populating the return table.
+            for idx, value in zip(mr.index, mr.array):
                 if idx.year not in self.return_table:
-                    self.return_table[idx.year] = {
-                        1: 0,
-                        2: 0,
-                        3: 0,
-                        4: 0,
-                        5: 0,
-                        6: 0,
-                        7: 0,
-                        8: 0,
-                        9: 0,
-                        10: 0,
-                        11: 0,
-                        12: 0,
-                    }
-                if not pd.isna(mr[idx]):
-                    self.return_table[idx.year][idx.month] = mr[idx]
+                    # Keep zero padding only for months outside the reporting range.
+                    self.return_table[idx.year] = dict.fromkeys(range(1, 13), 0)
+                self.return_table[idx.year][idx.month] = np.nan if pd.isna(value) else value
             # add first month
             fidx = mr.index[0]
             try:
                 self.return_table[fidx.year][fidx.month] = float(mp.iloc[0]) / dp.iloc[0] - 1
             except ZeroDivisionError:
                 self.return_table[fidx.year][fidx.month] = 0
-            # calculate the YTD values
-            for idx in self.return_table:
-                arr = np.array(list(self.return_table[idx].values()))
-                self.return_table[idx][13] = np.prod(arr + 1) - 1
 
-        if r.index.to_series().diff().min() < pd.Timedelta("93 days"):
-            if dp.index[0] > dp.index[-1] - pd.DateOffset(months=3):
-                return
+            # Compounding known months drops price changes across gaps. For the first
+            # year and years after an empty year, use calc_ytd's daily baseline.
+            for i, (idx, value) in enumerate(zip(yr.index, yr.array)):
+                if pd.isna(value) and pd.notna(yp.iloc[i]):
+                    value = calc_ytd(dp.loc[:idx], yp.iloc[: i + 1])
+                self.return_table[idx.year][13] = np.nan if pd.isna(value) else value
 
-            denom = dp[: dp.index[-1] - pd.DateOffset(months=3)]
+        # The 3m, 6m and monthly-moment gates guard only their own statistics; the
+        # yearly block that follows applies its own length gates.
+        if typical_period < pd.Timedelta("93 days"):
+            denom = _lookback_prices(dp, 3)
             if len(denom) > 0:
                 self.three_month = dp.iloc[-1] / denom.iloc[-1] - 1
 
-        if r.index.to_series().diff().min() < pd.Timedelta("32 days"):
-            if len(mr) < 4:
-                return
-
+        if typical_period < pd.Timedelta("32 days") and len(mr) >= 4:
             self.monthly_skew = mr.skew()
 
             # if all zero/nan kurt fails division by zero
             if len(mr[(~pd.isna(mr)) & (mr != 0)]) > 0:
                 self.monthly_kurt = mr.kurt()
 
-        if r.index.to_series().diff().min() < pd.Timedelta("185 days"):
-            if dp.index[0] > dp.index[-1] - pd.DateOffset(months=6):
-                return
-
-            denom = dp[: dp.index[-1] - pd.DateOffset(months=6)]
-
+        if typical_period < pd.Timedelta("185 days"):
+            denom = _lookback_prices(dp, 6)
             if len(denom) > 0:
                 self.six_month = dp.iloc[-1] / denom.iloc[-1] - 1
 
         # Will calculate yearly figures only if the input data has at least yearly frequency or higher (e.g monthly)
         # Rather < 367 days than <= 366 days in case of data taken at different hours of the days
-        if r.index.to_series().diff().min() < pd.Timedelta("367 days"):
-            self.yearly_returns = self.yearly_prices.to_returns()
-            yr = self.yearly_returns
+        if typical_period < pd.Timedelta("367 days"):
+            self.yearly_returns = yr
 
             if len(yr) < 2:
                 return
 
-            denom = dp[: dp.index[-1] - pd.DateOffset(years=1)]
+            denom = _lookback_prices(dp, 12)
 
             if len(denom) > 0:
                 self.one_year = dp.iloc[-1] / denom.iloc[-1] - 1
@@ -375,23 +594,22 @@ class PerformanceStats:
             self.yearly_mean = yr.mean()
             self.yearly_vol = yr.std(ddof=1)
 
-            # if type(self.rf) is float:
-            if isinstance(self.rf, float):
-                if self.yearly_vol > 0:
-                    self.yearly_sharpe = yr.calc_sharpe(rf=self.rf, nperiods=1)
-                self.yearly_sortino = calc_sortino_ratio(yr, rf=self.rf, nperiods=1)
+            if isinstance(self.rf, _FLOATING_SCALAR_TYPES):
+                rf = self.rf
             # rf is a price series
             else:
-                _rf_yearly_price_returns = self.rf.resample(_YearEnd).last().to_returns()
-                if self.yearly_vol > 0:
-                    self.yearly_sharpe = yr.calc_sharpe(rf=_rf_yearly_price_returns, nperiods=1)
-                self.yearly_sortino = calc_sortino_ratio(yr, rf=_rf_yearly_price_returns, nperiods=1)
+                rf = periodic_rf.resample(_YearEnd).last().to_returns()
+            er = yr.to_excess_returns(rf, nperiods=1)
+            # Raw asset returns can be constant while excess returns still vary.
+            self.yearly_sharpe = _calc_sharpe(er, nperiods=1)
+            self.yearly_sortino = _calc_sortino_ratio(er, nperiods=1)
 
             self.best_year = yr.max()
             self.worst_year = yr.min()
 
-            # -1 here to account for first return that will be nan
-            self.win_year_perc = len(yr[yr > 0]) / float(len(yr) - 1)
+            year_count = yr.count()
+            if year_count > 0:
+                self.win_year_perc = len(yr[yr > 0]) / float(year_count)
 
             # need enough monthly bins for at least one twelve-month window
             if mr.size > 12:
@@ -399,14 +617,15 @@ class PerformanceStats:
                 if len(twelve_month_returns) > 0:
                     self.twelve_month_win_perc = float((twelve_month_returns > 1).sum()) / len(twelve_month_returns)
 
-        if r.index.to_series().diff().min() < pd.Timedelta("1097 days"):
+        if typical_period < pd.Timedelta("1097 days"):
             if len(yr) < 3:
                 return
 
-            # annualize stat for over 1 year
-            self.three_year = calc_cagr(dp[dp.index[-1] - pd.DateOffset(years=3) :])
+            # annualize stat for over 1 year. len(yr) counts calendar-year bins, so
+            # also require a price on or before the start of the window.
+            self.three_year = _lookback_cagr(dp, 3, typical_period)
 
-        if r.index.to_series().diff().min() < pd.Timedelta("367 days"):
+        if typical_period < pd.Timedelta("367 days"):
             if len(yr) < 4:
                 return
 
@@ -416,90 +635,48 @@ class PerformanceStats:
             if len(yr[(~pd.isna(yr)) & (yr != 0)]) > 0:
                 self.yearly_kurt = yr.kurt()
 
-        if r.index.to_series().diff().min() < pd.Timedelta("1828 days"):
+        if typical_period < pd.Timedelta("1828 days"):
             if len(yr) < 5:
                 return
-            self.five_year = calc_cagr(dp[dp.index[-1] - pd.DateOffset(years=5) :])
+            self.five_year = _lookback_cagr(dp, 5, typical_period)
 
-        if r.index.to_series().diff().min() < pd.Timedelta("3654 days"):
+        if typical_period < pd.Timedelta("3654 days"):
             if len(yr) < 10:
                 return
-            self.ten_year = calc_cagr(dp[dp.index[-1] - pd.DateOffset(years=10) :])
+            self.ten_year = _lookback_cagr(dp, 10, typical_period)
 
         return
 
     def _stats(self):
-        stats = [
-            ("start", "Start", "dt"),
-            ("end", "End", "dt"),
-            ("rf", "Risk-free rate", "p"),
-            (None, None, None),
-            ("total_return", "Total Return", "p"),
-            ("cagr", "CAGR", "p"),
-            ("max_drawdown", "Max Drawdown", "p"),
-            ("calmar", "Calmar Ratio", "n"),
-            (None, None, None),
-            ("mtd", "MTD", "p"),
-            ("three_month", "3m", "p"),
-            ("six_month", "6m", "p"),
-            ("ytd", "YTD", "p"),
-            ("one_year", "1Y", "p"),
-            ("three_year", "3Y (ann.)", "p"),
-            ("five_year", "5Y (ann.)", "p"),
-            ("ten_year", "10Y (ann.)", "p"),
-            ("incep", "Since Incep. (ann.)", "p"),
-            (None, None, None),
-            ("daily_sharpe", "Daily Sharpe", "n"),
-            ("daily_sortino", "Daily Sortino", "n"),
-            ("daily_mean", "Daily Mean (ann.)", "p"),
-            ("daily_vol", "Daily Vol (ann.)", "p"),
-            ("daily_skew", "Daily Skew", "n"),
-            ("daily_kurt", "Daily Kurt", "n"),
-            ("best_day", "Best Day", "p"),
-            ("worst_day", "Worst Day", "p"),
-            (None, None, None),
-            ("monthly_sharpe", "Monthly Sharpe", "n"),
-            ("monthly_sortino", "Monthly Sortino", "n"),
-            ("monthly_mean", "Monthly Mean (ann.)", "p"),
-            ("monthly_vol", "Monthly Vol (ann.)", "p"),
-            ("monthly_skew", "Monthly Skew", "n"),
-            ("monthly_kurt", "Monthly Kurt", "n"),
-            ("best_month", "Best Month", "p"),
-            ("worst_month", "Worst Month", "p"),
-            (None, None, None),
-            ("yearly_sharpe", "Yearly Sharpe", "n"),
-            ("yearly_sortino", "Yearly Sortino", "n"),
-            ("yearly_mean", "Yearly Mean", "p"),
-            ("yearly_vol", "Yearly Vol", "p"),
-            ("yearly_skew", "Yearly Skew", "n"),
-            ("yearly_kurt", "Yearly Kurt", "n"),
-            ("best_year", "Best Year", "p"),
-            ("worst_year", "Worst Year", "p"),
-            (None, None, None),
-            ("avg_drawdown", "Avg. Drawdown", "p"),
-            ("avg_drawdown_days", "Avg. Drawdown Days", "n"),
-            ("avg_up_month", "Avg. Up Month", "p"),
-            ("avg_down_month", "Avg. Down Month", "p"),
-            ("win_year_perc", "Win Year %", "p"),
-            ("twelve_month_win_perc", "Win 12m %", "p"),
-        ]
-
-        return stats
+        return list(_STATISTICS)
 
     def set_date_range(self, start=None, end=None):
         """
         Update date range of stats, charts, etc. If None then
         the original date is used. So to reset to the original
         range, just call with no args.
+        A failed recalculation leaves the current statistics unchanged.
 
         Args:
             * start (date): start date
-            * end (end): end date
+            * end (date): end date. A string such as ``"2022"`` or ``"2022-03-30"``
+                includes the whole year or day it names, as pandas string slicing does.
+
+        Raises:
+            * ValueError: If the selected range has no usable price.
 
         """
-        start = self._start if start is None else pd.to_datetime(start)
-        end = self._end if end is None else pd.to_datetime(end)
-        self._update(self.prices.loc[start:end])
+        start = _resolve_date_bound(start, self._start, self.prices.index)
+        end = _resolve_date_bound(end, self._end, self.prices.index, period_end=True)
+        prices = self.prices.loc[start:end]
+        if prices.dropna().empty:
+            raise ValueError("The selected date range contains no usable data.")
+        # Recalculate off-object: a later failure must not mix new fields with old reports.
+        updated = copy.copy(self)
+        updated._update(prices)
+        # dict.update alone would retain return fields removed by the one-price calculation.
+        self.__dict__.clear()
+        self.__dict__.update(updated.__dict__)
 
     def display(self):
         """
@@ -507,7 +684,7 @@ class PerformanceStats:
         provided.
         """
         print(f"Stats for {self.name} from {self.start} - {self.end}")
-        if isinstance(self.rf, float):
+        if isinstance(self.rf, _FLOATING_SCALAR_TYPES):
             print(f"Annual risk-free rate considered: {fmtp(self.rf)}")
         print("Summary:")
         data = [
@@ -520,7 +697,7 @@ class PerformanceStats:
         ]
         print(tabulate(data, headers=["Total Return", "Sharpe", "CAGR", "Max Drawdown"]))
 
-        print("\nAnnualized Returns:")
+        print("\nLookback Returns:")
         data = [
             [
                 fmtp(self.mtd),
@@ -537,7 +714,7 @@ class PerformanceStats:
         print(
             tabulate(
                 data,
-                headers=["mtd", "3m", "6m", "ytd", "1y", "3y", "5y", "10y", "incep."],
+                headers=["mtd", "3m", "6m", "ytd", "1y", "3y (ann.)", "5y (ann.)", "10y (ann.)", "incep. (ann.)"],
             )
         )
 
@@ -550,13 +727,13 @@ class PerformanceStats:
                 fmtn(self.yearly_sharpe),
             ],
             [
-                "mean",
+                "mean (ann.)",
                 fmtp(self.daily_mean),
                 fmtp(self.monthly_mean),
                 fmtp(self.yearly_mean),
             ],
             [
-                "vol",
+                "vol (ann.)",
                 fmtp(self.daily_vol),
                 fmtp(self.monthly_vol),
                 fmtp(self.yearly_vol),
@@ -639,8 +816,8 @@ class PerformanceStats:
     def _get_default_plot_title(self, name, freq, kind):
         if freq is None:
             return f"{name} {kind}"
-        else:
-            return f"{name} {get_freq_name(freq)} {kind}"
+        frequency = get_freq_name(freq) or getattr(freq, "freqstr", freq)
+        return f"{name} {frequency} {kind}"
 
     def plot(self, freq=None, figsize=(15, 5), title=None, logy=False, **kwargs):
         """
@@ -679,7 +856,11 @@ class PerformanceStats:
 
         ser = self._get_series(freq).to_returns().dropna()
 
-        plt.figure(figsize=figsize)
+        if kwargs.get("ax") is None:
+            plt.figure(figsize=figsize)
+        elif kwargs.get("by") is None:
+            # Series.hist otherwise checks the supplied axes against pyplot's current figure.
+            kwargs.setdefault("figure", kwargs["ax"].get_figure())
 
         if Version(matplotlib.__version__) >= Version("2"):
             # normed deprecated
@@ -688,15 +869,18 @@ class PerformanceStats:
             ax = ser.hist(bins=bins, figsize=figsize, normed=True, **kwargs)
 
         ax.set_title(title)
-        plt.axvline(0, linewidth=4)
-        return ser.plot(kind="kde")
+        ax.axvline(0, linewidth=4)
+        # Use one KDE subplot so pandas leaves the histogram legend alone.
+        # None lets Matplotlib continue the axes' existing color cycle.
+        # Honor pandas' linked secondary axes without changing the usual KDE grid default.
+        return ser.plot(kind="kde", ax=ax, subplots=True, secondary_y=hasattr(ax, "left_ax"), grid=plt.rcParams["axes.grid"], color=_defaultdict(lambda: None))[0]
 
     def _get_series(self, freq):
         if freq is None:
             return self.daily_prices
 
         if freq == "y":
-            freq = "a"
+            freq = _YearEnd
         return self.daily_prices.asfreq(freq, "ffill")
 
     def _create_stats_series(self):
@@ -709,7 +893,7 @@ class PerformanceStats:
             k, n, _ = stat
 
             # blank row
-            if k is None or k == "rf" and not isinstance(self.rf, float):
+            if k is None or k == "rf" and not isinstance(self.rf, _FLOATING_SCALAR_TYPES):
                 continue
 
             if n in short_names:
@@ -723,6 +907,8 @@ class PerformanceStats:
     def to_csv(self, sep=",", path=None):
         """
         Returns a CSV string with appropriate formatting.
+        Strategy names, including numeric labels, are serialized as text.
+        Fields containing the separator, quotes or line breaks are CSV-quoted.
         If path is not None, the string will be saved to file
         at path.
 
@@ -734,40 +920,31 @@ class PerformanceStats:
         stats = self._stats()
 
         data = []
-        first_row = ["Stat", self.name]
-        data.append(sep.join(first_row))
+        first_row = ["Stat", str(self.name)]
+        data.append(sep.join(_quote_csv_field(field, sep) for field in first_row))
 
         for stat in stats:
             k, n, f = stat
 
             # blank row
             if k is None:
-                row = [""] * len(data[0])
+                row = [""] * len(first_row)
                 data.append(sep.join(row))
                 continue
-            elif k == "rf" and not isinstance(self.rf, float):
+            elif k == "rf" and not isinstance(self.rf, _FLOATING_SCALAR_TYPES):
                 continue
 
             row = [n]
             raw = getattr(self, k)
-            if f is None:
-                row.append(raw)
-            elif f == "p":
-                row.append(fmtp(raw))
-            elif f == "n":
-                row.append(fmtn(raw))
-            elif f == "dt":
-                row.append(raw.strftime("%Y-%m-%d"))
-            else:
-                raise NotImplementedError(f"unsupported format {f}")
+            row.append(_format_stat_value(raw, f))
 
-            data.append(sep.join(row))
+            data.append(sep.join(_quote_csv_field(field, sep) for field in row))
 
         res = "\n".join(data)
 
         if path is not None:
-            with open(path, "w") as fl:
-                fl.write(res)
+            with open(path, "w", newline="") as fl:
+                fl.write(os.linesep.join(data))
         else:
             return res
 
@@ -780,7 +957,8 @@ class GroupStats(dict):
 
     The order of the series passed in will be preserved.
     Individual PerformanceStats objects can be accessed via index
-    position or name via the [] accessor.
+    position or name via the [] accessor. An integer matching a stored
+    name is treated as a name; other integers use positional lookup.
 
     Each series' stats are computed from that series' own available
     observations, matching what PerformanceStats returns for the series
@@ -788,21 +966,33 @@ class GroupStats(dict):
     merged calendar, keeping only dates where every series has data.
 
     Args:
-        * prices (Series): Multiple price series to be compared.
+        * prices (Series): Multiple price series to be compared. Each DatetimeIndex must be
+            monotonic increasing.
         * annualization_factor (float): Annualization factor used for each series.
+
+    Raises:
+        * ValueError: If any price series contains no usable value.
 
     Attributes:
         * stats (DataFrame): Dataframe containing stats for each
             series provided.  Stats in rows, series in columns.
-        * lookback_returns (DataFrame): Returns for diffrent
+        * lookback_returns (DataFrame): Returns for different
             lookback periods (1m, 3m, 6m, ytd...)
             Period in rows, series in columns.
-        * prices (DataFrame): The merged and rebased prices.
+        * prices (DataFrame): The merged prices at their original levels,
+            keeping only dates where every series has data. These prices are
+            not rebased; :meth:`plot` rebases each series separately for display.
 
     """
 
     def __init__(self, *prices, annualization_factor=None):
+        # Validate before merge can normalize one input's row order.
+        for price in prices:
+            _validate_prices_index(price)
+
         self._annualization_factor_override = annualization_factor
+        # Preserve configuration when date-range updates rebuild the child statistics.
+        self._riskfree_rate = 0.0
         names = []
         for p in prices:
             if isinstance(p, pd.DataFrame):
@@ -817,14 +1007,10 @@ class GroupStats(dict):
         # store original prices with each series' own calendar, and the
         # merged intersection used for cross-sectional views
         self._prices_full = merge(*prices)
+        self._prices_full.columns = self._preserve_column_names(self._prices_full.columns, names)
         self._prices = self._prices_full.dropna()
 
-        # proper ordering
-        self._prices = self._prices[self._names]
-        self._prices_full = self._prices_full[self._names]
-
-        # check for duplicate columns
-        if len(self._prices.columns) != len(set(self._prices.columns)):
+        if not self._prices_full.columns.is_unique:
             raise ValueError(
                 "One or more data series provided",
                 "have same name! Please provide unique names",
@@ -837,12 +1023,24 @@ class GroupStats(dict):
         # calculate stats for entire series
         self._update(self._prices, self._prices_full)
 
+    @staticmethod
+    def _preserve_column_names(columns, names):
+        if columns.dtype.kind in "fc" and any(isinstance(name, (int, np.integer)) and int(name) != label for name, label in zip(names, columns.tolist())):
+            # Numeric indexes handle lookup and duplicates for NaN labels differently from object indexes.
+            has_numeric_nan = any(isinstance(name, (float, complex, np.floating, np.complexfloating)) and np.isnan(name) for name in names)
+            if not has_numeric_nan:
+                # NumPy comparisons can round the integer even on an object index.
+                names = [name.item() if isinstance(name, np.generic) and name.dtype.kind in "iufc" else name for name in names]
+                return pd.Index(names, dtype=object, name=columns.name)
+        if any(name is None for name in names):
+            # Pandas can convert None to NaN beside string or numeric names.
+            return pd.Index(names, dtype=object, name=columns.name)
+        return columns
+
     def __getitem__(self, key):
-        if isinstance(key, int):
-            # if type(key) == int:
-            return self[self._names[key]]
-        else:
-            return self.get(key)
+        if isinstance(key, (int, np.integer)) and not isinstance(key, np.timedelta64) and key not in self:
+            key = self._names[key]
+        return self.get(key)
 
     def _update(self, data, full_data=None):
         self._calculate(data, full_data)
@@ -854,81 +1052,38 @@ class GroupStats(dict):
         # missing in one series are not silently dropped from the others
         if full_data is None:
             full_data = data
-        for c in data.columns:
-            prc = full_data[c].dropna()
-            self[c] = PerformanceStats(prc, annualization_factor=self._annualization_factor_override)
+        # The merged frame keeps input order; key children by their original names.
+        for position, name in enumerate(self._names):
+            prc = full_data.iloc[:, position].dropna()
+            prc.name = name
+            self[name] = PerformanceStats(
+                prc,
+                rf=self._riskfree_rate,
+                annualization_factor=self._annualization_factor_override,
+            )
 
     def _stats(self):
-        stats = [
-            ("start", "Start", "dt"),
-            ("end", "End", "dt"),
-            ("rf", "Risk-free rate", "p"),
-            (None, None, None),
-            ("total_return", "Total Return", "p"),
+        stats = list(_STATISTICS)
+        stats[5:5] = [
             ("daily_sharpe", "Daily Sharpe", "n"),
             ("daily_sortino", "Daily Sortino", "n"),
-            ("cagr", "CAGR", "p"),
-            ("max_drawdown", "Max Drawdown", "p"),
-            ("calmar", "Calmar Ratio", "n"),
-            (None, None, None),
-            ("mtd", "MTD", "p"),
-            ("three_month", "3m", "p"),
-            ("six_month", "6m", "p"),
-            ("ytd", "YTD", "p"),
-            ("one_year", "1Y", "p"),
-            ("three_year", "3Y (ann.)", "p"),
-            ("five_year", "5Y (ann.)", "p"),
-            ("ten_year", "10Y (ann.)", "p"),
-            ("incep", "Since Incep. (ann.)", "p"),
-            (None, None, None),
-            ("daily_sharpe", "Daily Sharpe", "n"),
-            ("daily_sortino", "Daily Sortino", "n"),
-            ("daily_mean", "Daily Mean (ann.)", "p"),
-            ("daily_vol", "Daily Vol (ann.)", "p"),
-            ("daily_skew", "Daily Skew", "n"),
-            ("daily_kurt", "Daily Kurt", "n"),
-            ("best_day", "Best Day", "p"),
-            ("worst_day", "Worst Day", "p"),
-            (None, None, None),
-            ("monthly_sharpe", "Monthly Sharpe", "n"),
-            ("monthly_sortino", "Monthly Sortino", "n"),
-            ("monthly_mean", "Monthly Mean (ann.)", "p"),
-            ("monthly_vol", "Monthly Vol (ann.)", "p"),
-            ("monthly_skew", "Monthly Skew", "n"),
-            ("monthly_kurt", "Monthly Kurt", "n"),
-            ("best_month", "Best Month", "p"),
-            ("worst_month", "Worst Month", "p"),
-            (None, None, None),
-            ("yearly_sharpe", "Yearly Sharpe", "n"),
-            ("yearly_sortino", "Yearly Sortino", "n"),
-            ("yearly_mean", "Yearly Mean", "p"),
-            ("yearly_vol", "Yearly Vol", "p"),
-            ("yearly_skew", "Yearly Skew", "n"),
-            ("yearly_kurt", "Yearly Kurt", "n"),
-            ("best_year", "Best Year", "p"),
-            ("worst_year", "Worst Year", "p"),
-            (None, None, None),
-            ("avg_drawdown", "Avg. Drawdown", "p"),
-            ("avg_drawdown_days", "Avg. Drawdown Days", "n"),
-            ("avg_up_month", "Avg. Up Month", "p"),
-            ("avg_down_month", "Avg. Down Month", "p"),
-            ("win_year_perc", "Win Year %", "p"),
-            ("twelve_month_win_perc", "Win 12m %", "p"),
         ]
 
         return stats
 
     def _update_stats(self):
-        # lookback returns dataframe
-        self.lookback_returns = pd.DataFrame({x.lookback_returns.name: x.lookback_returns for x in self.values()})
-
-        self.stats = pd.DataFrame({x.name: x.stats for x in self.values()})
+        lookback = {x.lookback_returns.name: x.lookback_returns for x in self.values()}
+        stats = {x.name: x.stats for x in self.values()}
+        self.lookback_returns = pd.DataFrame(lookback)
+        self.stats = pd.DataFrame(stats)
+        self.lookback_returns.columns = self._preserve_column_names(self.lookback_returns.columns, self if None in self else lookback)
+        self.stats.columns = self._preserve_column_names(self.stats.columns, self if None in self else stats)
 
     def _get_default_plot_title(self, freq, kind):
         if freq is None:
             return kind
-        else:
-            return f"{get_freq_name(freq)} {kind}"
+        frequency = get_freq_name(freq) or getattr(freq, "freqstr", freq)
+        return f"{frequency} {kind}"
 
     def set_riskfree_rate(self, rf):
         """
@@ -938,29 +1093,51 @@ class GroupStats(dict):
         this GroupStats object.
 
         Args:
-            * rf (float, Series): Annual risk-free rate or risk-free rate *price*
+            * rf (int, float, np.integer, np.floating, Series): Annual risk-free rate or risk-free rate *price*
                 series (not returns)
         """
 
+        # Stage every child before committing so one failure cannot split group state.
+        updated = copy.copy(self)
         for key in self._names:
-            self[key].set_riskfree_rate(rf)
+            updated[key] = copy.copy(self[key])
+            updated[key].set_riskfree_rate(rf)
+        updated._update_stats()
+        updated._riskfree_rate = rf
 
-        # calculate stats for entire series
-        self._update_stats()
+        for key in self._names:
+            # Keep each existing child, including omissions from its successful staged update.
+            self[key].__dict__.clear()
+            self[key].__dict__.update(updated[key].__dict__)
+        self.__dict__.update(updated.__dict__)
 
     def set_date_range(self, start=None, end=None):
         """
         Update date range of stats, charts, etc. If None then
         the original date range is used. So to reset to the original
         range, just call with no args.
+        A failed recalculation preserves the group and its existing children.
 
         Args:
             * start (date): start date
-            * end (end): end date
+            * end (date): end date. A string such as ``"2022"`` or ``"2022-03-30"``
+                includes the whole year or day it names, as pandas string slicing does.
+
+        Raises:
+            * ValueError: If any series has no usable price in the selected range.
         """
-        start = self._start if start is None else pd.to_datetime(start)
-        end = self._end if end is None else pd.to_datetime(end)
-        self._update(self._prices.loc[start:end], self._prices_full.loc[start:end])
+        start = _resolve_date_bound(start, self._start, self._prices_full.index)
+        end = _resolve_date_bound(end, self._end, self._prices_full.index, period_end=True)
+        prices = self._prices.loc[start:end]
+        full_prices = self._prices_full.loc[start:end]
+        # The shared calendar may be empty while every series still has usable data.
+        if full_prices.count().eq(0).any():
+            raise ValueError("The selected date range contains no usable data for one or more series.")
+        # Build every child and report before replacing any part of the current group.
+        updated = copy.copy(self)
+        updated._update(prices, full_prices)
+        self.update(updated)
+        self.__dict__.update(updated.__dict__)
 
     def display(self):
         """
@@ -986,18 +1163,10 @@ class GroupStats(dict):
                 raw = getattr(self[key], k)
 
                 # if rf is a series print nan
-                if k == "rf" and not isinstance(raw, float):
+                if k == "rf" and not isinstance(raw, _FLOATING_SCALAR_TYPES):
                     row.append(np.nan)
-                elif f is None:
-                    row.append(raw)
-                elif f == "p":
-                    row.append(fmtp(raw))
-                elif f == "n":
-                    row.append(fmtn(raw))
-                elif f == "dt":
-                    row.append(raw.strftime("%Y-%m-%d"))
                 else:
-                    raise NotImplementedError(f"unsupported format {f}")
+                    row.append(_format_stat_value(raw, f))
             data.append(row)
 
         print(tabulate(data, headers="firstrow"))
@@ -1043,13 +1212,14 @@ class GroupStats(dict):
         if title is None:
             title = self._get_default_plot_title(freq, "Return Scatter Matrix")
 
-        plt.figure()
+        if kwargs.get("ax") is None:
+            plt.figure()
         ser = self._get_series(freq).to_returns().dropna()
         if hasattr(pd, "scatter_matrix"):
-            pd.scatter_matrix(ser, figsize=figsize, **kwargs)
+            axes = pd.scatter_matrix(ser, figsize=figsize, **kwargs)
         else:
-            pd.plotting.scatter_matrix(ser, figsize=figsize, **kwargs)
-        return plt.suptitle(title)
+            axes = pd.plotting.scatter_matrix(ser, figsize=figsize, **kwargs)
+        return axes.flat[0].get_figure().suptitle(title)
 
     def plot_histograms(self, freq=None, title=None, figsize=(10, 10), **kwargs):
         """
@@ -1066,10 +1236,12 @@ class GroupStats(dict):
         if title is None:
             title = self._get_default_plot_title(freq, "Return Histogram Matrix")
 
-        plt.figure()
+        if kwargs.get("ax") is None:
+            plt.figure()
         ser = self._get_series(freq).to_returns().dropna()
-        ser.hist(figsize=figsize, **kwargs)
-        return plt.suptitle(title)
+        axes = ser.hist(figsize=figsize, **kwargs)
+        # Grouped histograms return a single Axes when only one group remains.
+        return np.asarray(axes).flat[0].get_figure().suptitle(title)
 
     def plot_correlation(self, freq=None, title=None, figsize=(12, 6), **kwargs):
         """
@@ -1093,12 +1265,29 @@ class GroupStats(dict):
             return self.prices
 
         if freq == "y":
-            freq = "a"
-        return self.prices.asfreq(freq, "ffill")
+            freq = _YearEnd
+        prices = self.prices
+        # asfreq anchors period ends at the first timestamp's clock time, so a later close on
+        # a period's last day (intraday bars, UTC closes moving with daylight saving) would be
+        # skipped. For whole-day periods, sample each day's last price first, as PerformanceStats
+        # does. Fixed intervals and intraday offsets keep pandas' alignment.
+        if len(prices) and not isinstance(freq, (timedelta, np.timedelta64)):
+            freq = pd.tseries.frequencies.to_offset(freq)
+            clock_fields = {"hour", "hours", "minute", "minutes", "second", "seconds", "milliseconds", "microsecond", "microseconds", "nanosecond", "nanoseconds"}
+            uses_clock = isinstance(freq, pd.offsets.BusinessHour) or (type(freq) is pd.DateOffset and not clock_fields.isdisjoint(freq.kwds))
+            if not uses_clock and (isinstance(freq, pd.offsets.Day) or not isinstance(freq, pd.offsets.Tick)):
+                first = prices.index[0]
+                period_end = (first.tz_localize(None) if first.tz is not None else first).normalize() + freq
+                if period_end == period_end.normalize():
+                    # Group observed days so gaps cannot coerce integer prices to floats.
+                    prices = prices.groupby(prices.index.normalize()).last()
+        return prices.asfreq(freq, "ffill")
 
     def to_csv(self, sep=",", path=None):
         """
         Returns a CSV string with appropriate formatting.
+        Strategy names, including numeric labels, are serialized as text.
+        Fields containing the separator, quotes or line breaks are CSV-quoted.
         If path is not None, the string will be saved to file
         at path.
 
@@ -1110,8 +1299,8 @@ class GroupStats(dict):
         """
         data = []
         first_row = ["Stat"]
-        first_row.extend(self._names)
-        data.append(sep.join(first_row))
+        first_row.extend(str(name) for name in self._names)
+        data.append(sep.join(_quote_csv_field(field, sep) for field in first_row))
 
         stats = self._stats()
 
@@ -1119,30 +1308,23 @@ class GroupStats(dict):
             k, n, f = stat
             # blank row
             if k is None:
-                row = [""] * len(data[0])
+                row = [""] * len(first_row)
                 data.append(sep.join(row))
                 continue
 
             row = [n]
             for key in self._names:
                 raw = getattr(self[key], k)
-                if f is None:
-                    row.append(raw)
-                elif f == "p":
-                    row.append(fmtp(raw))
-                elif f == "n":
-                    row.append(fmtn(raw))
-                elif f == "dt":
-                    row.append(raw.strftime("%Y-%m-%d"))
-                else:
-                    raise NotImplementedError(f"unsupported format {f}")
-            data.append(sep.join(row))
+                if k == "rf" and not isinstance(raw, _FLOATING_SCALAR_TYPES):
+                    raw = np.nan
+                row.append(_format_stat_value(raw, f))
+            data.append(sep.join(_quote_csv_field(field, sep) for field in row))
 
         res = "\n".join(data)
 
         if path is not None:
-            with open(path, "w") as fl:
-                fl.write(res)
+            with open(path, "w", newline="") as fl:
+                fl.write(os.linesep.join(data))
         else:
             return res
 
@@ -1157,7 +1339,7 @@ def to_returns(prices):
         * prices: Expects a price series
 
     """
-    return prices / prices.shift(1) - 1
+    return _adjacent_price_returns(prices, log=False)
 
 
 def to_log_returns(prices):
@@ -1170,7 +1352,105 @@ def to_log_returns(prices):
         * prices: Expects a price series
 
     """
-    return np.log1p(prices.pct_change())
+    return _adjacent_price_returns(prices, log=True)
+
+
+def _adjacent_price_returns(prices, *, log):
+    """Use one set of price ratios for simple returns, log returns, or both when log is None."""
+
+    def finish(ratio):
+        if log is None:
+            return ratio - 1, np.log(ratio)
+        return np.log(ratio) if log else ratio - 1
+
+    def is_half(dtype):
+        return isinstance(dtype, np.dtype) and dtype.type is np.float16
+
+    def zero_pairs(current, previous):
+        return (current.eq(0) & previous.eq(0)).to_numpy(dtype=bool, na_value=False)
+
+    def has_unmasked_nan(column):
+        dtype = column.dtype
+        # Replace masked gaps only, leaving IEEE NaNs visible to NumPy.
+        return isinstance(dtype, (pd.Float32Dtype, pd.Float64Dtype)) and np.isnan(column.to_numpy(dtype=dtype.numpy_dtype, na_value=0)).any()
+
+    previous = prices.shift(1)
+    ratio = prices / previous
+
+    if isinstance(prices, pd.DataFrame):
+        positions = []
+        for position, dtype in enumerate(prices.dtypes):
+            if isinstance(dtype, np.dtype):
+                if dtype.type is np.float16:
+                    positions.append(position)
+            # Older nullable division can leave 0/0 as an unmasked NaN.
+            elif has_unmasked_nan(ratio.iloc[:, position]):
+                missing = zero_pairs(prices.iloc[:, position], previous.iloc[:, position])
+                if missing.any():
+                    ratio.iloc[missing, position] = pd.NA
+        selection = (slice(None), positions) if positions else None
+    else:
+        if isinstance(ratio, pd.Series) and has_unmasked_nan(ratio):
+            missing = zero_pairs(prices, previous)
+            if missing.any():
+                ratio.iloc[missing] = pd.NA
+        selection = slice(None) if isinstance(prices, pd.Series) and is_half(prices.dtype) else None
+    if selection is None or len(prices) < 2:
+        return finish(ratio)
+
+    def replace_half(data, values):
+        # The first row has no predecessor. Update the remaining cells in place
+        # so the native frame keeps its column storage, including duplicate labels.
+        rows = slice(1, None)
+        target = (rows, positions) if isinstance(data, pd.DataFrame) else rows
+        index = data.index
+        data.iloc[target] = values
+        # pandas copy-on-write can replace a Series index during assignment.
+        data.index = index
+
+    if log is not False:
+        # A positive half-precision quotient may already have rounded to zero.
+        replace_half(ratio, np.float16(1))
+    result = finish(ratio)
+    values = prices.iloc[selection].to_numpy(dtype="float64")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        quotient = values[1:] / values[:-1]
+    with np.errstate(over="ignore"):
+        corrected = finish(quotient)
+        if log is None:
+            for output, values in zip(result, corrected):
+                replace_half(output, values.astype("float16"))
+        else:
+            replace_half(result, corrected.astype("float16"))
+    return result
+
+
+def _widen_float_returns(returns, target_dtype):
+    """Promote return columns according to the precision needed by the operation."""
+    if isinstance(returns, pd.DataFrame):
+        # Cast by position to preserve duplicate or unhashable column labels.
+        dtypes = returns.dtypes
+        wider = dtypes.map(target_dtype)
+        if dtypes.equals(wider):
+            return returns
+        columns = returns.columns
+        frame = returns.copy(deep=False)
+        frame.columns = pd.RangeIndex(len(columns))
+        frame = frame.astype(wider.reset_index(drop=True))
+        frame.columns = columns
+        return frame
+
+    dtype = getattr(returns, "dtype", None)
+    target = target_dtype(dtype)
+    return returns.astype(target) if target != dtype else returns
+
+
+def _wide_return_dtype(dtype):
+    if isinstance(dtype, pd.Float32Dtype):
+        return pd.Float64Dtype()
+    if isinstance(dtype, np.dtype) and dtype.kind == "f" and dtype.itemsize < 8:
+        return np.dtype("float64")
+    return dtype
 
 
 def to_price_index(returns, start=100):
@@ -1184,61 +1464,95 @@ def to_price_index(returns, start=100):
     Assumes arithmetic returns.
 
     The first value of the returned price index is always ``start``.
-    When the return series begins with NaN (as produced by
-    :func:`to_returns`), the NaN position is replaced by ``start`` and
-    the output length equals the input length.  Otherwise ``start`` is
-    prepended so that every return is reflected in the prices and the
-    round-trip ``to_returns(to_price_index(r))`` recovers *r*.
+    When a Series begins with NaN, or every column of a DataFrame begins
+    with NaN (as produced by :func:`to_returns`), the NaN position is
+    replaced by ``start`` and the output length equals the input length.
+    Otherwise ``start`` is prepended so that every non-missing return is
+    reflected in the prices.  Missing returns are treated as zero, and
+    the round-trip ``to_returns(to_price_index(r))`` recovers the
+    non-missing returns.
+
+    Prepending ``start`` requires a DatetimeIndex or RangeIndex to derive
+    a baseline label. Other index types raise TypeError in this case;
+    they remain supported when the first row is entirely missing.
+    For a timezone-aware calendar-day frequency, the baseline follows the
+    local return grid when the preceding local time exists and is unambiguous.
+    Otherwise the baseline uses elapsed days. An elapsed frequency such as
+    ``24h`` follows its fixed-hour grid.
 
     Formula is: start, start * cumprod(1+r)
     """
     r = returns.replace(to_replace=np.nan, value=0)
+    if not r.empty:
+        r = _widen_float_returns(r, _wide_return_dtype)
     cp = (1 + r).cumprod() * start
+    if len(returns) == 0:
+        return cp
 
-    # If the first return was NaN (e.g. from to_returns()), the replace
-    # already turned it into 0 so cp starts at ``start``.  Just return.
+    # If all initial returns are missing (e.g. from to_returns()), the
+    # replacement turns them into 0 so cp starts at ``start``. Just return.
     if isinstance(returns, pd.DataFrame):
-        has_leading_nan = returns.iloc[0].isna().any()
+        has_leading_nan = returns.iloc[0].isna().all()
     else:
-        has_leading_nan = np.isnan(returns.iloc[0])
+        has_leading_nan = pd.isna(returns.iloc[0])
 
     if has_leading_nan:
         return cp
 
-    # No leading NaN – prepend ``start`` so the first price equals start.
+    # Prepend ``start`` so every output series starts at the same baseline.
     start_index = cp.index[0]
     if isinstance(cp.index, pd.DatetimeIndex):
         frequency = cp.index.freq
         if frequency is None and len(cp.index) >= 3:
-            frequency = pd.infer_freq(cp.index)
+            frequency = _infer_freq_str(cp.index)
         if frequency is not None:
-            start_index -= pd.tseries.frequencies.to_offset(frequency)
+            offset = pd.tseries.frequencies.to_offset(frequency)
+            calendar_day = isinstance(offset, pd.offsets.Day) and start_index.tz is not None
+            # Establish an elapsed fallback before attempting the local grid.
+            baseline = start_index - (pd.offsets.Hour(24 * offset.n) if calendar_day else offset)
+            if calendar_day and start_index.utcoffset() != baseline.utcoffset():
+                local = start_index.tz_localize(None) - offset
+                local_baseline = local.tz_localize(start_index.tz, ambiguous="NaT", nonexistent="NaT")
+                # Older pandas can shift nonexistent times with ZoneInfo.
+                if pd.notna(local_baseline) and local_baseline.tz_localize(None) == local:
+                    baseline = local_baseline
+            start_index = baseline
         elif len(cp.index) > 1:
             start_index -= cp.index[1] - cp.index[0]
         else:
             start_index -= pd.Timedelta(days=1)
-
-    if isinstance(cp, pd.DataFrame):
-        start_row = pd.DataFrame({c: [start] for c in cp.columns}, index=[start_index])
+    elif isinstance(cp.index, pd.RangeIndex):
+        start_index -= cp.index.step
     else:
-        start_row = pd.Series([start], index=[start_index], name=cp.name)
+        raise TypeError("Prepending a price baseline requires a DatetimeIndex or RangeIndex")
+
+    baseline_index = pd.Index([start_index], name=cp.index.name)
+    if isinstance(cp, pd.DataFrame):
+        start_row = pd.DataFrame(start, columns=cp.columns, index=baseline_index)
+    else:
+        start_row = pd.Series([start], index=baseline_index, name=cp.name)
 
     return pd.concat([start_row, cp])
 
 
 def rebase(prices, value=100):
     """
-    Rebase all series to a given intial value.
+    Rebase each price series to a given initial value.
 
-    This makes comparing/plotting different series
-    together easier.
+    Each series uses its first non-missing price as the baseline. Missing
+    prices remain missing in the returned object.
 
     Args:
-        * prices: Expects a price series
+        * prices: Expects a price Series or DataFrame
         * value (number): starting value for all series.
 
     """
-    return prices / prices.iloc[0] * value
+    if len(prices) == 0:
+        return prices.copy()
+    # A wider scalar baseline alone can leave the division in float16.
+    prices = _widen_float_returns(prices, _volatility_dtype)
+    # Backfill only the baseline lookup so returned missing prices stay missing.
+    return prices / prices.bfill().iloc[0] * value
 
 
 def calc_perf_stats(prices, risk_free_rate=0.0, annualization_factor=252):
@@ -1249,9 +1563,12 @@ def calc_perf_stats(prices, risk_free_rate=0.0, annualization_factor=252):
     A PerformanceStats object will be returned containing all the stats.
 
     Args:
-        * prices (Series): Series of prices
-        * risk_free_rate (float, Series): Annual risk-free rate or risk-free rate price series
+        * prices (Series): Series of prices. A DatetimeIndex must be monotonic increasing.
+        * risk_free_rate (int, float, np.integer, np.floating, Series): Annual risk-free rate or risk-free rate price series
         * annualization_factor (int): Annualizing factor. Default is 252 (trading days)
+
+    Raises:
+        * ValueError: If the price series contains no usable value.
 
     """
     return PerformanceStats(prices, rf=risk_free_rate, annualization_factor=annualization_factor)
@@ -1266,8 +1583,11 @@ def calc_stats(prices, annualization_factor=None):
     is returned.
 
     Args:
-        * prices (Series, DataFrame): Set of prices
+        * prices (Series, DataFrame): Set of prices. A DatetimeIndex must be monotonic increasing.
         * annualization_factor (float): Annualization factor used in calculations
+
+    Raises:
+        * ValueError: If any input price series contains no usable value.
     """
     if isinstance(prices, pd.Series):
         return PerformanceStats(prices, annualization_factor=annualization_factor)
@@ -1278,6 +1598,12 @@ def calc_stats(prices, annualization_factor=None):
         )
     else:
         raise NotImplementedError("Unsupported type")
+
+
+def _fill_drawdown_prices(prices):
+    # Pandas forward fill does not support float16. Widen before the
+    # drawdown and holding-period calculations so both use the same prices.
+    return _widen_float_returns(prices, _volatility_dtype).ffill()
 
 
 def to_drawdown_series(prices):
@@ -1298,49 +1624,123 @@ def to_drawdown_series(prices):
         * prices (Series or DataFrame): Series of prices.
 
     """
-    # make a copy so that we don't modify original data
-    drawdown = prices.copy()
-
     # Fill NaN's with previous values
-    drawdown = drawdown.ffill()
-
-    # Ignore problems with NaN's in the beginning
-    drawdown[pd.isna(drawdown)] = -np.inf
+    drawdown = _fill_drawdown_prices(prices)
 
     # Rolling maximum
-    if isinstance(drawdown, pd.DataFrame):
-        roll_max = pd.DataFrame()
-        for col in drawdown:
-            roll_max[col] = np.maximum.accumulate(drawdown[col])
-    else:
-        roll_max = np.maximum.accumulate(drawdown)
+    roll_max = drawdown.cummax()
 
-    drawdown = drawdown / roll_max - 1.0
+    # Release the filled-price buffer before subtraction allocates another full-size result.
+    drawdown = drawdown / roll_max
+    drawdown = drawdown - 1.0
     return drawdown
+
+
+def _calc_current_period_return(daily_prices, period_prices):
+    """Calculate a period return with an observed-current-period fallback."""
+    # A price ratio can exceed the float16 range even when both endpoints fit.
+    last_price = _widen_float_returns(daily_prices.iloc[-1], _volatility_dtype)
+    if len(period_prices) == 1:
+        first_price = _widen_float_returns(daily_prices.iloc[0], _volatility_dtype)
+        if isinstance(first_price, pd.Series) and len(daily_prices) > 1:
+            # Preserve infinite endpoints even on pandas versions that can mark them missing.
+            missing = first_price.isna() & ~first_price.isin([np.inf, -np.inf])
+            if missing.any():
+                # The closing price cannot also serve as a late starter's only baseline.
+                baselines = first_price.tolist()
+                for column in np.flatnonzero(missing):
+                    observed = daily_prices.iloc[:-1, column].dropna()
+                    if not observed.empty:
+                        baselines[column] = observed.iloc[0]
+                first_price = pd.Series(baselines, index=first_price.index, dtype=first_price.dtype, name=first_price.name)
+        elif isinstance(daily_prices, pd.Series) and len(daily_prices) > 1 and pd.api.types.is_scalar(first_price) and pd.isna(first_price):
+            # Apply the same baseline rule to a Series as to each DataFrame column.
+            leading = daily_prices.iloc[:1]
+            if (leading.isna() & ~leading.isin([np.inf, -np.inf])).iloc[0]:
+                observed = daily_prices.iloc[:-1].dropna()
+                if not observed.empty:
+                    first_price = observed.iloc[0]
+        return last_price / first_price - 1
+
+    previous_price = _widen_float_returns(period_prices.iloc[-2], _volatility_dtype)
+    if isinstance(previous_price, pd.Series):
+        if previous_price.isna().any():
+            current_prices = daily_prices[daily_prices.index > period_prices.index[-2]]
+            if not current_prices.empty:
+                # Each missing column needs two observations to define its current-period return.
+                # Pandas cannot backfill float16.
+                baseline_prices = _widen_float_returns(current_prices, _volatility_dtype)
+                fallback = baseline_prices.bfill().iloc[0].where(current_prices.count() > 1)
+                previous_price = previous_price.fillna(fallback)
+    elif pd.isna(previous_price):
+        current_prices = daily_prices[daily_prices.index > period_prices.index[-2]].dropna()
+        if len(current_prices) > 1:
+            previous_price = current_prices.iloc[0]
+
+    return last_price / previous_price - 1
+
+
+def _lookback_prices(prices, months):
+    """
+    Prices up to the start of a lookback of ``months`` ending at the last price.
+
+    A series that ends on the last business day of its month is anchored on the
+    month ``months`` earlier, not on the same day number: Jun 30 less three months
+    is Mar 30, and the last month-end price on or before that is Feb 28.
+    Calendar month-ends follow the same rule; intervening weekend dates retain
+    their day-number anchor.
+    """
+    end = prices.index[-1]
+    last_business_day = pd.offsets.BMonthEnd().rollback(end + pd.offsets.MonthEnd(0))
+    if end.is_month_end or end.normalize() == last_business_day.normalize():
+        months_elapsed = prices.index.year * 12 + prices.index.month
+        return prices[months_elapsed <= end.year * 12 + end.month - months]
+    return prices[: end - pd.DateOffset(months=months)]
+
+
+def _lookback_cagr(prices, years, typical_period):
+    """
+    CAGR over a lookback of ``years`` ending at the last price, or NaN without enough history.
+
+    With at least yearly prices the window starts at the same anchor as the 3m, 6m and
+    1y lookbacks: the last price on or before its start (see :func:`_lookback_prices`).
+    Sparser prices keep the first price on or after the start.
+    """
+    if typical_period < pd.Timedelta("367 days"):
+        anchor = _lookback_prices(prices, 12 * years)
+        if len(anchor) == 0:
+            return np.nan
+        return calc_cagr(prices.iloc[len(anchor) - 1 :])
+    start = prices.index[-1] - pd.DateOffset(years=years)
+    if prices.index[0] > start:
+        return np.nan
+    return calc_cagr(prices[start:])
 
 
 def calc_mtd(daily_prices, monthly_prices):
     """
     Calculates mtd return of a price series.
-    Use daily_prices if prices are only available from same month
-    else use monthly_prices
+    Use daily_prices if prices are only available from the same month. With
+    older periods present, use current-month prices when the prior month is
+    unavailable and the current month has at least two usable observations; else use
+    monthly_prices.
+
+    Float16 price endpoints are promoted to float64 before division.
     """
-    if len(monthly_prices) == 1:
-        return daily_prices.iloc[-1] / daily_prices.iloc[0] - 1
-    else:
-        return daily_prices.iloc[-1] / monthly_prices.iloc[-2] - 1
+    return _calc_current_period_return(daily_prices, monthly_prices)
 
 
 def calc_ytd(daily_prices, yearly_prices):
     """
     Calculates ytd return of a price series.
-    Use daily_prices if prices are only available from same year
-    else use yearly_prices
+    Use daily_prices if prices are only available from the same year. With
+    older periods present, use current-year prices when the prior year is
+    unavailable and the current year has at least two usable observations; else use
+    yearly_prices.
+
+    Float16 price endpoints are promoted to float64 before division.
     """
-    if len(yearly_prices) == 1:
-        return daily_prices.iloc[-1] / daily_prices.iloc[0] - 1
-    else:
-        return daily_prices.iloc[-1] / yearly_prices.iloc[-2] - 1
+    return _calc_current_period_return(daily_prices, yearly_prices)
 
 
 def calc_max_drawdown(prices):
@@ -1348,88 +1748,187 @@ def calc_max_drawdown(prices):
     Calculates the max drawdown of a price series. If you want the
     actual drawdown series, please use to_drawdown_series.
     """
-    return (prices / prices.expanding(min_periods=1).max()).min() - 1
+    # Expanding maxima promote other dtypes to float64 and treat infinities as missing.
+    if np.all(prices.dtypes == np.dtype("float64")) and not np.isinf(prices.to_numpy()).any():
+        # Column-wise reductions avoid panel-sized maxima and ratios; apply requires hashable names.
+        if type(prices) is pd.DataFrame and not prices.empty and all(pd.api.types.is_hashable(label) for label in prices.columns):
+            # An empty native reduction preserves version-specific metadata and axis ownership.
+            result = prices.iloc[:0].min() - 1
+            result.iloc[:] = prices.apply(calc_max_drawdown).to_numpy()
+            return result
+        maximum = prices.cummax()
+    else:
+        maximum = prices.expanding(min_periods=1).max()
+    return (prices / maximum).min() - 1
 
 
 def drawdown_details(drawdown, index_type=pd.DatetimeIndex):
-    """
-    Returns a data frame with start, end, days (duration) and
-    drawdown for each drawdown in a drawdown series.
-
-    .. note::
-
-        days are actual calendar days, not trading days
+    """Return one row per episode in a drawdown series.
 
     Args:
-        * drawdown (pandas.Series): A drawdown Series
-            (can be obtained w/ drawdown(prices).
+        * drawdown (pandas.Series): A drawdown series, such as the result of
+            ``to_drawdown_series(prices)``.
+        * index_type (type): Index type of ``drawdown``. With the default
+            ``pd.DatetimeIndex``, ``Length`` is measured in calendar days.
+
     Returns:
-        * pandas.DataFrame -- A data frame with the following
-            columns: start, end, days, drawdown.
+        * pandas.DataFrame or None: The columns are ``Start``, ``End``,
+            ``Length``, and ``drawdown``. For a DatetimeIndex with the default
+            ``index_type``, ``Length`` counts calendar days. With a different
+            ``index_type``, it is ``End - Start``. Returns None if there are no
+            drawdown episodes.
 
     """
+
+    # Missing leading observations cannot start an episode. Trim only that prefix:
+    # interior gaps retain the established boundary and minimum conventions.
+    if len(drawdown) and pd.isna(drawdown.iloc[0]):
+        observed = np.flatnonzero(drawdown.notna())
+        if len(observed) == 0:
+            return None
+        drawdown = drawdown.iloc[observed[0] :]
 
     is_zero = drawdown == 0
     # find start dates (first day where dd is non-zero after a zero)
     start = ~is_zero & is_zero.shift(1)
-    start = list(start[start == True].index)
+    start = list(np.flatnonzero(np.asarray(start.fillna(False), dtype=bool)))
 
     # find end dates (first day where dd is 0 after non-zero)
     end = is_zero & (~is_zero).shift(1)
-    end = list(end[end == True].index)
+    end = list(np.flatnonzero(np.asarray(end.fillna(False), dtype=bool)))
+
+    # A sliced series may already be underwater at its first observation.
+    if len(drawdown) > 0 and pd.notna(drawdown.iloc[0]) and drawdown.iloc[0] < 0:
+        start.insert(0, 0)
 
     if len(start) == 0:  # start.empty
         return None
 
     # drawdown has no end (end period in dd)
     if len(end) == 0:  # end.empty
-        end.append(drawdown.index[-1])
+        end.append(len(drawdown) - 1)
 
     # if the first drawdown start is larger than the first drawdown end it
     # means the drawdown series begins in a drawdown and therefore we must add
     # the first index to the start series
     if start[0] > end[0]:
-        start.insert(0, drawdown.index[0])
+        start.insert(0, 0)
 
     # if the last start is greater than the end then we must add the last index
     # to the end series since the drawdown series must finish with a drawdown
     if start[-1] > end[-1]:
-        end.append(drawdown.index[-1])
+        end.append(len(drawdown) - 1)
 
-    result = pd.DataFrame(columns=("Start", "End", "Length", "drawdown"), index=range(len(start)))
+    start = np.asarray(start)
+    end = np.asarray(end)[np.arange(len(start))]
+    valid = start <= end
+    minimum = np.empty(len(start), dtype=object)
+    if (~valid).any():
+        minimum[~valid] = drawdown.iloc[:0].min()
+    if valid.any():
+        episode_bounds = np.empty(valid.sum() * 2, dtype=int)
+        episode_bounds[::2] = start[valid]
+        episode_bounds[1::2] = end[valid] + 1
+        values = np.append(drawdown.astype(float).values, np.nan)
+        minimum[valid] = np.fmin.reduceat(values, episode_bounds)[::2]
+    start = drawdown.index.take(start)
+    end = drawdown.index.take(end)
 
-    for i in range(len(start)):
-        dd = drawdown[start[i] : end[i]].min()
+    local_clock = isinstance(start, pd.DatetimeIndex) and start.tz is not None
+    result = []
 
+    for first, last, value in zip(start.array, end.array, minimum):
         if index_type is pd.DatetimeIndex:
-            result.iloc[i] = (start[i], end[i], (end[i] - start[i]).days, dd)
+            days = (last - first).days
+            if local_clock:
+                local_days = (last.tz_localize(None) - first.tz_localize(None)).days
+                # During a repeated hour, a later instant can have an earlier local time.
+                if local_days >= 0 or days < 0:
+                    days = local_days
+            result.append((first, last, days, value))
         else:
-            result.iloc[i] = (start[i], end[i], (end[i] - start[i]), dd)
+            result.append((first, last, (last - first), value))
 
-    return result
+    return pd.DataFrame(result, columns=("Start", "End", "Length", "drawdown"), dtype=object)
+
+
+def _observed_frame_endpoints(prices):
+    first_row = prices.iloc[0]
+    last_row = prices.iloc[-1]
+    first, last = [], []
+    starts, ends = [], []
+    for i in range(prices.shape[1]):
+        column = prices.iloc[:, i]
+        observed = column.dropna()
+        if len(observed) >= 2:
+            column = observed
+        first.append(column.iloc[0])
+        last.append(column.iloc[-1])
+        starts.append(column.index[0])
+        ends.append(column.index[-1])
+    first = pd.Series(first, index=prices.columns, dtype=first_row.dtype, name=first_row.name)
+    last = pd.Series(last, index=prices.columns, dtype=last_row.dtype, name=last_row.name)
+    return first, last, starts, ends
+
+
+def _endpoint_price_ratio(prices, first, last):
+    def is_half(dtype):
+        return isinstance(dtype, np.dtype) and dtype.type is np.float16
+
+    if isinstance(prices, pd.Series):
+        if is_half(prices.dtype):
+            first, last = np.float64(first), np.float64(last)
+    elif is_half(first.dtype) and prices.dtypes.map(is_half).all():
+        # A mixed frame can still produce a float16 endpoint row.
+        first, last = first.astype("float64"), last.astype("float64")
+    return last / first
 
 
 def calc_cagr(prices):
     """
-    Calculates the `CAGR (compound annual growth rate) <https://www.investopedia.com/terms/c/cagr.asp>`_ for a given price series.
+    Calculates the `CAGR (compound annual growth rate) <https://www.investopedia.com/terms/c/cagr.asp>`_ for given prices.
+
+    Each Series or DataFrame column uses its first and last observed prices and
+    their dates when at least two observations are available. Returns a missing
+    value when there are no prices or the elapsed time is zero.
 
     Args:
-        * prices (pandas.Series): A Series of prices.
+        * prices (pandas.Series, pandas.DataFrame): Prices.
     Returns:
-        * float -- cagr.
+        * float or pandas.Series -- cagr.
 
     """
-    start = prices.index[0]
-    end = prices.index[-1]
-    return (prices.iloc[-1] / prices.iloc[0]) ** (1 / year_frac(start, end)) - 1
+    # Keep vectorized endpoint arithmetic unless an endpoint is missing.
+    if len(prices) > 1 and not prices.empty and prices.iloc[[0, -1]].isna().to_numpy().any():
+        if isinstance(prices, pd.DataFrame):
+            first, last, starts, ends = _observed_frame_endpoints(prices)
+            years = np.array([year_frac(start, end) for start, end in zip(starts, ends)])
+            zero_duration = years == 0
+            if zero_duration.any():
+                # A ratio of one raised to NaN would still give one.
+                first = first.mask(zero_duration)
+                years[zero_duration] = np.nan
+            return _endpoint_price_ratio(prices, first, last) ** (1 / years) - 1
+        observed = prices.dropna()
+        # Preserve the established insufficient-data behavior outside this fix.
+        if len(observed) >= 2:
+            prices = observed
+
+    years = year_frac(prices.index[0], prices.index[-1]) if len(prices) > 1 and not prices.empty else 0.0
+    if years == 0:
+        return np.nan if isinstance(prices, pd.Series) else pd.Series(np.nan, index=prices.columns, dtype=float)
+    return _endpoint_price_ratio(prices, prices.iloc[0], prices.iloc[-1]) ** (1 / years) - 1
 
 
-def calc_risk_return_ratio(returns):
+def calc_risk_return_ratio(returns, nperiods=None, annualize=True):
     """
     Calculates the return / risk ratio. Basically the
     `Sharpe ratio <https://www.investopedia.com/terms/s/sharperatio.asp>`_ without factoring in the `risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_.
+
+    Supply nperiods when the return frequency cannot be inferred, or set
+    annualize=False for a per-period ratio. See :func:`calc_sharpe`.
     """
-    return calc_sharpe(returns)
+    return calc_sharpe(returns, nperiods=nperiods, annualize=annualize)
 
 
 def calc_sharpe(returns, rf=0.0, nperiods=None, annualize=True):
@@ -1437,52 +1936,197 @@ def calc_sharpe(returns, rf=0.0, nperiods=None, annualize=True):
     Calculates the `Sharpe ratio <https://www.investopedia.com/terms/s/sharperatio.asp>`_
     (see `Sharpe vs. Sortino <https://www.investopedia.com/ask/answers/010815/what-difference-between-sharpe-ratio-and-sortino-ratio.asp>`_).
 
-    If rf is non-zero and a float, you must specify nperiods. In this case, rf is assumed
-    to be expressed in yearly (annualized) terms.
+    If rf is a non-zero floating scalar, nperiods must be supplied or inferable.
+    In this case, rf is assumed to be expressed in yearly (annualized) terms,
+    even when annualize=False.
+
+    Returns NaN when the aligned excess returns have no dispersion, independently for each
+    DataFrame column.
 
     Args:
         * returns (Series, DataFrame): Input return series
-        * rf (float, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ expressed as a yearly (annualized) return or *return*
+        * rf (float, np.floating, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ expressed as a yearly (annualized) return or *return*
             series (unlike PerformanceStats, which takes rf as a price series)
         * nperiods (int): Frequency of returns (252 for daily, 12 for monthly,
-            etc.)
+            etc.). Inferred from the index when omitted.
+        * annualize (bool): Annualize the result. Defaults to True.
+
+    Raises:
+        * ValueError: If nperiods cannot be inferred and is needed for annualization
+            or a non-zero scalar risk-free rate. Supply nperiods explicitly, or
+            use annualize=False for a per-period ratio with no scalar rate conversion.
 
     """
     if nperiods is None:
         nperiods = infer_nperiods(returns)
 
-    if isinstance(rf, float) and rf != 0 and nperiods is None:
+    if isinstance(rf, _FLOATING_SCALAR_TYPES) and rf != 0 and nperiods is None:
         raise ValueError("Must provide nperiods if rf != 0")
 
-    er = returns.to_excess_returns(rf, nperiods=nperiods)
+    return _calc_sharpe(returns.to_excess_returns(rf, nperiods=nperiods), nperiods, annualize)
+
+
+def _calc_sharpe(er, nperiods, annualize=True):
+    """Calculate Sharpe from already aligned excess returns.
+
+    A sample without meaningful dispersion has an undefined Sharpe ratio. Apply that
+    rule independently to each DataFrame column so a constant column does not affect
+    valid neighboring columns.
+    """
+    if annualize and nperiods is None:
+        raise ValueError("Cannot infer return frequency. Pass nperiods or set annualize=False.")
+
     std = er.std(ddof=1)
+
+    # Match the bounded range test established by calc_deflated_sharpe_ratio.
+    # Range identifies identical observations even when std retains rounding residue;
+    # the scale-aware, sample-count-independent floor preserves real quiet variation.
+    # Promote integer extrema before subtraction or abs can overflow.
+    maximum = er.max() * 1.0
+    minimum = er.min() * 1.0
+    spread = maximum - minimum
+    tolerance = 4 * np.finfo(float).eps
+    no_dispersion = (spread <= tolerance * abs(maximum)) | (spread <= tolerance * abs(minimum))
+
+    if isinstance(std, pd.Series):
+        std[no_dispersion] = np.nan
+    # Short-circuit all-missing nullable Series before comparing pd.NA.
+    elif isinstance(er, pd.Series) and (er.count() == 0 or no_dispersion):
+        std = np.nan
     with np.errstate(invalid="ignore", divide="ignore"):
         res = np.divide(er.mean(), std)
 
     if annualize:
-        if nperiods is None:
-            nperiods = 1
         return res * np.sqrt(nperiods)
     return res
+
+
+def _diff_returns(returns, benchmark_returns):
+    """
+    Subtracts benchmark_returns from returns along the date index.
+
+    A bare ``-`` between a DataFrame and a Series aligns the Series against
+    the frame's *columns*, so a date-indexed benchmark silently produces an
+    all-NaN frame the size of the calendar plus the column labels. Subtract
+    along the index whenever the two arguments have different shapes.
+
+    A frame with repeated dates, such as a bootstrap sample, is paired with a
+    Series of unique dates one column at a time, as Series arithmetic does:
+    aligning the whole frame cannot reindex repeated labels.
+    """
+    if isinstance(returns, pd.DataFrame) and isinstance(benchmark_returns, pd.Series):
+        if _has_unaligned_repeated_dates(returns, benchmark_returns):
+            return _diff_frame_columns(returns, lambda column: column - benchmark_returns)
+        return returns.sub(benchmark_returns, axis="index")
+
+    if isinstance(returns, pd.Series) and isinstance(benchmark_returns, pd.DataFrame):
+        if _has_unaligned_repeated_dates(benchmark_returns, returns):
+            return _diff_frame_columns(benchmark_returns, lambda column: returns - column)
+        return benchmark_returns.rsub(returns, axis="index")
+
+    return returns - benchmark_returns
+
+
+def _has_unaligned_repeated_dates(frame, series):
+    # Repeated dates on both sides would pair many-to-many and inflate the sample; keep rejecting them.
+    return not frame.index.is_unique and series.index.is_unique and frame.shape[1] > 0 and not frame.index.equals(series.index)
+
+
+def _diff_frame_columns(frame, subtract):
+    differences = []
+    for position in range(frame.shape[1]):
+        column = frame.iloc[:, position]
+        # Series arithmetic requires a hashable name, unlike frame column labels.
+        column.name = None
+        differences.append(subtract(column))
+
+    # All differences share the same joined index. Assemble their arrays so pandas
+    # does not need to compare column metadata, which can contain NumPy arrays.
+    first = differences[0]
+    result = pd.DataFrame({i: diff.array for i, diff in enumerate(differences)}, index=first.index)
+    result.columns = frame.columns
+    return result.__finalize__(first)
 
 
 def calc_information_ratio(returns, benchmark_returns):
     """
     Calculates the `Information ratio <https://www.investopedia.com/terms/i/informationratio.asp>`_ (or `from Wikipedia <http://en.wikipedia.org/wiki/Information_ratio>`_).
     """
-    if isinstance(returns, pd.DataFrame) and isinstance(benchmark_returns, pd.Series):
-        diff_rets = returns.sub(benchmark_returns, axis="index")
-    else:
-        diff_rets = returns - benchmark_returns
+    return _calc_information_ratio(_diff_returns(returns, benchmark_returns), returns, benchmark_returns)
+
+
+def _return_roundoff(data):
+    """Per-observation rounding bound at each input column's precision."""
+    dtypes = data.dtypes if isinstance(data, pd.DataFrame) else [getattr(data, "dtype", np.dtype(float))]
+    eps = np.array([np.finfo(f"f{dtype.itemsize}").eps if dtype.kind == "f" else np.finfo(float).eps for dtype in dtypes])
+    if not isinstance(data, pd.DataFrame):
+        eps = eps[0]
+    # Scale before abs to avoid overflowing signed integer inputs.
+    return abs(np.multiply(data, 4 * eps))
+
+
+def _calc_information_ratio(diff_rets, returns, benchmark_returns):
+    is_frame = isinstance(diff_rets, pd.DataFrame)
+    dtypes = diff_rets.dtypes if is_frame else [diff_rets.dtype]
+    half_columns = np.array([dtype.type is np.float16 for dtype in dtypes], dtype=bool)
+    half_positions = np.flatnonzero(half_columns)
+
+    # Sum the input rounding bounds with the same alignment as the subtraction.
+    # Only paired observations in each column can affect its tracking error.
+    bounds = _diff_returns(_return_roundoff(returns), -_return_roundoff(benchmark_returns))
+    bounds = bounds.where(diff_rets.notna()).to_numpy(dtype=float, na_value=np.nan)
+    values = diff_rets.to_numpy(dtype=float, na_value=np.nan, copy=bool(half_positions.size))
+    if values.ndim == 1:
+        values = values[:, None]
+        bounds = bounds[:, None]
+    if half_positions.size:
+        # Widen the operands so the differences themselves retain precision.
+        wide_diff = _diff_returns(_widen_float_returns(returns, _volatility_dtype), _widen_float_returns(benchmark_returns, _volatility_dtype))
+        if is_frame:
+            values[:, half_columns] = wide_diff.iloc[:, half_columns].to_numpy(dtype=float, na_value=np.nan)
+        else:
+            values[:, 0] = wide_diff.to_numpy(dtype=float, na_value=np.nan)
+    spread = np.fmax.reduce(values, axis=0, initial=-np.inf) - np.fmin.reduce(values, axis=0, initial=np.inf)
+    no_spread = spread <= np.fmax.reduce(bounds, axis=0, initial=0.0)
+
+    if is_frame:
+        native_diff = diff_rets
+        native_no_spread = no_spread
+        if half_positions.size:
+            # Exclude float16 before pandas reduces the frame. Its sample count can overflow.
+            native_diff = diff_rets.iloc[:, ~half_columns]
+            native_no_spread = no_spread[~half_columns]
+
+        diff_std = native_diff.std(ddof=1)
+        diff_mean = native_diff.mean()
+        valid = diff_std.notna() & diff_std.ne(0) & ~native_no_spread
+        if diff_mean.dtype.kind == "f" and diff_mean.dtype.itemsize <= 8:
+            result = np.divide(diff_mean, diff_std).where(valid, 0.0).astype(float)
+        else:
+            # Allocate object results explicitly: pandas 3 no longer upcasts on assignment.
+            result = pd.Series(0.0, index=diff_std.index, dtype=object if diff_mean.dtype == object else float)
+            result.loc[valid] = np.divide(diff_mean.loc[valid], diff_std.loc[valid])
+
+        if not half_positions.size:
+            return result
+
+        # Assemble by position because column labels can repeat.
+        combined = pd.Series(0.0, index=diff_rets.columns, dtype=result.dtype)
+        combined.iloc[~half_columns] = result.to_numpy()
+        for position in half_positions:
+            combined.iloc[position] = _information_ratio_for_series(pd.Series(values[:, position], copy=False), no_spread[position])
+        combined.attrs = result.attrs
+        combined.flags.allows_duplicate_labels = result.flags.allows_duplicate_labels
+        return combined
+
+    if half_positions.size:
+        diff_rets = pd.Series(values[:, 0], copy=False)
+    return _information_ratio_for_series(diff_rets, no_spread[0])
+
+
+def _information_ratio_for_series(diff_rets, no_spread):
     diff_std = diff_rets.std(ddof=1)
-
-    if isinstance(diff_std, pd.Series):
-        result = pd.Series(0.0, index=diff_std.index)
-        valid = diff_std.notna() & diff_std.ne(0)
-        result.loc[valid] = np.divide(diff_rets.mean().loc[valid], diff_std.loc[valid])
-        return result
-
-    if pd.isna(diff_std) or diff_std == 0:
+    if pd.isna(diff_std) or diff_std == 0 or no_spread:
         return 0.0
 
     return np.divide(diff_rets.mean(), diff_std)
@@ -1503,18 +2147,44 @@ def calc_prob_mom(returns, other_returns):
     # much evidence there is rather than just the per-period edge. n counts
     # the aligned, non-NaN differentials actually used in the information
     # ratio, not the raw series length.
-    n = (returns - other_returns).count()
-    ir = returns.calc_information_ratio(other_returns)
-    return t.cdf(ir * np.sqrt(n), n - 1)
+    diff_rets = _diff_returns(returns, other_returns)
+    n = diff_rets.count()
+    ir = _calc_information_ratio(diff_rets, returns, other_returns)
+    t_stat = ir * np.sqrt(n)
+    prob = t.cdf(t_stat, n - 1)
+
+    # t.cdf drops the labels, so put them back for column-wise input
+    if isinstance(t_stat, pd.Series):
+        return pd.Series(prob, index=t_stat.index)
+
+    return prob
 
 
 def calc_total_return(prices):
     """
-    Calculates the total return of a series.
+    Calculates the total return of given prices.
+
+    Each Series or DataFrame column uses its first and last observed prices when
+    at least two observations are available.
+
+    An input with no rows returns a missing value for each price series.
 
     last / first - 1
     """
-    return (prices.iloc[-1] / prices.iloc[0]) - 1
+    if len(prices.index) == 0:
+        return np.nan if isinstance(prices, pd.Series) else pd.Series(np.nan, index=prices.columns, dtype=float)
+
+    # Keep vectorized endpoint arithmetic unless an endpoint is missing.
+    if not prices.empty and prices.iloc[[0, -1]].isna().to_numpy().any():
+        if isinstance(prices, pd.DataFrame):
+            first, last, _, _ = _observed_frame_endpoints(prices)
+            return _endpoint_price_ratio(prices, first, last) - 1
+        observed = prices.dropna()
+        # Preserve the established insufficient-data behavior outside this fix.
+        if len(observed) >= 2:
+            prices = observed
+
+    return _endpoint_price_ratio(prices, prices.iloc[0], prices.iloc[-1]) - 1
 
 
 def year_frac(start, end):
@@ -1557,25 +2227,21 @@ def merge(*series):
 
 
 def drop_duplicate_cols(df):
-    """
-    Removes duplicate columns from a dataframe
-    and keeps column w/ longest history
-    """
-    names = set(df.columns)
-    for n in names:
-        if len(df[n].shape) > 1:
-            # get subset of df w/ colname n
-            sub = df[n]
-            # make unique colnames
-            sub.columns = [f"{n}-{x}" for x in range(sub.shape[1])]
-            # get colname w/ max # of data
-            keep = sub.count().idxmax()
-            # drop all columns of name n from original df
-            del df[n]
-            # update original df w/ longest col with name n
-            df[n] = sub[keep]
+    """Remove duplicate columns without modifying the input DataFrame.
 
-    return df
+    For each label, keep the first column with the most non-missing values.
+    Retained labels remain in first-occurrence order.
+    """
+    keep = []
+    for label in df.columns.drop_duplicates():
+        positions = df.columns.get_indexer_for([label])
+        if len(positions) > 1:
+            counts = df.iloc[:, positions].count()
+            keep.append(positions[counts.argmax()])
+        else:
+            keep.append(positions[0])
+
+    return df.iloc[:, keep].copy()
 
 
 def to_monthly(series, method="ffill", how="end"):
@@ -1590,26 +2256,50 @@ def asfreq_actual(series, freq, method="ffill", how="end", normalize=False):
     """
     Similar to pandas' asfreq but keeps the actual dates.
     For example, if last data point in Jan is on the 29th,
-    that date will be used instead of the 31st.
+    that date will be used instead of the 31st. With method=None,
+    target dates without an exact observation are omitted when sampling
+    timestamps.
     """
-    orig = series
-    is_series = False
-    if isinstance(series, pd.Series):
-        is_series = True
-        name = series.name if series.name else "data"
-        orig = pd.DataFrame({name: series})
+    # Resample the index itself so timezones and user labels remain untouched.
+    index = series.index
+    dates = index.to_series()
+    if (
+        method in ("ffill", "pad")
+        and freq is not None
+        and not isinstance(freq, (timedelta, np.timedelta64))
+        and isinstance(index, pd.DatetimeIndex)
+        and len(index)
+        and index.is_monotonic_increasing
+        and index.is_unique
+    ):
+        # pandas anchors the period ends at the first timestamp's clock time, so a later
+        # close on a period's last day (intraday bars, UTC closes moving with daylight
+        # saving) would fall after its anchor. Key each day's last timestamp by its local
+        # date when the periods are whole days. Parse freq once so deprecated aliases warn once.
+        freq = pd.tseries.frequencies.to_offset(freq)
+        # A fixed interval such as 24h can cross DST at a different local clock time than D.
+        if isinstance(freq, pd.offsets.Day) or not isinstance(freq, pd.offsets.Tick):
+            try:
+                days = (index.tz_localize(None) if index.tz is not None else index).normalize()
+                period_end = days[0] + freq
+                use_days = days.is_monotonic_increasing and period_end == period_end.normalize()
+            except (ValueError, OverflowError):
+                # The calendar conversion can overflow near the timestamp bounds.
+                use_days = False
+            if use_days:
+                last = ~days.duplicated(keep="last")
+                dates = pd.Series(index[last], index=days[last])
+    dates = dates.asfreq(freq=freq, method=method, how=how, normalize=normalize)
+    # PeriodIndex.asfreq converts existing labels, including NaT, one for one.
+    if method is None and not isinstance(index, pd.PeriodIndex) and dates.hasnans:
+        dates = dates.dropna()
+    return series.loc[dates.array]
 
-    # add date column
-    t = pd.concat([orig, pd.DataFrame({"dt": orig.index.values}, index=orig.index.values)], axis=1)
-    # fetch dates
-    dts = t.asfreq(freq=freq, method=method, how=how, normalize=normalize)["dt"]
 
-    res = orig.loc[dts.values]
-
-    if is_series:
-        return res[name]
-    else:
-        return res
+def _volatility_dtype(dtype):
+    if isinstance(dtype, np.dtype) and dtype.type is np.float16:
+        return np.dtype("float64")
+    return dtype
 
 
 def calc_inv_vol_weights(returns):
@@ -1620,17 +2310,47 @@ def calc_inv_vol_weights(returns):
     volatility resulting in a set of portfolio weights where each position
     has the same level of volatility.
 
-    Note, that assets with returns all equal to NaN or 0 are excluded from
-    the portfolio (their weight is set to NaN).
+    Assets with no non-missing returns or only one distinct non-missing return
+    are excluded from the portfolio (their weight is set to NaN).
 
     Returns:
         Series {col_name: weight}
     """
-    # calc vols
-    vol = (1.0 / returns.std(ddof=1)).astype(float)
+    # Small, varying float16 returns can have a variance that rounds to zero.
+    sample = _widen_float_returns(returns, _volatility_dtype)
+    vol = (1.0 / pd.to_numeric(sample.std(ddof=1))).astype(float)
+    # Detect exact constants independently of std's dtype-dependent rounding residue.
+    vol[returns.max() == returns.min()] = np.nan
     vol[np.isinf(vol)] = np.nan
     volsum = vol.sum()
     return vol / volsum
+
+
+def _calc_ledoit_wolf_covariance(returns):
+    # Scikit-learn rejects mixed feature names. Only the optimizer output needs the asset IDs.
+    if any(isinstance(name, str) for name in returns.columns) and any(isinstance(name, (int, np.integer)) for name in returns.columns):
+        # Construct without attrs, then isolate the axes before renaming on older pandas.
+        returns = pd.DataFrame(returns, copy=False).copy(deep=False)
+        returns.columns = pd.RangeIndex(len(returns.columns))
+    return sklearn.covariance.ledoit_wolf(returns)[0]
+
+
+def _calc_standard_covariance(returns):
+    """Reject material indefiniteness without changing existing non-finite failures."""
+    covariance = returns.cov().to_numpy()
+    if covariance.size == 0 or not np.isfinite(covariance).all():
+        return covariance
+
+    scale = np.max(np.abs(covariance))
+    if scale == 0:
+        return covariance
+    # Scale only the validation copy so finite matrices cannot overflow the spectrum.
+    eigenvalues = np.linalg.eigvalsh(covariance / scale)
+    # Bound eigensolver roundoff relative to both matrix size and spectral scale.
+    tolerance = np.finfo(eigenvalues.dtype).eps * len(eigenvalues) * np.max(np.abs(eigenvalues))
+    if eigenvalues[0] < -tolerance:
+        raise ValueError("standard covariance matrix must be positive semidefinite")
+    return covariance
 
 
 def calc_mean_var_weights(returns, weight_bounds=(0.0, 1.0), rf=0.0, covar_method="ledoit-wolf", options=None):
@@ -1638,19 +2358,27 @@ def calc_mean_var_weights(returns, weight_bounds=(0.0, 1.0), rf=0.0, covar_metho
     Calculates the mean-variance weights given a DataFrame of returns.
 
     Args:
-        * returns (DataFrame): Returns for multiple securities.
+        * returns (DataFrame): Returns for multiple securities with unique column labels.
         * weight_bounds ((low, high)): Weigh limits for optimization.
-        * rf (float): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ used in utility calculation
-        * covar_method (str): Covariance matrix estimation method.
-            Currently supported:
-                - `ledoit-wolf <http://www.ledoit.net/honey.pdf>`_
-                - standard
+        * rf (float): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ used in utility calculation.
+            Expressed per observation period, matching ``returns``; it is not automatically deannualized.
+            For daily returns on a 252-period annual basis, convert a 3% annual rate
+            with ``ffn.deannualize(0.03, 252)`` before passing it as ``rf``.
+        * covar_method (str): Covariance matrix estimation method:
+          `ledoit-wolf <http://www.ledoit.net/honey.pdf>`_ or ``standard``.
         * options (dict): options for minimizing, e.g. {'maxiter': 10000 }
 
     Returns:
         Series {col_name: weight}
 
+    Raises:
+        * ValueError: If the returns have duplicate column labels.
+        * ValueError: If the standard covariance matrix is not positive semidefinite.
+
     """
+
+    if not returns.columns.is_unique:
+        raise ValueError("returns columns must be unique")
 
     def fitness(weights, exp_rets, covar, rf):
         # portfolio mean
@@ -1667,12 +2395,18 @@ def calc_mean_var_weights(returns, weight_bounds=(0.0, 1.0), rf=0.0, covar_metho
 
     # expected return defaults to mean return by default
     exp_rets = returns.mean()
+    # Preserve pandas' nullable-missing failure path before the optimizer.
+    if not exp_rets.hasnans:
+        # Match Series iteration: Python floats use compensated sum on Python
+        # 3.12+, while nullable/sparse arrays can yield NumPy scalars instead.
+        dtype = object if type(next(iter(exp_rets), None)) is float else getattr(exp_rets.dtype, "numpy_dtype", None)
+        exp_rets = exp_rets.to_numpy(dtype=dtype)
 
     # calc covariance matrix
     if covar_method == "ledoit-wolf":
-        covar = sklearn.covariance.ledoit_wolf(returns)[0]
+        covar = _calc_ledoit_wolf_covariance(returns)
     elif covar_method == "standard":
-        covar = returns.cov()
+        covar = _calc_standard_covariance(returns)
     else:
         raise NotImplementedError("covar_method not implemented")
 
@@ -1694,41 +2428,53 @@ def calc_mean_var_weights(returns, weight_bounds=(0.0, 1.0), rf=0.0, covar_metho
         raise RuntimeError(optimized.message)
 
     # return weight vector
-    return pd.Series({returns.columns[i]: optimized.x[i] for i in range(n)})
+    allocations = {returns.columns[i]: optimized.x[i] for i in range(n)}
+    result = pd.Series(allocations)
+    # Floating index inference can round an integer ID without creating duplicates.
+    # Compare Python integers so NumPy's mixed comparisons cannot hide that rounding.
+    if result.index.dtype.kind == "f" and any(isinstance(label, (int, np.integer)) and int(label) != int(inferred) for label, inferred in zip(allocations, result.index)):
+        # Keep pandas' normalized neighbors (for example, None becomes NaN).
+        result.index = pd.Index(
+            [label if isinstance(label, (int, np.integer)) and int(label) != int(inferred) else inferred for label, inferred in zip(allocations, result.index)],
+            dtype=object,
+        )
+    return result
 
 
 def _erc_weights_slsqp(x0, cov, b, maximum_iterations, tolerance):
     """
-    Calculates the equal risk contribution / risk parity weights given
-        a DataFrame of returns.
+    Calculates long-only risk-budget weights with SLSQP.
+
+    The objective matches each asset's raw component contribution to its
+    requested share of portfolio variance. Both the target and covariance are
+    normalized so equivalent target proportions and return units produce the
+    same optimization problem.
 
     Args:
-    * x0 (np.array): Starting asset weights.
-    * cov (np.array): covariance matrix.
-    * b (np.array): Risk target weights. By definition target total risk contributions are all equal which makes this redundant.
-    * maximum_iterations (int): Maximum iterations in iterative solutions.
-    * tolerance (float): Tolerance level in iterative solutions.
+        * x0 (np.array): Starting asset weights.
+        * cov (np.array): Covariance matrix.
+        * b (np.array): Relative risk target weights.
+        * maximum_iterations (int): Maximum iterations in iterative solutions.
+        * tolerance (float): Tolerance level in iterative solutions.
 
     Returns:
-    np.array {weight}
+        np.array {weight}
 
     You can read more about ERC at
     http://thierry-roncalli.com/download/erc.pdf
 
     """
+    covariance_scale = np.mean(np.diagonal(cov))
+    # Keep SLSQP's absolute tolerance independent of the units used for returns.
+    if np.isfinite(covariance_scale) and covariance_scale > 0:
+        cov = cov / covariance_scale
 
     def fitness(weights, covar):
-        # total risk contributions
-        # trc = weights*np.matmul(covar,weights)/np.sqrt(np.matmul(weights.T,np.matmul(covar,weights)))
-
-        # instead of using the true definition for trc we will use the optimization on page 5
+        # Raw component contributions sum to portfolio variance.
         trc = weights * np.matmul(covar, weights)
-
-        # sum of squared differences of total risk contributions
-        # switched from squared deviations to absolute deviations to avoid numerical instability
-        sse = np.sum(np.abs(trc - trc.reshape((-1, 1))))
-        # minimizes metric
-        return sse
+        target_trc = b * trc.sum()
+        # Preserve the accepted absolute-deviation objective's numerical stability.
+        return np.sum(np.abs(trc - target_trc))
 
     # nonnegative
     bounds = [(0, None) for i in range(len(x0))]
@@ -1820,31 +2566,59 @@ def calc_erc_weights(
     DataFrame of returns.
 
     Args:
-        * returns (DataFrame): Returns for multiple securities.
-        * initial_weights (list): Starting asset weights [default inverse vol].
-        * risk_weights (list): Risk target weights [default equal weight].
-        * covar_method (str): Covariance matrix estimation method.
-            Currently supported:
-                - `ledoit-wolf <http://www.ledoit.net/honey.pdf>`_ [default]
-                - standard
-        * risk_parity_method (str): Risk parity estimation method.
-            Currently supported:
-                - ccd (cyclical coordinate descent)[default]
-                - slsqp (scipy's implementation of sequential least squares programming)
+        * returns (DataFrame): Returns for multiple securities with unique column labels.
+        * initial_weights (array-like): Starting asset weights [default inverse vol].
+        * risk_weights (array-like): Finite, nonnegative relative risk targets, one per
+          return column and with at least one positive value [default equal weight].
+          Targets follow the order of ``returns.columns``, including when passed as a
+          Series. To match targets by label, pass ``risk_weights.reindex(returns.columns)``.
+          Masked entries are invalid risk targets.
+        * covar_method (str): Covariance matrix estimation method:
+          `ledoit-wolf <http://www.ledoit.net/honey.pdf>`_ (default) or ``standard``.
+        * risk_parity_method (str): Risk parity estimation method:
+          ``ccd`` (cyclical coordinate descent, default) or ``slsqp``
+          (scipy's implementation of sequential least squares programming).
         * maximum_iterations (int): Maximum iterations in iterative solutions.
         * tolerance (float): Tolerance level in iterative solutions.
 
     Returns:
         Series {col_name: weight}
 
+    Raises:
+        * ValueError: If the standard covariance matrix is not positive semidefinite.
+        * ValueError: If return columns are duplicated or risk targets are invalid.
+
     """
     n = len(returns.columns)
 
+    if not returns.columns.is_unique:
+        raise ValueError("returns columns must be unique")
+
+    if risk_weights is None:
+        risk_weights = np.ones(n)
+    # Preserve missing-target metadata before np.asarray discards the mask.
+    risk_mask = np.ma.getmask(risk_weights) if np.ma.isMaskedArray(risk_weights) else False
+    risk_weights = np.asarray(risk_weights)
+    if risk_weights.shape != (n,):
+        raise ValueError("risk_weights must have one value per return column")
+    # Promote before comparisons and reductions, then scale before summing to avoid overflow.
+    if risk_weights.dtype.kind not in "biufO" or (risk_weights.dtype.kind == "O" and any(np.iscomplexobj(value) for value in risk_weights)):
+        raise ValueError("risk_weights must contain real numeric values")
+    dtype = np.float64 if risk_weights.dtype.kind == "O" else np.result_type(risk_weights.dtype, np.float64)
+    try:
+        risk_weights = risk_weights.astype(dtype, copy=False)
+    except (TypeError, ValueError) as error:
+        raise ValueError("risk_weights must contain real numeric values") from error
+    if np.any(risk_mask) or not np.isfinite(risk_weights).all() or (risk_weights < 0).any() or not (risk_weights > 0).any():
+        raise ValueError("risk_weights must be finite and nonnegative with a positive total")
+    risk_weights = risk_weights / np.max(risk_weights)
+    risk_weights = risk_weights / np.sum(risk_weights)
+
     # calc covariance matrix
     if covar_method == "ledoit-wolf":
-        covar = sklearn.covariance.ledoit_wolf(returns)[0]
+        covar = _calc_ledoit_wolf_covariance(returns)
     elif covar_method == "standard":
-        covar = returns.cov().values
+        covar = _calc_standard_covariance(returns)
     else:
         raise NotImplementedError("covar_method not implemented")
 
@@ -1852,10 +2626,9 @@ def calc_erc_weights(
     if initial_weights is None:
         inv_vol = 1.0 / np.sqrt(np.diagonal(covar))
         initial_weights = inv_vol / inv_vol.sum()
-
-    # default to equal risk weight
-    if risk_weights is None:
-        risk_weights = np.ones(n) / n
+    else:
+        initial_weights = np.asarray(initial_weights)
+        initial_weights = initial_weights.astype(np.result_type(initial_weights.dtype, np.float64), copy=False)
 
     # calc risk parity weights matrix
     if risk_parity_method == "ccd":
@@ -1884,6 +2657,8 @@ def get_num_days_required(offset, period="d", perc_required=0.90, annualization_
         * period (str): Period string.
         * perc_required (float): percentage of number of days
             expected required.
+        * annualization_factor (int): Trading days per year, used when
+            period is 'y'.
 
     """
     x = pd.to_datetime("2010-01-01")
@@ -1908,17 +2683,39 @@ def calc_clusters(returns, n=None, plot=False):
     Calculates the clusters based on k-means
     clustering.
 
+    With automatic cluster selection, a single asset with a defined correlation
+    forms cluster 0 without fitting a model.
+
     Args:
-        * returns (pd.DataFrame): DataFrame of returns
+        * returns (pd.DataFrame): DataFrame of returns with unique asset names.
         * n (int): Specify # of clusters. If None, this
             will be automatically determined
         * plot (bool): Show plot?
 
     Returns:
         * dict with structure: {cluster# : [col names]}
+
+    Raises:
+        * ValueError: If asset names are duplicated or the correlation
+            calculation omits any requested asset.
     """
+    if not returns.columns.is_unique:
+        raise ValueError("Asset names must be unique")
+
     # calculate correlation
     corr = returns.corr()
+
+    # Older pandas can omit object columns, making model coordinates disagree with asset labels.
+    if len(corr) != returns.shape[1]:
+        raise ValueError("Correlation calculation must include every requested asset")
+
+    # A valid singleton has one partition; keep undefined correlations on the model's validation path.
+    if n is None and returns.shape[1] == 1 and len(corr) == 1 and np.isfinite(corr.iloc[0, 0]):
+        if plot:
+            _, ax = plt.subplots()
+            ax.scatter([0.0], [0.0], c=[0], s=90)
+            ax.annotate(corr.columns[0], (0.0, 0.0), size=14)
+        return {0: [corr.columns[0]]}
 
     # calculate dissimilarity matrix
     diss = 1 - corr
@@ -1926,7 +2723,14 @@ def calc_clusters(returns, n=None, plot=False):
     # scale down to 2 dimensions using MDS
     # (multi-dimensional scaling) using the
     # dissimilarity matrix
-    mds = sklearn.manifold.MDS(dissimilarity="precomputed")
+    if Version(sklearn.__version__) >= Version("1.8"):
+        # Keep random initialization after scikit-learn 1.10 changes the default.
+        mds = sklearn.manifold.MDS(metric="precomputed", init="random")
+    else:
+        mds = sklearn.manifold.MDS(dissimilarity="precomputed")
+    # MDS needs distances, not feature names.
+    if any(isinstance(name, str) for name in diss.columns) and any(isinstance(name, (int, np.integer)) for name in diss.columns):
+        diss = diss.to_numpy()
     xy = mds.fit_transform(diss)
 
     def routine(k):
@@ -2001,6 +2805,17 @@ def calc_ftca(returns, threshold=0.5):
     i = 0
     # correlation matrix
     corr = returns.corr()
+    # Preserve labelled lookup and skip-NaN behavior for inputs outside the finite working set.
+    if (
+        len(corr) > 1
+        and not isinstance(corr.index, pd.MultiIndex)
+        and not corr.index.hasnans
+        and corr.index.is_unique
+        and isinstance(threshold, (int, float, np.integer, np.floating))
+    ):
+        values = corr.to_numpy()
+        if np.isfinite(values).all():
+            return _calc_ftca(values, corr.index, threshold)
     # remaining securities to cluster
     remain = list(corr.index.copy())
     n = len(remain)
@@ -2072,42 +2887,108 @@ def calc_ftca(returns, threshold=0.5):
     return res
 
 
+def _calc_ftca(values, labels, threshold):
+    """Cluster finite correlations with unique, non-missing, flat labels.
+
+    Keep pandas' mean-correlation sort for seed ties and the original label
+    iteration for member order and scalar types. Positions own the shrinking
+    working set; high-seed members are assigned before the low-seed cluster.
+    """
+    names = list(labels)
+    remain = np.arange(len(labels))
+    clusters = {}
+    while len(remain):
+        if len(remain) == 1:
+            clusters[len(clusters) + 1] = [names[remain[0]]]
+            break
+
+        means = pd.Series(values[np.ix_(remain, remain)].mean(axis=0), index=labels.take(remain)).sort_values()
+        low_label, high_label = means.index[0], means.index[-1]
+        low, high = labels.get_loc(low_label), labels.get_loc(high_label)
+        remain = remain[(remain != low) & (remain != high)]
+
+        if values[low, high] > threshold:
+            selected = (values[remain, high] + values[remain, low]) / 2.0 > threshold
+            clusters[len(clusters) + 1] = [low_label, high_label] + [names[x] for x in remain[selected]]
+            remain = remain[~selected]
+        else:
+            for seed, label in ((high, high_label), (low, low_label)):
+                selected = values[remain, seed] > threshold
+                clusters[len(clusters) + 1] = [label] + [names[x] for x in remain[selected]]
+                remain = remain[~selected]
+
+    return clusters
+
+
 def limit_weights(weights, limit=0.1):
     """
-    Limits weights and redistributes excedent amount
-    proportionally.
+    Limits weights and redistributes excess proportionally. When uncapped
+    long and short positions offset, shares are based on room below the limit.
+
+    Integer weights are converted to floating point when capping is needed,
+    so redistribution can retain fractional allocations.
 
     ex:
         - weights are {a: 0.7, b: 0.2, c: 0.1}
         - call with limit=0.5
-        - excess 0.2 in a is ditributed to b and c
+        - excess 0.2 in a is distributed to b and c
             proportionally.
             - result is {a: 0.5, b: 0.33, c: 0.167}
 
     Args:
-        * weights (Series): A series describing the weights
+        * weights (Series): A series describing finite weights
         * limit (float): Maximum weight allowed
     """
-    if 1.0 / limit > len(weights):
+    # Preserve invalid-limit behavior while avoiding reciprocal rounding at the feasible boundary.
+    inverse_limit = 1.0 / limit
+    if inverse_limit > 0 and (len(weights) == 0 or limit < 1.0 / len(weights)):
         raise ValueError("invalid limit -> 1 / limit must be <= len(weights)")
 
     if isinstance(weights, dict):
         weights = pd.Series(weights)
 
-    if np.round(weights.sum(), 1) != 1.0:
+    # Keep the original precision through redistribution, which can promote the dtype.
+    budget_rtol = 1e-5
+    if weights.dtype.kind == "f":
+        budget_rtol = max(budget_rtol, np.finfo(weights.dtype.type).eps)
+    return _limit_weights(weights, limit, budget_rtol)
+
+
+def _limit_weights(weights, limit, budget_rtol):
+    if weights.isna().any() or not np.isfinite(weights.to_numpy(dtype=float, na_value=np.nan)).all():
+        raise ValueError("weights must contain only finite values")
+
+    if not np.isclose(weights.sum(), 1.0, rtol=budget_rtol):
         raise ValueError(f"Expecting weights (that sum to 1) - sum is {weights.sum()}")
 
-    res = np.round(weights.copy(), 4)
+    res = weights.copy()
+    # With no excess, normalizing an offsetting long/short position can divide by zero.
+    if 0 < limit < np.inf and not (res > limit).any() and (res < 0).any():
+        return res
+    if pd.api.types.is_integer_dtype(res.dtype) and (res > limit).any():
+        # Fractional redistribution needs float storage; keep uncapped integer weights unchanged.
+        res = res.astype(float)
     to_rebalance = (res[res > limit] - limit).sum()
 
     ok = res[res < limit]
-    ok += (ok / ok.sum()) * to_rebalance
+    total = ok.sum()
+    if len(ok) and (ok == 0).all():
+        # Once positive weights are capped, share remaining excess among zero weights.
+        ok += to_rebalance / len(ok)
+    elif to_rebalance > 0 and len(ok) and abs(total) <= np.finfo(ok.dtype.type if ok.dtype.kind == "f" else float).eps * ok.abs().sum():
+        # Offsetting positions can leave only rounding error in their total.
+        # Distribute by headroom when the total cannot support proportional weights.
+        headroom = limit - ok
+        ok += (headroom / headroom.sum()) * to_rebalance
+    else:
+        ok += (ok / total) * to_rebalance
 
     res[res > limit] = limit
     res[res < limit] = ok
 
-    if any(x > limit for x in res):
-        return limit_weights(res, limit=limit)
+    # Use the same dtype-aware comparison as the redistribution masks above.
+    if (res > limit).any():
+        return _limit_weights(res, limit, budget_rtol)
 
     return res
 
@@ -2127,20 +3008,66 @@ def random_weights(n, bounds=(0.0, 1.0), total=1.0):
         * bounds ((low, high)): bounds for each weight
         * total (float): total sum of the weights
 
+    Raises:
+        * ValueError: if bounds are reversed, the total is infeasible, or a
+          nonempty portfolio has a NaN bound or total.
+
     """
     low = bounds[0]
     high = bounds[1]
 
+    # Widen all-integer constraints before feasibility products and residual negation can wrap.
+    # Keep mixed floating constraints on their native rounding path; durations are not integer weights.
+    if isinstance(n, (int, np.integer)) and all(
+        type(value) is int or ((isinstance(value, np.integer) or (type(value) is np.ndarray and value.ndim == 0)) and value.dtype.kind in "iu") for value in (n, low, high)
+    ):
+        n, low, high = (int(value) for value in (n, low, high))
+
     if high < low:
         raise ValueError("Higher bound must be greater or equal to lower bound")
 
-    if n * high < total or n * low > total:
+    upper_too_low = n * high < total
+    if upper_too_low or n * low > total:
+        # Multiplication can round n * (total / n) below total at a feasible cap.
+        if upper_too_low and isinstance(n, (int, np.integer)) and n > 0 and total > 0 and all(np.ndim(value) == 0 for value in (low, high, total)):
+            upper = np.asarray(high).item()
+            if isinstance(upper, (float, np.floating)):
+                try:
+                    cap = np.asarray(total / n).item()
+                    # Compare stored values exactly; NumPy can round a Python float
+                    # to a smaller float32 operand during an ordinary equality test.
+                    upper_ratio = upper.as_integer_ratio()
+                    equal_cap = upper_ratio == cap.as_integer_ratio()
+                    if equal_cap:
+                        # Normalize exact scalar ratios so an absolute tolerance cannot
+                        # hide a budget shortfall when the quotient underflows.
+                        total_ratio = np.asarray(total).item().as_integer_ratio()
+                        budget_ratio = int(n) * upper_ratio[0] * total_ratio[1] / (upper_ratio[1] * total_ratio[0])
+                        equal_cap = abs(budget_ratio - 1.0) <= 1e-14
+                    if equal_cap and low > 0:
+                        # Compare positive lower bounds exactly too; a weak NumPy
+                        # comparison can conceal that the stored interval is reversed.
+                        lower = np.asarray(low).item()
+                        lower_ratio = (int(lower), 1) if isinstance(lower, (int, np.integer)) else lower.as_integer_ratio()
+                        equal_cap = lower_ratio[0] * upper_ratio[1] <= upper_ratio[0] * lower_ratio[1]
+                except (AttributeError, OverflowError, TypeError, ValueError):
+                    equal_cap = False
+                if equal_cap and low <= upper:
+                    # The cap forces equal weights; immutable scalars avoid aliasing a caller's array.
+                    return [upper] * n
         raise ValueError("solution not possible with given n and bounds")
 
     w = [0] * n
     tgt = -float(total)
+    # NumPy 1 lets a zero-dimensional floating count reach range(n).
+    # Construct it first to preserve its TypeError before checking NaN.
+    indices = range(n)
+    # NaN is unequal to itself; self-comparison also avoids NumPy checks
+    # that can reject valid large Python integers.
+    if n > 0 and (low != low or high != high or total != total):  # noqa: PLR0124
+        raise ValueError("bounds and total must not be NaN for a nonempty portfolio")
 
-    for i in range(n):
+    for i in indices:
         rn = n - i - 1
         rhigh = rn * high
         rlow = rn * low
@@ -2170,13 +3097,15 @@ def plot_heatmap(data, title="Heatmap", show_legend=True, show_labels=True, labe
         * label_fmt (str): Label format string
         * vmin (float): Min value for scale
         * vmax (float): Max value for scale
+        * figsize ((x,y)): figure size
+        * label_color (str): Color of the value labels
         * cmap (string): Color map
         * kwargs: Passed to matplotlib's pcolor
 
     """
     fig, ax = plt.subplots(figsize=figsize)
 
-    heatmap = ax.pcolor(data, vmin=vmin, vmax=vmax, cmap=cmap)
+    heatmap = ax.pcolor(data, vmin=vmin, vmax=vmax, cmap=cmap, **kwargs)
     # for some reason heatmap has the y values backwards....
     ax.invert_yaxis()
 
@@ -2186,21 +3115,27 @@ def plot_heatmap(data, title="Heatmap", show_legend=True, show_labels=True, labe
     if show_legend:
         fig.colorbar(heatmap)
 
+    # Nearest shading centers this regular grid on integers instead of half-integers.
+    shading = kwargs.get("shading")
+    if shading is None:
+        shading = plt.rcParams.get("pcolor.shading", "flat")
+    offset = 0.0 if shading.lower() == "nearest" else 0.5
+
     if show_labels:
         vals = data.values
-        for x in range(data.shape[0]):
-            for y in range(data.shape[1]):
+        for x in range(data.shape[1]):
+            for y in range(data.shape[0]):
                 plt.text(
-                    x + 0.5,
-                    y + 0.5,
+                    x + offset,
+                    y + offset,
                     format(vals[y, x], label_fmt),
                     horizontalalignment="center",
                     verticalalignment="center",
                     color=label_color,
                 )
 
-    plt.yticks(np.arange(0.5, len(data.index), 1), data.index)
-    plt.xticks(np.arange(0.5, len(data.columns), 1), data.columns)
+    plt.yticks(np.arange(len(data.index)) + offset, data.index)
+    plt.xticks(np.arange(len(data.columns)) + offset, data.columns)
 
     return plt
 
@@ -2208,8 +3143,19 @@ def plot_heatmap(data, title="Heatmap", show_legend=True, show_labels=True, labe
 def plot_corr_heatmap(data, **kwargs):
     """
     Plots the correlation heatmap for a given DataFrame.
+
+    The colors span correlations from -1 to 1 unless other limits are given.
+
+    Args:
+        * data (DataFrame): DataFrame whose column correlations are plotted.
+        * kwargs: Passed to :func:`plot_heatmap`, including ``vmin`` and ``vmax``
+
     """
-    return plot_heatmap(data.corr(), vmin=-1, vmax=1, **kwargs)
+    # Named scales accept limits. Normalize instances specify their own limits.
+    if kwargs.get("norm") is None or isinstance(kwargs["norm"], str):
+        kwargs.setdefault("vmin", -1)
+        kwargs.setdefault("vmax", 1)
+    return plot_heatmap(data.corr(), **kwargs)
 
 
 def rollapply(data, window, fn):
@@ -2218,14 +3164,20 @@ def rollapply(data, window, fn):
 
     Args:
         * data (Series or DataFrame): Series or DataFrame
-        * window (int): Window size
+        * window (int): Positive window size
         * fn (function): Function to apply over the rolling window.
             For a series, the return value is expected to be a single
-            number. For a DataFrame, it shuold return a new row.
+            number. For a DataFrame, it should return a new row. Complete
+            uniquely labeled Series rows are aligned to unique DataFrame
+            columns. Other row results retain positional assignment.
 
     Returns:
         * Object of same dimensions as data
     """
+    if isinstance(window, (bool, np.bool_)) or not isinstance(window, (int, np.integer)) or window < 1:
+        raise ValueError("window must be a positive integer")
+    window = int(window)
+
     res = data.copy().astype(float)
     res[:] = np.nan
     n = len(data)
@@ -2233,8 +3185,66 @@ def rollapply(data, window, fn):
     if window > n:
         return res
 
+    # Buffer ordinary floats to avoid repeated pandas assignment; other result types need
+    # pandas conversion, warning and rejection behavior for the rest of the call.
+    buffer = np.full(n, np.nan) if type(data) is pd.Series and type(window) is int and window >= 1 else None
+    frame_buffer = None
+    # Match pandas' single-block assignment path: column-wise bulk writes can add legacy
+    # deprecation warnings. The result's storage may differ from the current global option.
+    if (
+        type(data) is pd.DataFrame
+        and type(window) is int
+        and window >= 1
+        and getattr(getattr(res, "_mgr", None), "is_single_block", False)
+        and all(isinstance(dtype, np.dtype) and dtype == np.dtype(float) for dtype in data.dtypes)
+    ):
+        frame_buffer = np.full(data.shape, np.nan)
+
     for i in range(window - 1, n):
-        res.iloc[i] = fn(data.iloc[i - window + 1 : i + 1])
+        row = fn(data.iloc[i - window + 1 : i + 1])
+        if buffer is not None:
+            # Scalar pandas assignment honors use_inf_as_na on older pandas.
+            if type(row) in (float, np.float64) and not np.isinf(row):
+                buffer[i] = row
+                continue
+            res.iloc[:] = buffer
+            buffer = None
+        if (
+            isinstance(res, pd.DataFrame)
+            and isinstance(row, pd.Series)
+            and not row.index.equals(res.columns)
+            and res.columns.is_unique
+            and row.index.is_unique
+            and len(row) == len(res.columns)
+        ):
+            # Match labels exactly, avoiding specialized lookups such as interval containment.
+            row_labels = pd.Index(row.index, dtype=object, tupleize_cols=False)
+            columns = pd.Index(res.columns, dtype=object, tupleize_cols=False)
+            positions = row_labels.get_indexer(columns)
+            if (positions >= 0).all() and row_labels.take(positions).equals(columns):
+                row = row.iloc[positions]
+        if frame_buffer is not None:
+            # Store aligned float64 rows once, avoiding repeated pandas assignment. Other rows
+            # retain native conversion, warnings and option-sensitive infinity handling.
+            # Inspect numerical storage so pandas' ufunc machinery cannot copy callback metadata.
+            if (
+                type(row) in (pd.Series, np.ndarray)
+                and row.ndim == 1
+                and isinstance(row.dtype, np.dtype)
+                and row.dtype == np.dtype(float)
+                and len(row) == res.shape[1]
+                and not np.isinf(np.asarray(row)).any()
+            ):
+                frame_buffer[i] = row
+                continue
+            res.iloc[:] = frame_buffer
+            frame_buffer = None
+        res.iloc[i] = row
+
+    if buffer is not None:
+        res.iloc[:] = buffer
+    if frame_buffer is not None:
+        res.iloc[:] = frame_buffer
 
     return res
 
@@ -2248,7 +3258,14 @@ def _winsorize_wrapper(x, limits):
             return x
 
         notnanx = ~pd.isna(x)
-        x[notnanx] = scipy.stats.mstats.winsorize(x[notnanx], limits=limits)
+        observed = x[notnanx]
+        if isinstance(x.dtype, pd.api.extensions.ExtensionDtype) and pd.api.types.is_float_dtype(x.dtype):
+            # SciPy requires a NumPy dtype rather than a pandas nullable floating dtype.
+            observed = observed.to_numpy(dtype=float)
+        elif isinstance(x.dtype, pd.api.extensions.ExtensionDtype) and pd.api.types.is_integer_dtype(x.dtype):
+            # Keep integer cut points exact, including values too large for float64.
+            observed = observed.to_numpy(dtype=x.dtype.numpy_dtype)
+        x[notnanx] = scipy.stats.mstats.winsorize(observed, limits=limits)
         return x
     else:
         return scipy.stats.mstats.winsorize(x, limits=limits)
@@ -2264,7 +3281,7 @@ def winsorize(x, axis=0, limits=0.01):
     if isinstance(x, pd.DataFrame):
         return x.apply(_winsorize_wrapper, axis=axis, args=(limits,))
     else:
-        return pd.Series(_winsorize_wrapper(x, limits).values, index=x.index)
+        return pd.Series(_winsorize_wrapper(x, limits).values, index=x.index, name=x.name)
 
 
 def rescale(x, min=0.0, max=1.0, axis=0):
@@ -2273,9 +3290,34 @@ def rescale(x, min=0.0, max=1.0, axis=0):
     """
 
     def innerfn(x, min, max):
-        return np.interp(x, [np.min(x), np.max(x)], [min, max])
+        values = x
+        if isinstance(x.dtype, pd.api.extensions.ExtensionDtype) and pd.api.types.is_numeric_dtype(x.dtype) and x.hasnans:
+            # NumPy interpolation needs floating NaNs; entirely missing slices have no bounds.
+            if not x.count():
+                return pd.Series(np.nan, index=x.index, name=x.name)
+            values = x.to_numpy(dtype=float, na_value=np.nan)
+        return pd.Series(np.interp(values, [np.min(x), np.max(x)], [min, max]), index=x.index, name=x.name)
 
     if isinstance(x, pd.DataFrame):
+        # Leave mixed/extension dtypes and non-finite rows on pandas' existing path.
+        if (
+            type(x) is pd.DataFrame
+            and isinstance(axis, (int, str))
+            and axis in (1, "columns")
+            and not x.empty
+            and x.dtypes.nunique() == 1
+            and isinstance(x.dtypes.iloc[0], np.dtype)
+        ):
+            values = x.to_numpy()
+            if values.dtype.kind in "iuf" and values.dtype.itemsize <= 8 and np.isfinite(values).all():
+                # Batch extrema without constructing a pandas Series for every row.
+                # Keep np.interp's precision and constant-row rules instead of an affine rewrite.
+                lower = values.min(axis=1)
+                upper = values.max(axis=1)
+                result = np.array([np.interp(row, [low, high], [min, max]) for row, low, high in zip(values, lower, upper)])
+                # Match apply's inference step to preserve version-specific axis sharing.
+                # Finalize as apply does for attrs and duplicate-label flags.
+                return pd.DataFrame(result, index=x.index, columns=x.columns).infer_objects().__finalize__(x, method="apply")
         return x.apply(
             innerfn,
             axis=axis,
@@ -2285,7 +3327,7 @@ def rescale(x, min=0.0, max=1.0, axis=0):
             ),
         )
     else:
-        return pd.Series(innerfn(x, min, max), index=x.index)
+        return innerfn(x, min, max)
 
 
 def annualize(returns, durations, one_year=365.0):
@@ -2296,7 +3338,7 @@ def annualize(returns, durations, one_year=365.0):
         (1 + returns) ** (1 / (durations / one_year)) - 1
 
     """
-    return np.power(1.0 + returns, 1.0 / (durations / one_year)) - 1.0
+    return np.power(1.0 + _widen_float_returns(returns, _wide_return_dtype), 1.0 / (durations / one_year)) - 1.0
 
 
 def deannualize(returns, nperiods):
@@ -2311,73 +3353,175 @@ def deannualize(returns, nperiods):
     """
     if nperiods is None:
         nperiods = infer_nperiods(returns)
-    return np.power(1 + returns, 1.0 / nperiods) - 1.0
+    return np.power(1 + _widen_float_returns(returns, _wide_return_dtype), 1.0 / nperiods) - 1.0
 
 
 def infer_freq(data):
     """
-        Infer the most likely frequency given the input index. If the frequency is
+    Infer the most likely frequency given the input index. If the frequency is
     uncertain or index is not DateTime like, just return None
-        Args:
-            * data (DataFrame, Series): Any timeseries dataframe or series
+
+    Args:
+        * data (DataFrame, Series): Any timeseries dataframe or series
     """
     try:
-        if _PANDAS_TWO:
-            return pd.infer_freq(data.index)
-        else:
-            return pd.infer_freq(data.index, warn=False)
+        # Older pandas interprets numeric row labels as nanosecond timestamps.
+        if data.index.inferred_type in ("integer", "floating", "mixed-integer-float"):
+            return None
+        return _infer_freq_str(data.index)
     except (AttributeError, TypeError, ValueError):
         return None
 
 
+def _infer_freq_str(index):
+    """
+    Return ``pd.infer_freq(index)`` as a string, or None.
+
+    pandas 3.1 warns that ``pd.infer_freq`` will return a ``DateOffset`` instead of a
+    string, and pandas 4 (or ``pd.set_option("future.infer_freq_returns_offset", True)``)
+    does. ffn parses the string, so take either and return the offset's ``freqstr``.
+    """
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message="A future version of pandas will return a BaseOffset")
+        freq = pd.infer_freq(index)
+    return getattr(freq, "freqstr", freq)
+
+
+# Number of periods in a year for offset aliases whose length is fixed.
+# Sub-daily and daily aliases depend on `annualization_factor` and are handled
+# in `_whole_periods_str_to_nperiods`.
+_FIXED_PERIODS_PER_YEAR = {
+    "Y": 1,
+    "A": 1,
+    "Q": 4,
+    "M": 12,
+    # A weekday of every month, e.g. "WOM-3FRI" for the third Friday
+    "WOM": 12,
+    "W": 52,
+}
+
+# Daily-or-shorter aliases, as a multiple of `annualization_factor`.
+_ANNUALIZATION_MULTIPLES = {
+    "D": 1,
+    "B": 1,
+    "C": 1,
+    # pandas infers business hours from eight hourly rows a day
+    "BH": 8,
+    "H": 24,
+    "T": 24 * 60,
+    "S": 24 * 60 * 60,
+    "L": 24 * 60 * 60 * 1_000,
+    "U": 24 * 60 * 60 * 1_000_000,
+    "N": 24 * 60 * 60 * 1_000_000_000,
+}
+
+
+def _normalize_freq_code(freq):
+    """Reduce a pandas offset alias to a bare period code.
+
+    Strips the anchor suffix ("W-SUN" -> "W", "QE-DEC" -> "Q"), the start/end
+    suffix introduced in pandas 2.2 ("ME" -> "M", "YE" -> "Y") and a leading
+    business-day marker ("BME" -> "M"). Returns None if nothing recognisable
+    is left.
+    """
+    if not freq:
+        return None
+
+    # "W-SUN", "QE-DEC", "YE-DEC" -> "W", "QE", "YE"
+    code = freq.split("-", 1)[0]
+
+    # Modern sub-daily aliases are case sensitive: "ms" is milliseconds,
+    # while "MS" is month start. Normalize them before upper casing.
+    case_sensitive = {"min": "T", "ms": "L", "us": "U", "ns": "N"}
+    code = case_sensitive.get(code, code)
+
+    code = code.upper()
+
+    # A business-day marker on a longer period is still that period:
+    # "BME" (business month end) annualizes the same way as "M".
+    if len(code) > 1 and code.startswith("B") and code[1] in ("M", "Q", "Y", "A"):
+        code = code[1:]
+
+    # pandas 2.2 start/end suffixes: "ME", "MS", "QE", "QS", "YE", "YS", "AS".
+    if len(code) == 2 and code[1] in ("E", "S") and code[0] in ("M", "Q", "Y", "A"):
+        code = code[0]
+
+    return code or None
+
+
 def _whole_periods_str_to_nperiods(freq, annualization_factor=None):
     annualization_factor = TRADING_DAYS_PER_YEAR if annualization_factor is None else annualization_factor
-    if freq in ("Y", "A"):
-        return 1
-    if freq == "M":
-        return 12
-    if freq == "D":
-        return annualization_factor
-    if freq in ("H", "h"):
-        return annualization_factor * 24
-    if freq == "T":
-        return annualization_factor * 24 * 60
-    if freq in ("S", "s"):
-        return annualization_factor * 24 * 60 * 60
+
+    code = _normalize_freq_code(freq)
+    if code is None:
+        return None
+
+    if code in _FIXED_PERIODS_PER_YEAR:
+        return _FIXED_PERIODS_PER_YEAR[code]
+    if code in _ANNUALIZATION_MULTIPLES:
+        return annualization_factor * _ANNUALIZATION_MULTIPLES[code]
     return None
 
 
 def infer_nperiods(data, annualization_factor=None):
+    """
+    Infer the number of periods per year from the frequency of the index.
+
+    With the default factor, daily and business-day data give 252 periods per
+    year, data spaced every two days give 126, and monthly data give 12.
+    Dates on the same weekday of every month, such as each third Friday, are
+    monthly. Business-hour data have eight periods per day.
+    If the dates do not reveal a frequency, an attached CustomBusinessDay
+    offset supplies the business-day cadence.
+
+    Args:
+        * data (pandas.Series, pandas.DataFrame): Data with a datetime-like index,
+          such as a ``DatetimeIndex`` or ``TimedeltaIndex``.
+        * annualization_factor (int): Days per year used for daily, business-day,
+          and subdaily frequencies. Defaults to ``TRADING_DAYS_PER_YEAR`` (252).
+          Weekly, monthly, quarterly, and yearly frequencies use fixed counts.
+
+    Returns:
+        * int, float or None -- Periods per year, or ``None`` if the frequency
+          cannot be inferred or is unsupported.
+
+    """
     annualization_factor = annualization_factor or TRADING_DAYS_PER_YEAR
     freq = infer_freq(data)
 
     if freq is None:
+        offset = getattr(getattr(data, "index", None), "freq", None)
+        if not isinstance(offset, pd.offsets.CustomBusinessDay):
+            return None
+        freq = f"{offset.n}B"
+
+    # Split a leading multiplier off the alias, e.g. "30min" -> (30, "min").
+    # A descending index yields a negative multiplier, e.g. "-30min".
+    rest = freq
+    if rest[:1] in ("-", "+"):
+        rest = rest[1:]
+
+    num_str = ""
+    while rest and rest[0].isdigit():
+        num_str += rest[0]
+        rest = rest[1:]
+
+    nperiods = _whole_periods_str_to_nperiods(rest, annualization_factor)
+    if nperiods is None:
         return None
 
-    if _PANDAS_TWO_TWO:
-        # pandas 2.2+ compatibility
-        if "min" in freq:
-            freq = freq.replace("min", "T")
-        if "ME" in freq:
-            freq = freq.replace("ME", "M")
-        if "YE" in freq:
-            freq = freq.replace("YE-DEC", "Y")
-            freq = freq.replace("YE", "Y")
+    if not num_str:
+        return nperiods
 
-    if len(freq) == 1:
-        return _whole_periods_str_to_nperiods(freq, annualization_factor)
     try:
-        if freq.startswith("A"):
-            return 1
-        else:
-            whole_periods_str = freq[-1]
-            num_str = freq[:-1]
-            num = int(num_str)
-            return _whole_periods_str_to_nperiods(whole_periods_str, annualization_factor) / abs(num)
-    except KeyboardInterrupt:
-        raise
+        num = int(num_str)
     except (TypeError, ValueError):
         return None
+
+    if num == 0:
+        return None
+
+    return nperiods / abs(num)
 
 
 def calc_sortino_ratio(returns, rf=0.0, nperiods=None, annualize=True):
@@ -2387,27 +3531,48 @@ def calc_sortino_ratio(returns, rf=0.0, nperiods=None, annualize=True):
 
     Args:
         * returns (Series or DataFrame): Returns
-        * rf (float, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ expressed in yearly (annualized) terms or return series.
+        * rf (float, np.floating, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ expressed in yearly (annualized) terms or return series.
         * nperiods (int): Number of periods used for annualization. Must be
-            provided if rf is non-zero and rf is not a price series
+            provided or inferable if annualize=True or rf is a non-zero scalar.
+        * annualize (bool): Annualize the result. Defaults to True. A non-zero
+            scalar risk-free rate still needs nperiods when annualize=False.
+
+    Raises:
+        * ValueError: If nperiods cannot be inferred and is needed for annualization
+            or a non-zero scalar risk-free rate. Supply nperiods explicitly, or
+            use annualize=False for a per-period ratio with no scalar rate conversion.
 
     """
-    if isinstance(rf, float) and rf != 0 and nperiods is None:
-        raise ValueError("nperiods must be set if rf != 0 and rf is not a price series")
-
+    # An inferable return frequency is sufficient to deannualize a scalar rate.
     if nperiods is None:
         nperiods = infer_nperiods(returns)
 
-    er = returns.to_excess_returns(rf, nperiods=nperiods)
+    if isinstance(rf, _FLOATING_SCALAR_TYPES) and rf != 0 and nperiods is None:
+        raise ValueError("nperiods must be set or inferable if rf is a non-zero scalar")
 
-    negative_returns = er.clip(upper=0.0)
+    dtypes = (returns.dtype,) if isinstance(returns, pd.Series) else returns.dtypes
+    if all(dtype.kind in "iuf" for dtype in dtypes) and any(dtype.kind in "iu" for dtype in dtypes):
+        # Promote before excess-return arithmetic and reductions can overflow.
+        returns = returns.astype(float)
+        if isinstance(rf, pd.Series) and rf.dtype.kind in "iu":
+            rf = rf.astype(float)
+    return _calc_sortino_ratio(returns.to_excess_returns(rf, nperiods=nperiods), nperiods, annualize)
+
+
+def _calc_sortino_ratio(er, nperiods, annualize=True):
+    """Calculate Sortino from already aligned excess returns."""
+    if annualize and nperiods is None:
+        raise ValueError("Cannot infer return frequency. Pass nperiods or set annualize=False.")
+
+    if isinstance(er, pd.Series) and er.dtype.kind == "f":
+        negative_returns = np.minimum(er, 0.0)
+    else:
+        negative_returns = er.clip(upper=0.0)
     downside_deviation = np.sqrt((negative_returns**2).mean())
     with np.errstate(invalid="ignore", divide="ignore"):
         res = np.divide(er.mean(), downside_deviation)
 
     if annualize:
-        if nperiods is None:
-            nperiods = 1
         return res * np.sqrt(nperiods)
 
     return res
@@ -2417,11 +3582,15 @@ def to_excess_returns(returns, rf, nperiods=None):
     """
     Given a series of returns, it will return the excess returns over rf.
 
+    A Series risk-free return is aligned to the return index. For DataFrame
+    returns, it is subtracted from every column by date. Float16 returns
+    are promoted to float64 before subtraction to preserve small excess returns.
+
     Args:
         * returns (Series, DataFrame): Returns
-        * rf (float, Series): `Risk-Free rate(s) <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ expressed in annualized term or return series
+        * rf (float, np.floating, Series): `Risk-Free rate(s) <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ expressed in annualized term or return series
         * nperiods (int): Optional. If provided, will convert rf to different
-            frequency using deannualize only if rf is a float
+            frequency using deannualize only if rf is a floating scalar
     Returns:
         * excess_returns (Series, DataFrame): Returns - rf
 
@@ -2429,11 +3598,20 @@ def to_excess_returns(returns, rf, nperiods=None):
     if nperiods is None:
         nperiods = infer_nperiods(returns)
 
-    if isinstance(rf, float) and nperiods is not None:
-        _rf = deannualize(rf, nperiods)
+    if isinstance(rf, _FLOATING_SCALAR_TYPES) and nperiods is not None:
+        # Promote low-precision NumPy scalars before calculating a much smaller
+        # per-period rate, which could otherwise round to zero.
+        scalar_rf = float(rf.item()) if isinstance(rf, np.floating) else rf
+        _rf = deannualize(scalar_rf, nperiods)
     else:
         _rf = rf
 
+    # Small float16 moves can lose the rate adjustment or square to zero in risk ratios.
+    returns = _widen_float_returns(returns, _volatility_dtype)
+    if isinstance(_rf, pd.Series):
+        return _diff_returns(returns, _rf)
+
+    # Retain native column broadcasting for a DataFrame risk-free input.
     return returns - _rf
 
 
@@ -2445,65 +3623,887 @@ def calc_calmar_ratio(prices):
         * prices (Series, DataFrame): Price series
 
     """
-    return np.divide(prices.calc_cagr(), abs(prices.calc_max_drawdown()))
+    cagr = prices.calc_cagr()
+    if isinstance(cagr, pd.Series):
+        defined = cagr.notna().to_numpy()
+        if not defined.any():
+            return cagr
+        if not defined.all():
+            # Skip undefined columns before calculating drawdowns, then restore positions.
+            drawdown = prices.iloc[:, defined].calc_max_drawdown().set_axis(np.flatnonzero(defined))
+            drawdown = drawdown.reindex(range(len(cagr))).set_axis(cagr.index)
+            return np.divide(cagr, abs(drawdown))
+    elif pd.isna(cagr):
+        return cagr
+    return np.divide(cagr, abs(prices.calc_max_drawdown()))
 
 
 def to_ulcer_index(prices):
     """
-    Calculates the Ulcer Index for a series of investment returns.
+    Calculates the Ulcer Index from price levels.
 
     Converts from prices -> `Ulcer index <https://www.investopedia.com/terms/u/ulcerindex.asp>`_
 
     See https://en.wikipedia.org/wiki/Ulcer_index
 
+    Method ignores all gaps of NaN's in the price series.
+
     Args:
-        prices (pandas.Series or numpy.ndarray): A series of investment returns.
+        * prices (Series, DataFrame, ndarray): Prices
 
     Returns:
-        float: The Ulcer Index.
+        * float (Series if prices has more than one column) -- The Ulcer Index in percentage points.
     """
+    if not isinstance(prices, PandasObject):
+        prices = pd.DataFrame(prices) if np.ndim(prices) > 1 else pd.Series(prices)
 
-    # calculate the maximum value seen so far at each point in time
-    max_values = np.maximum.accumulate(prices)
+    # to_drawdown_series carries the last known price across a gap and leaves
+    # the observations before the first price as NaN. Without it,
+    # np.maximum.accumulate propagates the first NaN over the whole tail and
+    # the mean below then skips those rows, returning the Ulcer Index of the
+    # prefix before the gap as a confident number rather than an error.
+    #
+    # Drawdowns are expressed in percentage points here.
+    squared_drawdowns = np.square(to_drawdown_series(prices) * 100)
 
-    # calculate the drawdowns relative to the maximum values
-    drawdowns = ((prices - max_values) / max_values) * 100
-
-    # calculate the squared drawdowns
-    squared_drawdowns = np.square(drawdowns)
-
-    # calculate the average of the squared drawdowns
-    avg_squared_drawdowns = np.mean(squared_drawdowns)
-
-    # calculate the square root of the average squared drawdowns
-    ulcer_index = np.sqrt(avg_squared_drawdowns)
-    return ulcer_index
+    # axis=0 so a DataFrame reduces per column, as every other ffn measure
+    # does, rather than pooling every column into one scalar
+    return np.sqrt(np.mean(squared_drawdowns, axis=0))
 
 
 def to_ulcer_performance_index(prices, rf=0.0, nperiods=None):
     """
     Converts from prices -> `ulcer performance index <https://www.investopedia.com/terms/u/ulcerindex.asp>`_.
 
-    See https://en.wikipedia.org/wiki/Ulcer_index
+    See https://www.tangotools.com/ui/ui.htm
+
+    The numerator is the investment's compound annual return minus the annual
+    risk-free return. The Ulcer Index can still vary with sampling frequency.
+    Price gaps are forward-filled. Fewer than two prices, zero elapsed time,
+    or missing risk-free returns within the holding period produce NaN.
 
     Args:
         * prices (Series, DataFrame): Prices
-        * rf (float, Series): `Risk-free rate of return <https://www.investopedia.com/terms/r/risk-freerate.asp>`_. Assumed to be expressed in
-            yearly (annualized) terms or return series
-        * nperiods (int): Used to deannualize rf if rf is provided (non-zero)
+        * rf (int, float, np.integer, np.floating, Series): Annual `risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ when scalar,
+            or per-period return Series aligned to the price index.
+        * nperiods (int): Positive periods per year, required for prices without
+            a datetime or timedelta index. Dated prices use elapsed calendar time.
 
     """
-    if nperiods is None:
-        nperiods = infer_nperiods(prices)
-
-    if isinstance(rf, float) and rf != 0 and nperiods is None:
-        raise ValueError("nperiods must be set if rf != 0 and rf is not a price series")
-
-    er = prices.to_returns().to_excess_returns(rf, nperiods=nperiods)
+    # to_ulcer_index carries the last known price across a gap, so fill here
+    # too. Otherwise the numerator is a return over the raw series while the
+    # denominator is an Ulcer Index over the filled one.
+    prices = _fill_drawdown_prices(prices)
+    annual_excess = _annual_excess_return(prices, rf, nperiods)
 
     # to_ulcer_index is expressed in percentage points, so put the excess
     # return on the same scale before dividing
-    return np.divide(er.mean() * 100.0, prices.to_ulcer_index())
+    return np.divide(annual_excess * 100.0, prices.to_ulcer_index())
+
+
+def _annual_excess_return(prices, rf, nperiods):
+    """
+    Compound annual return of forward-filled ``prices`` minus the annual
+    risk-free return over the same holding period, per column.
+
+    Shared by :func:`to_ulcer_performance_index` and :func:`to_pain_ratio`.
+    See :func:`to_ulcer_performance_index` for how ``rf`` and ``nperiods`` are read.
+    """
+
+    def annual_excess_return(column):
+        column = column.dropna()
+        if len(column) < 2:
+            return np.nan
+        if isinstance(column.index, (pd.DatetimeIndex, pd.TimedeltaIndex)):
+            years = year_frac(column.index[0], column.index[-1])
+        else:
+            if nperiods is None or nperiods <= 0:
+                raise ValueError("nperiods must be positive for prices without a datetime or timedelta index")
+            years = (len(column) - 1) / nperiods
+        if years == 0:
+            return np.nan
+
+        annual_return = np.power(np.divide(column.iloc[-1], column.iloc[0]), 1 / years) - 1
+        if isinstance(rf, (int, float, np.integer, np.floating)):
+            annual_rf = float(rf)
+        else:
+            # The first price anchors the period; its preceding return is excluded.
+            rates = rf.reindex(prices.index).iloc[len(prices) - len(column) + 1 :]
+            if rates.isna().any():
+                return np.nan
+            growth = np.prod(1.0 + rates.to_numpy(dtype=float))
+            annual_rf = np.power(growth, 1 / years) - 1
+        return annual_return - annual_rf
+
+    if isinstance(prices, pd.DataFrame):
+        return pd.Series([annual_excess_return(prices.iloc[:, i]) for i in range(prices.shape[1])], index=prices.columns, dtype=float)
+    return annual_excess_return(prices)
+
+
+def to_pain_index(prices):
+    """
+    Calculates the Pain Index from price levels.
+
+    The Pain Index, introduced by Zephyr Associates, is the mean absolute
+    drawdown below the running peak over the whole series. It weights every
+    drawdown by its depth and duration, where :func:`to_ulcer_index` squares
+    the depth first, so the Pain Index is never larger than the Ulcer Index
+    of the same prices.
+
+    Method ignores all gaps of NaN's in the price series.
+
+    Args:
+        * prices (Series, DataFrame, ndarray): Prices
+
+    Returns:
+        * float (Series if prices has more than one column) -- The Pain Index in percentage points.
+    """
+    if not isinstance(prices, PandasObject):
+        prices = pd.DataFrame(prices) if np.ndim(prices) > 1 else pd.Series(prices)
+
+    # Same gap handling and units as to_ulcer_index: to_drawdown_series
+    # carries the last known price across a gap, and the result is in
+    # percentage points.
+    absolute_drawdowns = np.abs(to_drawdown_series(prices) * 100)
+
+    # axis=0 so a DataFrame reduces per column
+    return np.mean(absolute_drawdowns, axis=0)
+
+
+def to_pain_ratio(prices, rf=0.0, nperiods=None):
+    """
+    Converts from prices -> Pain ratio.
+
+    The numerator is the investment's compound annual return minus the annual
+    risk-free return, as in :func:`to_ulcer_performance_index`, and the
+    denominator is the :func:`to_pain_index`. Price gaps are forward-filled.
+    Fewer than two prices, zero elapsed time, or missing risk-free returns
+    within the holding period produce NaN.
+
+    Args:
+        * prices (Series, DataFrame): Prices
+        * rf (int, float, np.integer, np.floating, Series): Annual `risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ when scalar,
+            or per-period return Series aligned to the price index.
+        * nperiods (int): Positive periods per year, required for prices without
+            a datetime or timedelta index. Dated prices use elapsed calendar time.
+
+    """
+    prices = _fill_drawdown_prices(prices)
+    annual_excess = _annual_excess_return(prices, rf, nperiods)
+
+    # to_pain_index is expressed in percentage points, so put the excess
+    # return on the same scale before dividing
+    return np.divide(annual_excess * 100.0, prices.to_pain_index())
+
+
+def _observed_values(column):
+    """Return the non-missing values of a Series as a float64 array."""
+    values = _to_float_array(column)
+    return values[~np.isnan(values)]
+
+
+def _reduce_returns(returns, fn):
+    """
+    Apply ``fn`` to the non-missing float64 values of each return column.
+
+    A Series (or 1-d ndarray) gives a float and a DataFrame (or 2-d ndarray)
+    gives a Series indexed by column, so every column is measured on its own
+    observations.
+    """
+    if not isinstance(returns, PandasObject):
+        returns = pd.DataFrame(returns) if np.ndim(returns) > 1 else pd.Series(returns)
+
+    if isinstance(returns, pd.DataFrame):
+        return pd.Series([fn(_observed_values(returns.iloc[:, i])) for i in range(returns.shape[1])], index=returns.columns, dtype=float)
+    return fn(_observed_values(returns))
+
+
+def _return_quantiles(values, cutoffs):
+    if np.isfinite(values).all():
+        return np.quantile(values, cutoffs)
+    # Interpolate by rank so an infinite endpoint doesn't corrupt an exact rank.
+    return np.interp(np.asarray(cutoffs) * (len(values) - 1), np.arange(len(values)), np.sort(values))
+
+
+def calc_omega_ratio(returns, threshold=0.0):
+    """
+    Calculates the `Omega ratio <https://en.wikipedia.org/wiki/Omega_ratio>`_ of a return series.
+
+    The Omega ratio is the sum of the returns above ``threshold`` (measured
+    from the threshold) divided by the sum of the shortfalls below it. A value
+    above 1 means the gains over the threshold outweigh the losses under it.
+
+    Missing returns are ignored. An empty series gives NaN. When no return
+    falls below the threshold the result is ``inf`` if some return is above
+    it and NaN if every return equals it.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * threshold (float): Minimum acceptable return per period, in the same
+            units as ``returns``. It is not annualized. Defaults to 0.
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+
+    def omega(values):
+        if len(values) == 0:
+            return np.nan
+        excess = values - threshold
+        gains = excess[excess > 0].sum()
+        losses = np.abs(excess[excess < 0].sum())
+        with np.errstate(invalid="ignore", divide="ignore"):
+            return np.divide(gains, losses)
+
+    return _reduce_returns(returns, omega)
+
+
+def calc_tail_ratio(returns, cutoff=0.05):
+    """
+    Calculates the tail ratio of a return series.
+
+    The tail ratio is the absolute value of the ``1 - cutoff`` quantile of the
+    returns divided by the absolute value of the ``cutoff`` quantile. With the
+    default cutoff it compares the 95th and 5th percentiles: a ratio of 0.5
+    means the bad tail is twice as large as the good one. Quantiles use linear
+    interpolation, as in ``numpy.percentile``.
+
+    Missing returns are ignored and an empty series gives NaN. Interpolating
+    between opposite infinities also gives NaN.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * cutoff (float): Lower quantile, between 0 and 0.5. Defaults to 0.05.
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    if not 0 <= cutoff <= 0.5:
+        raise ValueError("cutoff must be between 0 and 0.5")
+
+    def tail(values):
+        if len(values) == 0:
+            return np.nan
+        lower, upper = _return_quantiles(values, [cutoff, 1.0 - cutoff])
+        with np.errstate(invalid="ignore", divide="ignore"):
+            return np.divide(np.abs(upper), np.abs(lower))
+
+    return _reduce_returns(returns, tail)
+
+
+def calc_downside_risk(returns, threshold=0.0, nperiods=None, annualize=True):
+    """
+    Calculates the downside deviation of a return series.
+
+    This is the root mean square of the shortfalls below ``threshold``, where
+    returns at or above the threshold count as zero shortfall. It is the
+    denominator :func:`calc_sortino_ratio` uses, with a threshold of 0.
+
+    Missing returns are ignored. With ``annualize=False`` or an explicit
+    ``nperiods``, an empty or all-missing series gives NaN. With the default
+    annualization the frequency must be inferable from the index, as in
+    :func:`calc_sortino_ratio`, so an empty Series, or an all-missing one
+    without a date index, raises ValueError.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * threshold (float): Minimum acceptable return per period, in the same
+            units as ``returns``. It is not annualized. Defaults to 0.
+        * nperiods (int): Number of periods per year used for annualization.
+            Inferred from the index when omitted.
+        * annualize (bool): Multiply by ``sqrt(nperiods)``. Defaults to True.
+
+    Raises:
+        * ValueError: If annualize is True and nperiods is missing, nonfinite or nonpositive.
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    if annualize:
+        if nperiods is None and isinstance(returns, PandasObject):
+            nperiods = infer_nperiods(returns)
+        if nperiods is None:
+            raise ValueError("Cannot infer return frequency. Pass nperiods or set annualize=False.")
+        if not np.isfinite(nperiods) or nperiods <= 0:
+            raise ValueError("nperiods must be finite and positive.")
+
+    def downside(values):
+        if len(values) == 0:
+            return np.nan
+        shortfall = np.minimum(values - threshold, 0.0)
+        return np.sqrt(np.mean(np.square(shortfall)))
+
+    result = _reduce_returns(returns, downside)
+    if annualize:
+        return result * np.sqrt(nperiods)
+    return result
+
+
+def calc_value_at_risk(returns, cutoff=0.05):
+    """
+    Calculates the historical `value at risk <https://en.wikipedia.org/wiki/Value_at_risk>`_ of a return series.
+
+    This is the ``cutoff`` quantile of the observed returns, with linear
+    interpolation as in ``numpy.percentile``. It is returned as a return, so a
+    loss is negative. A result of -0.02 is the interpolated estimate of the
+    return at the ``cutoff`` lower tail, a 2% loss; it is an estimate from the
+    sample, not an exact share of the observed periods.
+
+    Missing returns are ignored and an empty series gives NaN. Interpolating
+    between opposite infinities also gives NaN.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * cutoff (float): Quantile between 0 and 1. Defaults to 0.05.
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    if not 0 <= cutoff <= 1:
+        raise ValueError("cutoff must be between 0 and 1")
+
+    def var(values):
+        if len(values) == 0:
+            return np.nan
+        return _return_quantiles(values, cutoff)
+
+    return _reduce_returns(returns, var)
+
+
+def calc_conditional_value_at_risk(returns, cutoff=0.05):
+    """
+    Calculates the historical `conditional value at risk <https://en.wikipedia.org/wiki/Expected_shortfall>`_ of a return series, also called expected shortfall.
+
+    This is the mean of the observed returns in the lower tail that
+    :func:`calc_value_at_risk` marks off: the worst return and every further
+    one ranked at or below the ``cutoff`` quantile. It is returned as a return,
+    so a loss is negative, and it is never above the value at risk.
+
+    The tail always holds at least one return. With few observations it can
+    hold more than ``cutoff`` of them, which understates the loss compared with
+    estimators that weight the last return by its share of the tail.
+
+    Missing returns are ignored and an empty series gives NaN. A tail that
+    holds opposite infinities also gives NaN.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * cutoff (float): Quantile between 0 and 1. Defaults to 0.05.
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    if not 0 <= cutoff <= 1:
+        raise ValueError("cutoff must be between 0 and 1")
+
+    def cvar(values):
+        if len(values) == 0:
+            return np.nan
+        rank = cutoff * (len(values) - 1)
+        # 0.29 * 100 is one floating-point step below 29.
+        last = int(np.nextafter(rank, np.inf))
+        tail = np.partition(values, last)[: last + 1]
+        with np.errstate(invalid="ignore"):
+            return np.mean(tail)
+
+    return _reduce_returns(returns, cvar)
+
+
+def _fit_gpd(excesses):
+    """
+    Fit a generalized Pareto distribution to positive excesses by maximum likelihood.
+
+    Returns the scale and the shape. For a fixed ratio of shape to scale the best
+    shape is known in closed form, which leaves a search in one variable
+    (Grimshaw, 1993, "Computing Maximum Likelihood Estimates for the Generalized
+    Pareto Distribution"). As there, the shape is kept at or above -1, because
+    the likelihood is unbounded below that.
+    """
+    largest = excesses.max()
+    x = excesses / largest
+    n = len(x)
+    with np.errstate(divide="ignore"):
+        log_x, log_rest = np.log(x), np.log1p(-x)
+
+    # s = log(1 + shape / scale) for excesses scaled to a maximum of one, so
+    # every real s is a valid distribution and s = 0 is the exponential one.
+    def shape_at(s):
+        if abs(s) < 1:
+            return np.mean(np.log1p(np.expm1(s) * x))
+        # The same logarithm, without rounding 1 - x + x * exp(s) to zero.
+        return np.mean(np.logaddexp(log_rest, log_x + s))
+
+    def scale_at(s):
+        return shape_at(s) / np.expm1(s) if s else np.mean(x)
+
+    def loss(s):
+        # Mean negative log-likelihood, less one.
+        return np.log(scale_at(s)) + shape_at(s)
+
+    lower = scipy.optimize.brentq(lambda s: shape_at(s) + 1, -n - 1, 0)
+    # No stationary point lies above this ratio of shape to scale (Grimshaw).
+    with np.errstate(over="ignore", divide="ignore"):
+        upper = min(np.log1p(2 * (np.mean(x) - x.min()) / x.min() ** 2), 700.0)
+
+    # The likelihood can have more than one peak, so bracket the best one first.
+    grid = np.sinh(np.linspace(np.arcsinh(lower), np.arcsinh(upper), 200))
+    grid[0], grid[-1] = lower, upper
+    losses = [loss(s) for s in grid]
+    best = int(np.argmin(losses))
+    bounds = grid[max(best - 1, 0)], grid[min(best + 1, len(grid) - 1)]
+    s = grid[best]
+    if bounds[0] < bounds[1]:
+        fit = scipy.optimize.minimize_scalar(loss, bounds=bounds, method="bounded", options={"xatol": 1e-10})
+        if fit.fun < losses[best]:
+            s = fit.x
+    if loss(s) + 1 > 0:
+        # At a shape of -1 the best fit is uniform up to the largest excess.
+        return largest, -1.0
+    return scale_at(s) * largest, shape_at(s)
+
+
+def calc_gpd_risk_estimates(returns, cutoff=0.01, threshold=None):
+    """
+    Estimates value at risk and conditional value at risk from a `generalized Pareto distribution <https://en.wikipedia.org/wiki/Generalized_Pareto_distribution>`_ fitted to the worst returns.
+
+    :func:`calc_value_at_risk` and :func:`calc_conditional_value_at_risk` read
+    the tail off the observed returns, which leaves little to go on for a small
+    ``cutoff``. This is the peaks-over-threshold method of extreme value theory:
+    it fits a curve to all returns below ``threshold`` and reads both numbers
+    off the curve, also beyond the worst observed return. The formulas are (10)
+    and (12) of `Gilli and Kellezi (2006) <https://doi.org/10.1007/s10614-006-9025-7>`_.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * cutoff (float): Share of all periods in the tail to estimate, above
+            0 and below 1. Defaults to 0.01.
+        * threshold (float): Return below which the curve is fitted. Defaults
+            to the 10% quantile of each return series.
+
+    Returns:
+        * Series, or a DataFrame with one column per return column for a
+            DataFrame or 2-d ndarray, with the rows
+
+            * threshold: the return below which the curve was fitted
+            * scale: scale of the fitted distribution, above 0
+            * shape: shape of the fitted distribution, at least -1. Higher
+              means heavier tails, and 0 is an exponential tail.
+            * value_at_risk: as a return, so a loss is negative
+            * conditional_value_at_risk: as a return, and ``-inf`` if the
+              shape is 1 or more, because such a tail has no finite mean
+
+    The fit is by maximum likelihood and depends on the threshold. It needs
+    some dozens of returns below it to be of use.
+
+    Missing returns are ignored. Everything but the threshold is NaN if fewer
+    than two different returns are below it, and both risk estimates are NaN if
+    a smaller share of the returns than ``cutoff`` is below it, because the
+    curve does not describe returns above the threshold. An empty series or one
+    with an infinite return gives NaN throughout.
+    """
+    if not 0 < cutoff < 1:
+        raise ValueError("cutoff must be above 0 and below 1")
+    if threshold is not None and not np.isfinite(threshold):
+        raise ValueError("threshold must be finite")
+
+    def estimate(values):
+        result = pd.Series(np.nan, index=["threshold", "scale", "shape", "value_at_risk", "conditional_value_at_risk"])
+        if len(values) == 0 or not np.isfinite(values).all():
+            return result
+        limit = float(np.quantile(values, 0.1) if threshold is None else threshold)
+        result["threshold"] = limit
+        excesses = limit - values[values < limit]
+        if len(np.unique(excesses)) < 2:
+            return result
+        scale, shape = _fit_gpd(excesses)
+        result["scale"], result["shape"] = scale, shape
+
+        share = len(excesses) / len(values)
+        if cutoff > share:
+            return result
+        depth = np.log(share) - np.log(cutoff)
+        exponent = shape * depth
+        with np.errstate(over="ignore"):
+            if exponent > 700:
+                # Include the scale before exponentiating. Here exp(exponent) - 1 rounds to exp(exponent).
+                beyond = np.exp(exponent + np.log(scale) - np.log(shape))
+            else:
+                beyond = scale * (np.expm1(exponent) / shape if shape else depth)
+        result["value_at_risk"] = limit - beyond
+        result["conditional_value_at_risk"] = limit - (beyond + scale) / (1 - shape) if shape < 1 else -np.inf
+        return result
+
+    if not isinstance(returns, PandasObject):
+        returns = pd.DataFrame(returns) if np.ndim(returns) > 1 else pd.Series(returns)
+    if isinstance(returns, pd.DataFrame):
+        columns = [estimate(_observed_values(returns.iloc[:, i])) for i in range(returns.shape[1])]
+        if not columns:
+            return pd.DataFrame(index=estimate(np.array([])).index, columns=returns.columns, dtype=float)
+        result = pd.concat(columns, axis=1)
+        result.columns = returns.columns
+        return result
+    return estimate(_observed_values(returns))
+
+
+def calc_stability(returns):
+    """
+    Calculates the stability of a return series.
+
+    Stability is the R-squared of an ordinary least squares fit of the
+    cumulative log returns against time. It is close to 1 when the equity
+    curve grows (or falls) at a steady rate and close to 0 when it wanders.
+
+    Missing returns are dropped before cumulating. Fewer than two returns,
+    an infinite return, a return of -100% or worse, or a flat cumulative
+    curve (all returns after the first equal to zero) give NaN.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+
+    def stability(values):
+        if len(values) < 2 or not np.isfinite(values).all() or (values <= -1).any():
+            return np.nan
+        # The first return only shifts the intercept. Starting at zero preserves small later moves.
+        curve = np.cumsum(np.log1p(np.r_[0.0, values[1:]]))
+        # A flat curve (every return zero after the first) has no variance to
+        # explain. Check before centering, where rounding in the mean can leave
+        # a tiny residual that looks like variance.
+        if curve.max() == curve.min():
+            return np.nan
+        time = np.arange(len(curve), dtype=float)
+        curve_dev = curve - curve.mean()
+        time_dev = time - time.mean()
+        return np.dot(curve_dev, time_dev) ** 2 / (np.dot(curve_dev, curve_dev) * np.dot(time_dev, time_dev))
+
+    return _reduce_returns(returns, stability)
+
+
+def _as_benchmark_pair(returns, benchmark_returns):
+    """
+    Return ``returns`` as a Series or DataFrame and the benchmark as a Series.
+
+    An array has no labels to align on, so it is paired with the other side by position.
+    """
+    returns_is_array = not isinstance(returns, PandasObject)
+    if returns_is_array:
+        returns = pd.DataFrame(returns) if np.ndim(returns) > 1 else pd.Series(returns)
+    benchmark_is_array = not isinstance(benchmark_returns, PandasObject)
+    if (benchmark_is_array and np.ndim(benchmark_returns) != 1) or isinstance(benchmark_returns, pd.DataFrame):
+        raise TypeError("benchmark_returns must be a single series of returns")
+
+    if returns_is_array or benchmark_is_array:
+        if len(returns) != len(benchmark_returns):
+            raise ValueError("returns and benchmark_returns must have the same length when either is an array")
+        if benchmark_is_array:
+            benchmark_returns = pd.Series(benchmark_returns, index=returns.index)
+        else:
+            returns = returns.set_axis(benchmark_returns.index)
+    return returns, benchmark_returns
+
+
+def _to_float_array(series):
+    """Return the values of a Series as float64, with NaN for missing ones."""
+    if series.dtype == object:
+        # Older pandas casts object arrays before it replaces pd.NA.
+        return series.to_numpy(na_value=np.nan).astype(float)
+    return series.to_numpy(dtype=float, na_value=np.nan)
+
+
+def _reduce_with_benchmark(returns, benchmark_returns, fn):
+    """
+    Apply ``fn`` to the paired float64 returns of each column and the benchmark.
+
+    Returns are paired with the benchmark by index label, and each column keeps
+    only the periods where both have a value. A Series gives a float and a
+    DataFrame gives a Series indexed by column, as in :func:`_reduce_returns`.
+    """
+    if not benchmark_returns.index.equals(returns.index):
+        benchmark_returns = benchmark_returns.reindex(returns.index)
+
+    benchmark = _to_float_array(benchmark_returns)
+
+    def reduce(column):
+        values = _to_float_array(column)
+        paired = ~(np.isnan(values) | np.isnan(benchmark))
+        return fn(values[paired], benchmark[paired])
+
+    if isinstance(returns, pd.DataFrame):
+        return pd.Series([reduce(returns.iloc[:, i]) for i in range(returns.shape[1])], index=returns.columns, dtype=float)
+    return reduce(returns)
+
+
+def _regress_on_benchmark(values, benchmark):
+    """Return the least squares ``(alpha, beta)`` of paired returns, or NaNs if undefined."""
+    if len(values) < 2 or not (np.isfinite(values).all() and np.isfinite(benchmark).all()):
+        return np.nan, np.nan
+    # As in _calc_sharpe, treat a spread within rounding as no variation.
+    if benchmark.max() - benchmark.min() <= 4 * np.finfo(float).eps * np.abs(benchmark).max():
+        return np.nan, np.nan
+    deviation = benchmark - benchmark.mean()
+    beta = np.dot(deviation, values - values.mean()) / np.dot(deviation, deviation)
+    return values.mean() - beta * benchmark.mean(), beta
+
+
+def calc_beta(returns, benchmark_returns, rf=0.0):
+    """
+    Calculates the `beta <https://www.investopedia.com/terms/b/beta.asp>`_ of a return series to a benchmark.
+
+    This is the slope of an ordinary least squares fit of the excess returns
+    on the benchmark's excess returns. A constant risk-free rate shifts both
+    sides equally and does not change it, so only a rate series has an effect.
+
+    Returns are paired by index label, or by position if either input is an
+    array. Periods missing on either side are ignored. Fewer than two pairs, an
+    infinite return, or a benchmark that does not vary give NaN.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * benchmark_returns (Series, 1-d ndarray): Benchmark returns
+        * rf (float, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ expressed as a yearly (annualized) return or *return* series
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    returns, benchmark_returns = _as_benchmark_pair(returns, benchmark_returns)
+    if isinstance(rf, pd.Series):
+        returns, benchmark_returns = to_excess_returns(returns, rf), to_excess_returns(benchmark_returns, rf)
+    return _reduce_with_benchmark(returns, benchmark_returns, lambda values, market: _regress_on_benchmark(values, market)[1])
+
+
+def _calc_market_beta(returns, benchmark_returns, rf, in_market):
+    """Calculate beta over the periods ``in_market`` selects from the benchmark's own returns."""
+    returns, benchmark_returns = _as_benchmark_pair(returns, benchmark_returns)
+    # The rate changes the fit but not which periods count as up or down.
+    benchmark_returns = benchmark_returns.where(in_market(_to_float_array(benchmark_returns)))
+    return calc_beta(returns, benchmark_returns, rf=rf)
+
+
+def calc_up_beta(returns, benchmark_returns, rf=0.0):
+    """
+    Calculates the upside beta of a return series to a benchmark.
+
+    This is :func:`calc_beta` over the periods in which the benchmark rose,
+    before any risk-free rate is subtracted. Together with
+    :func:`calc_down_beta` it shows whether the exposure to the benchmark
+    differs between rising and falling markets.
+
+    Returns are paired by index label, or by position if either input is an
+    array. Periods missing on either side are ignored. Fewer than two such
+    periods, an infinite return in one of them, or a benchmark that does not
+    vary over them give NaN.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * benchmark_returns (Series, 1-d ndarray): Benchmark returns
+        * rf (float, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ expressed as a yearly (annualized) return or *return* series
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    return _calc_market_beta(returns, benchmark_returns, rf, lambda market: market > 0)
+
+
+def calc_down_beta(returns, benchmark_returns, rf=0.0):
+    """
+    Calculates the `downside beta <https://en.wikipedia.org/wiki/Downside_beta>`_ of a return series to a benchmark.
+
+    This is :func:`calc_beta` over the periods in which the benchmark fell,
+    before any risk-free rate is subtracted. A value above the beta of the
+    whole sample means that the series follows the benchmark more closely in
+    falling markets.
+
+    Returns are paired by index label, or by position if either input is an
+    array. Periods missing on either side are ignored. Fewer than two such
+    periods, an infinite return in one of them, or a benchmark that does not
+    vary over them give NaN.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * benchmark_returns (Series, 1-d ndarray): Benchmark returns
+        * rf (float, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ expressed as a yearly (annualized) return or *return* series
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    return _calc_market_beta(returns, benchmark_returns, rf, lambda market: market < 0)
+
+
+def calc_alpha(returns, benchmark_returns, rf=0.0, nperiods=None, annualize=True):
+    """
+    Calculates `Jensen's alpha <https://www.investopedia.com/terms/j/jensensmeasure.asp>`_ of a return series against a benchmark.
+
+    This is the intercept of the fit described in :func:`calc_beta`: the mean
+    excess return that the exposure to the benchmark does not explain. The
+    annualized value compounds the per-period alpha, ``(1 + alpha) ** nperiods - 1``.
+
+    Returns are paired by index label, or by position if either input is an
+    array. Periods missing on either side are ignored. Fewer than two pairs, an
+    infinite return, or a benchmark that does not vary give NaN.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * benchmark_returns (Series, 1-d ndarray): Benchmark returns
+        * rf (float, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ expressed as a yearly (annualized) return or *return* series
+        * nperiods (int): Number of periods per year used for annualization
+            and to convert a scalar rf. Inferred from the index when omitted.
+        * annualize (bool): Annualize the result. Defaults to True. A non-zero
+            scalar risk-free rate still needs nperiods when annualize=False.
+
+    Raises:
+        * ValueError: If a finite, positive nperiods is unavailable for
+            annualization or a non-zero scalar rf.
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    returns, benchmark_returns = _as_benchmark_pair(returns, benchmark_returns)
+    if nperiods is None:
+        nperiods = infer_nperiods(returns)
+    if annualize and nperiods is None:
+        raise ValueError("Cannot infer return frequency. Pass nperiods or set annualize=False.")
+
+    rf = _scalar_rate(rf)
+    if (annualize or (isinstance(rf, _FLOATING_SCALAR_TYPES) and rf != 0)) and (nperiods is None or not np.isfinite(nperiods) or nperiods <= 0):
+        raise ValueError("nperiods must be finite and positive.")
+    returns = to_excess_returns(returns, rf, nperiods=nperiods)
+    benchmark_returns = to_excess_returns(benchmark_returns, rf, nperiods=nperiods)
+
+    alpha = _reduce_with_benchmark(returns, benchmark_returns, lambda values, market: _regress_on_benchmark(values, market)[0])
+    if annualize:
+        return np.power(1.0 + alpha, nperiods) - 1.0
+    return alpha
+
+
+def _calc_capture(returns, benchmark_returns, nperiods, annualize, in_market):
+    """Compare compound returns over the periods ``in_market`` selects from the benchmark."""
+    returns, benchmark_returns = _as_benchmark_pair(returns, benchmark_returns)
+    if not annualize:
+        nperiods = 1
+    else:
+        if nperiods is None:
+            nperiods = infer_nperiods(returns)
+        if nperiods is None or not np.isfinite(nperiods) or nperiods <= 0:
+            raise ValueError("nperiods must be finite and positive. Pass nperiods or set annualize=False.")
+
+    def capture(values, market):
+        selected = in_market(market)
+        if not selected.any():
+            return np.nan
+        values, market = values[selected], market[selected]
+        if any(not np.isfinite(side).all() or (side < -1).any() for side in (values, market)):
+            return np.nan
+        # Average log growth preserves tiny moves and avoids a potentially overflowing product.
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            growth = [np.expm1(np.log1p(side).mean() * nperiods) for side in (values, market)]
+            return np.divide(*growth)
+
+    return _reduce_with_benchmark(returns, benchmark_returns, capture)
+
+
+def calc_up_capture(returns, benchmark_returns, nperiods=None, annualize=True):
+    """
+    Calculates the upside capture ratio of a return series.
+
+    This is the compound return over the periods in which the benchmark rose,
+    divided by the benchmark's compound return over the same periods. A value
+    of 1.2 means the series gained 1.2 times what the benchmark did.
+
+    Returns are paired by index label, or by position if either input is an
+    array. Periods missing on either side are ignored. The result is NaN if the
+    benchmark never rose, or a selected return is infinite or below -100%.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * benchmark_returns (Series, 1-d ndarray): Benchmark returns
+        * nperiods (int): Number of periods per year used for annualization.
+            Inferred from the index when omitted.
+        * annualize (bool): Compare annualized compound returns. If False,
+            compare the average compound return per period. Defaults to True.
+
+    Raises:
+        * ValueError: If annualize is True and no finite, positive nperiods is
+            available.
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    return _calc_capture(returns, benchmark_returns, nperiods, annualize, lambda market: market > 0)
+
+
+def calc_down_capture(returns, benchmark_returns, nperiods=None, annualize=True):
+    """
+    Calculates the downside capture ratio of a return series.
+
+    This is the compound return over the periods in which the benchmark fell,
+    divided by the benchmark's compound return over the same periods. A value
+    of 0.8 means the series lost 0.8 times what the benchmark did, and a
+    negative value means it gained while the benchmark fell.
+
+    Returns are paired by index label, or by position if either input is an
+    array. Periods missing on either side are ignored. The result is NaN if the
+    benchmark never fell, or a selected return is infinite or below -100%.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * benchmark_returns (Series, 1-d ndarray): Benchmark returns
+        * nperiods (int): Number of periods per year used for annualization.
+            Inferred from the index when omitted.
+        * annualize (bool): Compare annualized compound returns. If False,
+            compare the average compound return per period. Defaults to True.
+
+    Raises:
+        * ValueError: If annualize is True and no finite, positive nperiods is
+            available.
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    return _calc_capture(returns, benchmark_returns, nperiods, annualize, lambda market: market < 0)
+
+
+def calc_batting_average(returns, benchmark_returns):
+    """
+    Calculates the `batting average <https://www.investopedia.com/terms/b/batting-average.asp>`_ of a return series.
+
+    This is the share of periods in which the series returned more than the
+    benchmark, from 0 to 1. A period with equal returns counts as not beaten.
+
+    Returns are paired by index label, or by position if either input is an
+    array. Periods missing on either side are ignored. No pairs or an infinite
+    return give NaN.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * benchmark_returns (Series, 1-d ndarray): Benchmark returns
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    returns, benchmark_returns = _as_benchmark_pair(returns, benchmark_returns)
+
+    def batting_average(values, market):
+        if not len(values) or not (np.isfinite(values).all() and np.isfinite(market).all()):
+            return np.nan
+        return float((values > market).mean())
+
+    return _reduce_with_benchmark(returns, benchmark_returns, batting_average)
 
 
 def calc_expected_max_sharpe(n_trials, sr_std):
@@ -2555,6 +4555,9 @@ def calc_deflated_sharpe_ratio(returns, trial_sharpe_ratios, rf=0.0, nperiods=No
     parameters), the effective number of independent trials is lower than
     their count and the result is accordingly conservative.
 
+    The sample size, Sharpe ratio, skew and kurtosis are all taken over the
+    excess returns, skipping missing observations.
+
     Source: Bailey, D. and Lopez de Prado, M. (2014), "The Deflated Sharpe
     Ratio: Correcting for Selection Bias, Backtest Overfitting, and
     Non-Normality", Journal of Portfolio Management, 40(5), 94-107.
@@ -2562,37 +4565,72 @@ def calc_deflated_sharpe_ratio(returns, trial_sharpe_ratios, rf=0.0, nperiods=No
     Args:
         * returns (Series): Return series of the selected (best) trial.
         * trial_sharpe_ratios (Series, array-like): Sharpe ratios of all
-            evaluated trials, e.g. as returned by :func:`calc_sharpe`.
-        * rf (float, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_
+            evaluated trials, e.g. as returned by :func:`calc_sharpe`. All
+            values must be available and finite; a masked, missing or
+            nonfinite score makes the result ``NaN``.
+        * rf (float, np.floating, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_
             expressed in yearly (annualized) terms or return series.
         * nperiods (int): Frequency of returns (252 for daily, 12 for
-            monthly, etc.). Inferred from `returns` if not provided.
+            monthly, etc.). Inferred from `returns` if not provided. Must be
+            provided or inferable if annualized_trials=True or rf is a
+            non-zero scalar.
         * annualized_trials (bool): Whether `trial_sharpe_ratios` are
             annualized, as :func:`calc_sharpe` returns them by default.
 
     Returns:
         * float -- probability [0, 1] that the selected trial's Sharpe ratio
-          is greater than zero.
+          is greater than zero, or ``NaN`` when the statistic is undefined.
+
+    Raises:
+        * ValueError: If annualized trial Sharpe ratios lack a finite, positive
+            nperiods, or a non-zero scalar risk-free rate requires a frequency
+            that cannot be inferred.
+            Supply nperiods explicitly, or pass per-period trial Sharpe ratios
+            with annualized_trials=False and no scalar risk-free rate.
 
     """
     if nperiods is None:
         nperiods = infer_nperiods(returns)
 
+    if annualized_trials and nperiods is not None and (not np.isfinite(nperiods) or nperiods <= 0):
+        raise ValueError("nperiods must be finite and positive for annualized trial Sharpe ratios. Set annualized_trials=False for per-period trial Sharpe ratios.")
+
     # Work in per-period terms; annualization cancels in the ratio below
     sr = calc_sharpe(returns, rf=rf, nperiods=nperiods, annualize=False)
-    trials = pd.Series(np.asarray(trial_sharpe_ratios, dtype=float)).dropna()
+    # Like a scalar rf, annualized trials need the frequency. Check before the NaN
+    # returns below so that missing trials don't hide the configuration error.
+    if annualized_trials and nperiods is None:
+        raise ValueError(
+            "Cannot infer return frequency to deannualize trial Sharpe ratios. "
+            "Pass nperiods for annualized trial Sharpe ratios, or set annualized_trials=False for per-period ones."
+        )
+    # A finite payload is still unavailable when masked; np.asarray loses the mask.
+    # Only inspect masked arrays: pandas Series can expose a "_mask" index label.
+    if (np.ma.isMaskedArray(trial_sharpe_ratios) and np.ma.is_masked(trial_sharpe_ratios)) or np.any(pd.isna(trial_sharpe_ratios)):
+        return np.nan
+    trial_values = np.asarray(trial_sharpe_ratios, dtype=float)
+    if not np.isfinite(trial_values).all():
+        return np.nan
+    trials = pd.Series(trial_values)
     if annualized_trials:
-        trials = trials / np.sqrt(nperiods or 1)
+        trials = trials / np.sqrt(nperiods)
 
-    n = len(returns)
+    excess_returns = returns.to_excess_returns(rf, nperiods=nperiods)
+
+    # Every moment below is taken over the excess returns, so the sample size
+    # must be too. A Series risk-free rate can align away observations that the
+    # raw return series still counts, and len() counts missing ones as well.
+    n = excess_returns.count()
     if n < 3 or pd.isnull(sr):
         return np.nan
 
     # Use excess-return range instead of standard deviation so constant inputs are
     # not obscured by accumulated rounding error. The bounded tolerance also handles
     # cancellation residue from a varying risk-free return without growing with n.
-    excess_returns = returns.to_excess_returns(rf, nperiods=nperiods)
     spread = float(excess_returns.max() - excess_returns.min())
+    if isinstance(rf, pd.Series):
+        # Only paired returns can contribute rounding error to the excess sample.
+        returns = returns.align(rf)[0].where(excess_returns.notna())
     scale = max(float(np.abs(returns).max()), float(np.abs(excess_returns).max()))
     if not spread > 4 * np.finfo(float).eps * scale:
         return np.nan
@@ -2600,9 +4638,9 @@ def calc_deflated_sharpe_ratio(returns, trial_sharpe_ratios, rf=0.0, nperiods=No
     sr0 = calc_expected_max_sharpe(len(trials), trials.std(ddof=1))
 
     # Probabilistic Sharpe ratio of the winner against that hurdle,
-    # adjusted for the skew and kurtosis of its returns
-    skew = returns.skew()
-    kurtosis = returns.kurt() + 3.0  # pandas reports excess kurtosis
+    # adjusted for the skew and kurtosis of the same excess returns
+    skew = excess_returns.skew()
+    kurtosis = excess_returns.kurt() + 3.0  # pandas reports excess kurtosis
     variance_adj = 1 - skew * sr + (kurtosis - 1) / 4 * sr**2
     if not variance_adj > 0:
         return np.nan
@@ -2610,158 +4648,251 @@ def calc_deflated_sharpe_ratio(returns, trial_sharpe_ratios, rf=0.0, nperiods=No
 
 
 def calc_fdr_hurdle(returns, target_fdr=0.05, n_boot=1000, seed=0, grid_step=0.05):
-    """
-    Calculates the t-statistic hurdle that a strategy search implies at a chosen
-    false discovery rate, as a bootstrap plug-in estimate.
+    """Estimate a two-sided t-statistic hurdle for a strategy search.
 
-    There is no universal cutoff. The bar a candidate must clear depends on how
-    many candidates were tried and on how correlated they were, so it has to be
-    derived from the search itself rather than read off a table. Pass the return
-    series of **every** trial that was evaluated, one per column: the count and
-    the joint behaviour of those columns set the hurdle, and a panel of only the
-    survivors will understate it.
+    Supply every trial that was evaluated, with one column per trial. At each
+    grid point, divide the expected number of false discoveries under a
+    centered bootstrap null by the number of observed discoveries. The result
+    is a plug-in estimate of ``E[V] / R``. The function returns the smallest
+    grid point at which the target holds for that and all stricter grid points.
+    Trials with an absolute t-statistic at or above the hurdle count as
+    discoveries, including trials with negative returns.
 
-    The null is built by demeaning each column and resampling the time index,
-    drawing the **same** periods for every column so that cross-trial
-    correlation survives into the null. At a hurdle ``h`` the expected number of
-    false discoveries is read off that null and divided by the discoveries
-    actually observed at ``h``. Every trial is treated as null in that numerator,
-    conservative in the same way Benjamini-Hochberg is with ``m0 = m``. The
-    hurdle returned is the smallest one for which the target also holds at every
-    stricter hurdle, so it cannot land on a dip in a noisy curve.
+    The bootstrap draws the same periods for all trials to retain cross-trial
+    dependence. It assumes observations are exchangeable across periods.
+    Serial dependence can invalidate the estimate. Centering treats each
+    trial as null when estimating the number of false discoveries. This is
+    a diagnostic for the supplied panel and supplies no formal error control.
 
-    What this estimates is ``E[V] / R``, expected false discoveries over the
-    realized discovery count. That is not ``E[V / R]``, and the two do not agree
-    in general. Nor is it the procedure of Harvey and Liu (2020), which ranks
-    t-statistics in an outer bootstrap, assigns alternatives from a supplied
-    share of true strategies, and averages the realized ``FP / (FP + TP)`` in an
-    inner bootstrap - inputs this signature does not take. Their paper is why a
-    hurdle of this shape is worth having; the number here is not theirs.
-
-    The comparison is two-sided: trials are ranked by ``|t|``, so a strongly
-    negative strategy counts as a discovery too. A caller screening for
-    outperformance should compare the hurdle against the positive-t columns
-    only.
-
-    Because the alternative is never represented, this says nothing about
-    discoveries that were *missed*; it bounds false ones only.
-
-    The panel is reduced to complete cases: a period is dropped unless every
-    trial has an observation there. The bootstrap draws one period for all
-    columns at once, which is what keeps cross-trial correlation in the null,
-    and there is nothing to draw where a column is missing. Trials with
-    staggered histories can lose most of the sample this way, which moves the
-    hurdle, so the number of periods kept is reported in a warning whenever a
-    period some trials observed is dropped. A period no trial observed, such as
-    the leading row ``to_returns`` leaves, is not that trade-off and passes
-    quietly. Align the panel yourself if you would rather make it explicitly.
-
-    Columns with no dispersion are dropped before the hurdle is computed. Such a
-    column has no t-statistic, yet floating-point residue gives it an enormous
-    finite one, and it would otherwise be counted as the strongest trial in the
-    search. Dropping changes the trial count, which is what sets the hurdle, so
-    the result is the hurdle for the trials that carry information.
-
-    Related: Benjamini, Y. and Hochberg, Y. (1995), "Controlling the False
-    Discovery Rate", Journal of the Royal Statistical Society B, 57(1), 289-300,
-    and Harvey, C. R. and Liu, Y. (2020), "False (and Missed) Discoveries in
-    Financial Economics", Journal of Finance, 75(5), 2503-2553.
+    Only periods observed by all trials enter the calculation. The function
+    warns when this drops periods observed by some trials. Columns without
+    meaningful dispersion are excluded. In the null, a zero-variance draw
+    with nonzero mean counts as exceeding every finite hurdle.
 
     Args:
-        * returns (DataFrame): Return series of all evaluated trials, one
-            column per trial, sharing a time index.
-        * target_fdr (float): Share of the discoveries that may be false.
-        * n_boot (int): Number of bootstrap draws used to build the null.
-        * seed (int): Seed for the bootstrap, so the hurdle is reproducible.
-        * grid_step (float): Resolution of the hurdle grid in t units.
+        * returns (DataFrame): Aligned returns of all evaluated trials.
+        * target_fdr (float): Target estimated share of false discoveries.
+        * n_boot (int): Number of bootstrap draws, at least 100.
+        * seed (int): Random seed used by the bootstrap.
+        * grid_step (float): Positive spacing of candidate hurdles in t units.
 
     Returns:
-        * float -- the |t| a trial must reach. Compare it against each column's
-          own t-statistic; columns at or above it are the discoveries. When no
-          trial clears the target the value sits just above the largest observed
-          |t|, marking that the panel holds no discovery rather than describing
-          the multiplicity.
+        * float: First acceptable hurdle in absolute t units. A hurdle above
+          the largest observed absolute t-statistic marks a panel with no
+          discoveries. Returns NaN when fewer than three complete periods
+          remain or all trials have no meaningful dispersion.
 
+    Raises:
+        * ValueError: If an input parameter is invalid, a complete observation
+          is infinite, or there are fewer than two trials before screening or
+          exactly one after screening.
     """
-    if not 0.0 < target_fdr < 1.0:
+    if not 0 < target_fdr < 1:
         raise ValueError("target_fdr must be between 0 and 1")
-    if n_boot < 100:
-        raise ValueError("n_boot below 100 makes the null too coarse to trust")
-    if grid_step <= 0:
-        raise ValueError("grid_step must be positive")
+    if not isinstance(n_boot, (int, np.integer)) or n_boot < 100:
+        raise ValueError("n_boot must be an integer of at least 100")
+    if not np.isfinite(grid_step) or grid_step <= 0:
+        raise ValueError("grid_step must be finite and positive")
+    grid_step = float(grid_step)
 
-    x = pd.DataFrame(returns)
-    # A period no trial observed carries nothing for any of them and is not the
-    # complete-case trade-off the warning below is about. Drop it before counting, so
-    # the leading NaN row that to_returns() leaves does not read as a staggered history.
-    x = x.dropna(axis=0, how="all")
-    n_periods = len(x)
-    # Complete cases only: the bootstrap draws one period for every trial at once, so a
-    # period only exists for it when all of them have an observation there.
-    x = x.dropna(axis=0, how="any")
-    n, m = x.shape
+    panel = pd.DataFrame(returns).dropna(how="all")
+    complete = panel.dropna(how="any")
+    n, m = complete.shape
     if m < 2:
         raise ValueError("need at least 2 trials; the hurdle comes from the multiplicity")
-    if n < n_periods:
-        warnings.warn(
-            f"calc_fdr_hurdle kept {n} of {n_periods} periods: a period is dropped unless all {m} "
-            "trials have an observation there. Trials with staggered histories lose most of the "
-            "sample this way, and the hurdle is the one those periods imply.",
-            stacklevel=2,
-        )
+    if n < len(panel):
+        warnings.warn(f"calc_fdr_hurdle kept {n} of {len(panel)} periods observed by all {m} trials.", stacklevel=2)
     if n < 3:
         return np.nan
 
-    values = x.to_numpy(dtype=float)
-
-    # A column with no dispersion has no t-statistic, but it does not arrive here as a
-    # nan: the standard deviation of a constant series is floating-point residue rather
-    # than an exact zero, so a flat column divides out to something enormous but finite
-    # and would be counted as the strongest trial in the search. Compare against the
-    # resolution of a float at the scale of that column, so a genuinely low-volatility
-    # trial still gets a number, and drop only the columns carrying no information.
-    scale = np.max(np.abs(values), axis=0)
-    keep = values.std(axis=0, ddof=1) > n * np.finfo(float).eps * np.maximum(scale, 1.0)
-    if not keep.any():
-        return np.nan
-    dropped = m - int(keep.sum())
-    values = values[:, keep]
+    values = complete.to_numpy(dtype=float)
+    if not np.isfinite(values).all():
+        raise ValueError("complete returns must contain only finite values")
+    # Normalize before reductions to keep the statistic independent of return units.
+    scale = np.abs(values).max(axis=0)
+    values = values / np.where(scale > 0, scale, 1.0)
+    values = values[:, np.ptp(values, axis=0) > 4 * np.finfo(float).eps]
     m = values.shape[1]
-    if m < 2:
-        raise ValueError(f"only {m} of {m + dropped} trials carry dispersion; need 2")
+    if m == 0:
+        return np.nan
+    if m == 1:
+        raise ValueError("need at least 2 trials with dispersion")
 
     root_n = np.sqrt(n)
-    obs = np.sort(np.abs(values.mean(axis=0) / (values.std(axis=0, ddof=1) / root_n)))
-
-    demeaned = values - values.mean(axis=0)
+    mean = values.mean(axis=0)
+    obs = np.sort(np.abs(mean) * root_n / values.std(axis=0, ddof=1))
+    demeaned = values - mean
     rng = np.random.default_rng(seed)
-    null = np.empty(n_boot * m, dtype=float)
-    for b in range(n_boot):
-        idx = rng.integers(0, n, size=n)  # one draw shared by every column
-        sample = demeaned[idx]
-        sd = sample.std(axis=0, ddof=1)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            tb = np.abs(sample.mean(axis=0) / (sd / root_n))
-        null[b * m : (b + 1) * m] = np.where(np.isfinite(tb), tb, 0.0)
-    null.sort()
+    null = np.empty((n_boot, m), dtype=float)
+    for row in null:
+        sample = demeaned[rng.integers(0, n, size=n)]
+        mean = np.abs(sample.mean(axis=0))
+        deviation = sample.std(axis=0, ddof=1)
+        constant = np.ptp(sample, axis=0) == 0
+        row[:] = np.where(mean == 0, 0.0, np.inf)
+        np.divide(mean * root_n, deviation, out=row, where=~constant & (deviation > 0))
+    null = np.sort(null.ravel())
 
-    grid = np.arange(0.0, max(4.0, obs[-1] + 0.5) + grid_step, grid_step)
-    # Expected false discoveries at each hurdle, and the discoveries actually seen. Their
-    # ratio is E[V] / R, which is not the same quantity as E[V / R].
-    expected_false = (len(null) - np.searchsorted(null, grid, side="left")) / n_boot
-    discoveries = m - np.searchsorted(obs, grid, side="left")
-    with np.errstate(divide="ignore", invalid="ignore"):
-        fdr = np.where(discoveries > 0, np.minimum(1.0, expected_false / discoveries), 0.0)
-
-    # Walk down from the strictest hurdle and keep the smallest one whose whole tail
-    # still meets the target: a single dip in the curve must not be enough to pass.
-    hurdle = grid[-1]
-    tail_max = 0.0
-    for h, f in zip(grid[::-1], fdr[::-1]):
-        tail_max = max(tail_max, f)
-        if tail_max <= target_fdr:
-            hurdle = h
+    # Between successive observed t-statistics the discovery count is fixed.
+    # Within that interval, the last failing point is bounded by a null order statistic.
+    hurdle = 0.0
+    for index, observed in enumerate(obs):
+        allowed = int(target_fdr * (m - index) * n_boot)
+        bound = min(observed, null[-allowed - 1])
+        if bound / 2**52 >= grid_step:
+            last_bad, next_hurdle = bound, np.nextafter(bound, np.inf)
+        else:
+            step = int(bound / grid_step)
+            if step * grid_step > bound:
+                step -= 1
+            elif (step + 1) * grid_step <= bound:
+                step += 1
+            last_bad, next_hurdle = step * grid_step, (step + 1) * grid_step
+        if index == 0 or last_bad > obs[index - 1]:
+            hurdle = max(hurdle, next_hurdle)
     return float(hurdle)
+
+
+def calc_prob_backtest_overfitting(trial_returns, n_blocks=16, metric=None, full_output=False):
+    """
+    Calculates the probability of `backtest overfitting <https://doi.org/10.21314/JCF.2016.322>`_
+    (PBO) of a strategy search via combinatorially symmetric cross validation
+    (CSCV).
+
+    Use it on the full matrix of trials a strategy search evaluated, with one
+    column per trial. The sample is split into ``n_blocks`` contiguous blocks
+    and, for every balanced combination of half the blocks used in-sample, the
+    in-sample winner's performance rank is observed out-of-sample. If selecting
+    the in-sample best carried no information, that rank is uniform; PBO is the
+    fraction of combinations in which the in-sample winner performs at or below
+    the out-of-sample median (rank logit <= 0). Out-of-sample ties receive their
+    average rank; in-sample ties select the first column.
+
+    This is the companion diagnostic to :func:`calc_deflated_sharpe_ratio`, and
+    they answer different questions: the deflated Sharpe ratio asks whether the
+    winner's performance clears the hurdle its own search sets by chance, whilst
+    PBO asks whether the act of selection transferred out of sample at all. A
+    strategy family with genuine common alpha can pass the first and still show
+    a PBO near one half because the parameter choice within the family was
+    arbitrary.
+
+    Source: Bailey, D., Borwein, J., Lopez de Prado, M. and Zhu, Q. (2017),
+    "The Probability of Backtest Overfitting", Journal of Computational
+    Finance, 20(4), 39-69.
+
+    Args:
+        * trial_returns (DataFrame): Return series of ALL evaluated trials,
+            one column per trial (configuration), in chronological row order.
+        * n_blocks (int): Number of contiguous blocks for CSCV. Must be even
+            and at least 2; observations beyond a multiple of ``n_blocks`` are
+            truncated from the end. 16 gives 12,870 combinations; 12 or 8 run
+            faster on long samples.
+        * metric (callable): Performance measure mapping a return Series to a
+            scalar, with larger values indicating better performance, used
+            both to pick the in-sample winner and to rank out of sample. The
+            Series retains its original index and column name. Defaults to the
+            per-period Sharpe ratio (mean over sample standard deviation),
+            skipping missing observations. Constant or insufficient data has
+            an undefined Sharpe ratio.
+        * full_output (bool): If True, also return the per-combination rank
+            logits and the mean out-of-sample rank of the in-sample winner.
+
+    Raises:
+        * ValueError: If a DatetimeIndex is not monotonic increasing.
+
+    Returns:
+        * float -- probability [0, 1] of backtest overfitting, or a dict with
+          keys ``pbo``, ``logits`` and ``mean_oos_rank`` when ``full_output``
+          is True. If any trial has a non-finite metric in either half of a
+          combination, that combination's logit is NaN and both ``pbo`` and
+          ``mean_oos_rank`` are NaN. Undefined combinations are not dropped.
+
+    """
+    if not isinstance(trial_returns, pd.DataFrame):
+        raise TypeError("trial_returns must be a DataFrame with one column per trial")
+    if not isinstance(n_blocks, (int, np.integer)) or n_blocks < 2 or n_blocks % 2:
+        raise ValueError("n_blocks must be an even integer and at least 2")
+    n_blocks = int(n_blocks)
+    if metric is not None and not callable(metric):
+        raise TypeError("metric must be callable")
+
+    n_obs, n_trials = trial_returns.shape
+    rows = (n_obs // n_blocks) * n_blocks
+    if rows < n_blocks or n_trials < 2:
+        raise ValueError("not enough observations or trials for the requested blocks")
+    if isinstance(trial_returns.index, pd.DatetimeIndex) and not trial_returns.index.is_monotonic_increasing:
+        raise ValueError("trial_returns index must be monotonic increasing")
+    trial_returns = trial_returns.iloc[:rows].astype(float)
+    blocks = np.array_split(np.arange(rows), n_blocks)
+    dense_scores = metric is None and type(trial_returns) is pd.DataFrame and all(isinstance(dtype, np.dtype) and dtype == np.dtype(float) for dtype in trial_returns.dtypes)
+
+    def performance(sample):
+        if metric is None:
+            std = sample.std(ddof=1)
+            if dense_scores:
+                # Plain float64 reductions keep column order; avoid rebuilding labeled masks.
+                deviation = std.to_numpy()
+                valid = (deviation > 0) & (sample.max().to_numpy() > sample.min().to_numpy())
+                std = np.where(valid, deviation, np.nan)
+            else:
+                # Subclasses and extension storage retain native alignment and option behavior.
+                std = std.where((std > 0) & (sample.max() > sample.min()))
+            return (sample.mean() / std).to_numpy()
+        return np.array([metric(series) for _, series in sample.items()], dtype=float)
+
+    indices = range(n_blocks)
+    logits = []
+    ranks = []
+    folds = itertools.combinations(indices, n_blocks // 2)
+    # Custom callbacks may be stateful or stop the search early, so preserve their
+    # call order/count and incremental output allocation.
+    if metric is None:
+        n_combinations = _comb(n_blocks, n_blocks // 2)
+        logits = [np.nan] * n_combinations
+        ranks = [np.nan] * n_combinations
+        # The first half contains block 0; their complements cover the second half.
+        folds = itertools.islice(folds, n_combinations // 2)
+    for fold, in_sample in enumerate(folds):
+        chosen = set(in_sample)
+        ins = trial_returns.iloc[np.concatenate([blocks[i] for i in indices if i in chosen])]
+        oos = trial_returns.iloc[np.concatenate([blocks[i] for i in indices if i not in chosen])]
+        is_perf = performance(ins)
+        oos_perf = performance(oos)
+        if is_perf.shape != (n_trials,) or oos_perf.shape != (n_trials,):
+            raise ValueError("metric must return one scalar per trial")
+        # An undefined half invalidates both default directions, retaining their NaN slots.
+        if not np.isfinite(is_perf).all() or not np.isfinite(oos_perf).all():
+            if metric is not None:
+                logits.append(np.nan)
+                ranks.append(np.nan)
+            continue
+        directions = [(fold, is_perf, oos_perf)]
+        if metric is None:
+            # Complements reverse lexicographic order; the mirrored position keeps
+            # full_output logits in the original combination order.
+            directions.append((n_combinations - fold - 1, oos_perf, is_perf))
+        for position, train_perf, test_perf in directions:
+            winner = np.argmax(train_perf)
+            if metric is None and not dense_scores:
+                # Preserve SciPy's normalization of score arrays emitted by subclasses.
+                rank = scipy.stats.rankdata(test_perf, method="average")[winner]
+            else:
+                # Ordinary finite scores need only the winner's average tie rank, not a full sort.
+                score = test_perf[winner]
+                rank = np.count_nonzero(test_perf < score) + (np.count_nonzero(test_perf == score) + 1.0) / 2.0
+            omega = rank / (n_trials + 1.0)
+            if metric is None:
+                logits[position] = np.log(omega / (1.0 - omega))
+                ranks[position] = omega
+            else:
+                logits.append(np.log(omega / (1.0 - omega)))
+                ranks.append(omega)
+
+    logits = pd.Series(logits, dtype=float)
+    pbo = float((logits <= 0.0).mean()) if logits.notna().all() else np.nan
+    if full_output:
+        return {"pbo": pbo, "logits": logits, "mean_oos_rank": float(np.mean(ranks))}
+    return pbo
 
 
 def resample_returns(returns, func, seed=0, num_trials=100):
@@ -2770,9 +4901,19 @@ def resample_returns(returns, func, seed=0, num_trials=100):
 
     https://en.wikipedia.org/wiki/Resampling_(statistics)
 
+    Sampled dates are shuffled and may repeat, so annualized ratio functions need
+    an explicit frequency, for example
+    ``lambda sample: calc_sharpe(sample, nperiods=252)``. Use ``annualize=False``
+    instead for per-period ratios when no annual scalar risk-free conversion
+    is needed. For a nonzero annual floating risk-free rate, pass the original
+    frequency explicitly even with ``annualize=False``. For monthly returns
+    and a 3% annual risk-free rate, use
+    ``lambda sample: calc_sharpe(sample, rf=0.03, nperiods=12, annualize=False)``.
+    Pass the original frequency to :func:`to_excess_returns` via ``nperiods`` too.
+
     :param returns (Series, DataFrame): Returns
     :param func: Given the resampled returns calculate a statistic
-    :param seed: Seed for random number generator
+    :param seed: Integer seed for random number generator; trial i adds i
     :param num_trials: Number of times to resample and run the experiment
     :return: Series of resampled statistics
     """
@@ -2787,8 +4928,26 @@ def resample_returns(returns, func, seed=0, num_trials=100):
 
     n = returns.shape[0]
     for i in range(num_trials):
-        random_indices = resample(returns.index, n_samples=n, random_state=seed + i)
-        stats.loc[i] = func(returns.loc[random_indices])
+        # Promote before addition to avoid fixed-width rollover or uint64-to-float coercion.
+        # Read mutable 0D seeds each trial because callbacks can update their value.
+        trial_seed = seed
+        # Invalid starting seeds retain their native validation and representation.
+        # timedelta64 also subclasses np.integer; only integer dtypes may be promoted.
+        if (isinstance(seed, np.integer) or (type(seed) is np.ndarray and seed.ndim == 0)) and seed.dtype.kind in "iu" and 0 <= seed < 2**32:
+            trial_seed = int(seed)
+        trial_seed = trial_seed + i
+        # Match sklearn's legacy draws without its per-trial pandas dispatch.
+        # Delegate empty inputs and other seeds to preserve native validation.
+        # Callbacks may resize the caller: keep the initial draw count, but use current rows.
+        if n and len(returns) and type(trial_seed) is int and 0 <= trial_seed < 2**32:
+            positions = np.random.RandomState(trial_seed).randint(0, len(returns), n)
+            sample = returns.take(positions)
+            sample_index = returns.index[positions]
+        else:
+            sample, sample_index = resample(returns, returns.index, n_samples=n, random_state=trial_seed)
+        # Preserve label-sampling metadata; row sampling can infer a frequency.
+        sample.index = sample_index
+        stats.loc[i] = func(sample)
 
     return stats
 
@@ -2822,6 +4981,13 @@ def extend_pandas():
     PandasObject.calc_information = calc_information_ratio
     PandasObject.calc_information_ratio = calc_information_ratio
     PandasObject.calc_prob_mom = calc_prob_mom
+    PandasObject.calc_beta = calc_beta
+    PandasObject.calc_up_beta = calc_up_beta
+    PandasObject.calc_down_beta = calc_down_beta
+    PandasObject.calc_alpha = calc_alpha
+    PandasObject.calc_up_capture = calc_up_capture
+    PandasObject.calc_down_capture = calc_down_capture
+    PandasObject.calc_batting_average = calc_batting_average
     PandasObject.calc_risk_return = calc_risk_return_ratio
     PandasObject.calc_risk_return_ratio = calc_risk_return_ratio
     PandasObject.calc_erc_weights = calc_erc_weights
@@ -2843,6 +5009,16 @@ def extend_pandas():
     PandasObject.calc_sharpe_ratio = calc_sharpe
     PandasObject.calc_deflated_sharpe_ratio = calc_deflated_sharpe_ratio
     PandasObject.calc_fdr_hurdle = calc_fdr_hurdle
+    PandasObject.calc_prob_backtest_overfitting = calc_prob_backtest_overfitting
     PandasObject.to_excess_returns = to_excess_returns
     PandasObject.to_ulcer_index = to_ulcer_index
     PandasObject.to_ulcer_performance_index = to_ulcer_performance_index
+    PandasObject.to_pain_index = to_pain_index
+    PandasObject.to_pain_ratio = to_pain_ratio
+    PandasObject.calc_omega_ratio = calc_omega_ratio
+    PandasObject.calc_tail_ratio = calc_tail_ratio
+    PandasObject.calc_downside_risk = calc_downside_risk
+    PandasObject.calc_value_at_risk = calc_value_at_risk
+    PandasObject.calc_conditional_value_at_risk = calc_conditional_value_at_risk
+    PandasObject.calc_gpd_risk_estimates = calc_gpd_risk_estimates
+    PandasObject.calc_stability = calc_stability
