@@ -2051,6 +2051,38 @@ def test_calc_erc_weights_accepts_list_initial_weights(risk_parity_method, use_p
     assert initial_weights == [0.5, 0.3, 0.2]
 
 
+@mark.parametrize("scale", [0.001, 1.0])
+def test_calc_erc_weights_slsqp_hedged_returns(scale):
+    # At weights proportional to (4, 2, 1), the last two shocks cancel.
+    # The first shock then gives each asset the same contribution.
+    shocks = np.array([[1, 2, 4], [3, -6, 0], [5, 2, -24]])
+    returns = pd.DataFrame(np.vstack([shocks, -shocks]) * scale, columns=list("ABC"))
+
+    weights = returns.calc_erc_weights(covar_method="standard", risk_parity_method="slsqp")
+    w = weights.to_numpy()
+    contributions = w * (returns.cov().to_numpy() @ w)
+
+    np.testing.assert_allclose(w, np.array([4, 2, 1]) / 7, atol=1e-6)
+    np.testing.assert_allclose(contributions / contributions.sum(), 1 / 3, atol=1e-6)
+
+
+def test_calc_erc_weights_slsqp_zero_portfolio_risk():
+    # The only long-only allocation with equal contributions here has zero variance.
+    returns = pd.DataFrame({"A": [0.01, -0.01], "B": [-0.01, 0.01]})
+    with raises(RuntimeError):
+        returns.calc_erc_weights(covar_method="standard", risk_parity_method="slsqp")
+
+
+def test_calc_erc_weights_slsqp_checks_successful_result(monkeypatch):
+    def false_success(*args, **kwargs):
+        return type("Result", (), {"success": True, "x": np.array([0.75, 0.25])})()
+
+    monkeypatch.setattr(ffn.core, "minimize", false_success)
+    returns = pd.DataFrame({"A": [1, -1, 0, 0], "B": [0, 0, 1, -1]})
+    with raises(RuntimeError, match="risk contributions"):
+        returns.calc_erc_weights(covar_method="standard", risk_parity_method="slsqp")
+
+
 def test_calc_erc_weights_slsqp_honors_risk_target():
     """Honor a non-equal target through both public paths and covariance methods."""
     target = np.array([0.8, 0.1, 0.1])
