@@ -7228,6 +7228,41 @@ def test_performance_stats_float16_total_return(first, last):
     pd.testing.assert_series_equal(prices, original)
 
 
+@mark.parametrize("first, last", [(100.0, 100.0625), (0.5, 60_000.0)], ids=["small-gain", "overflow"])
+def test_performance_stats_float16_lookback_and_first_month_returns(first, last):
+    """Lookback ratios and first-month return_table match float64 on float16 prices."""
+    dates = pd.bdate_range("2023-01-02", "2024-03-29")
+    prices = pd.Series(np.full(len(dates), first, dtype="float16"), index=dates, name="asset")
+    prices.loc["2023-01-31"] = np.float16(last)
+    prices.iloc[-1] = np.float16(last)
+    original = prices.copy()
+    expected = last / first - 1
+
+    stats = ffn.PerformanceStats(prices)
+    group = ffn.GroupStats(prices)
+
+    for attr, label in [("three_month", "3m"), ("six_month", "6m"), ("one_year", "1y")]:
+        assert getattr(stats, attr) == approx(expected, rel=0, abs=1e-14)
+        assert stats.lookback_returns[label] == approx(expected, rel=0, abs=1e-14)
+        assert group["asset"].lookback_returns[label] == approx(expected, rel=0, abs=1e-14)
+    assert stats.return_table.loc[2023, "Jan"] == approx(expected, rel=0, abs=1e-14)
+    pd.testing.assert_series_equal(prices, original)
+
+
+def test_performance_stats_lookbacks_preserve_non_float16_dtypes():
+    """Keep existing lookback and first-month behavior for non-float16 dtypes."""
+    dates = pd.bdate_range("2023-01-02", "2024-03-29")
+    for dtype in ("float32", "float64", "int64"):
+        prices = pd.Series(np.full(len(dates), 100, dtype=dtype), index=dates, name="asset")
+        prices.loc["2023-01-31"] = 120
+        prices.iloc[-1] = 150
+        stats = ffn.PerformanceStats(prices)
+        assert stats.three_month == approx(0.5)
+        assert stats.six_month == approx(0.5)
+        assert stats.one_year == approx(0.5)
+        assert stats.return_table.loc[2023, "Jan"] == approx(0.2)
+
+
 def test_performance_stats_date_range_reset_uses_observed_endpoints():
     """Restore observed endpoints when resetting a statistics date range."""
     dates = pd.date_range("2025-01-01", periods=5)
