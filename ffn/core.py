@@ -1936,7 +1936,7 @@ def calc_sharpe(returns, rf=0.0, nperiods=None, annualize=True):
     Calculates the `Sharpe ratio <https://www.investopedia.com/terms/s/sharperatio.asp>`_
     (see `Sharpe vs. Sortino <https://www.investopedia.com/ask/answers/010815/what-difference-between-sharpe-ratio-and-sortino-ratio.asp>`_).
 
-    If rf is a non-zero floating scalar, nperiods must be supplied or inferable.
+    If rf is a non-zero scalar, nperiods must be supplied or inferable.
     In this case, rf is assumed to be expressed in yearly (annualized) terms,
     even when annualize=False.
 
@@ -1945,7 +1945,7 @@ def calc_sharpe(returns, rf=0.0, nperiods=None, annualize=True):
 
     Args:
         * returns (Series, DataFrame): Input return series
-        * rf (float, np.floating, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ expressed as a yearly (annualized) return or *return*
+        * rf (int, float, np.integer, np.floating, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ expressed as a yearly (annualized) return or *return*
             series (unlike PerformanceStats, which takes rf as a price series)
         * nperiods (int): Frequency of returns (252 for daily, 12 for monthly,
             etc.). Inferred from the index when omitted.
@@ -1957,6 +1957,7 @@ def calc_sharpe(returns, rf=0.0, nperiods=None, annualize=True):
             use annualize=False for a per-period ratio with no scalar rate conversion.
 
     """
+    rf = _scalar_rate(rf)
     if nperiods is None:
         nperiods = infer_nperiods(returns)
 
@@ -3531,7 +3532,7 @@ def calc_sortino_ratio(returns, rf=0.0, nperiods=None, annualize=True):
 
     Args:
         * returns (Series or DataFrame): Returns
-        * rf (float, np.floating, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ expressed in yearly (annualized) terms or return series.
+        * rf (int, float, np.integer, np.floating, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ expressed in yearly (annualized) terms or return series.
         * nperiods (int): Number of periods used for annualization. Must be
             provided or inferable if annualize=True or rf is a non-zero scalar.
         * annualize (bool): Annualize the result. Defaults to True. A non-zero
@@ -3543,6 +3544,7 @@ def calc_sortino_ratio(returns, rf=0.0, nperiods=None, annualize=True):
             use annualize=False for a per-period ratio with no scalar rate conversion.
 
     """
+    rf = _scalar_rate(rf)
     # An inferable return frequency is sufficient to deannualize a scalar rate.
     if nperiods is None:
         nperiods = infer_nperiods(returns)
@@ -3588,13 +3590,14 @@ def to_excess_returns(returns, rf, nperiods=None):
 
     Args:
         * returns (Series, DataFrame): Returns
-        * rf (float, np.floating, Series): `Risk-Free rate(s) <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ expressed in annualized term or return series
+        * rf (int, float, np.integer, np.floating, Series): `Risk-Free rate(s) <https://www.investopedia.com/terms/r/risk-freerate.asp>`_ expressed in annualized term or return series
         * nperiods (int): Optional. If provided, will convert rf to different
-            frequency using deannualize only if rf is a floating scalar
+            frequency using deannualize only if rf is a numeric scalar
     Returns:
         * excess_returns (Series, DataFrame): Returns - rf
 
     """
+    rf = _scalar_rate(rf)
     if nperiods is None:
         nperiods = infer_nperiods(returns)
 
@@ -4568,7 +4571,7 @@ def calc_deflated_sharpe_ratio(returns, trial_sharpe_ratios, rf=0.0, nperiods=No
             evaluated trials, e.g. as returned by :func:`calc_sharpe`. All
             values must be available and finite; a masked, missing or
             nonfinite score makes the result ``NaN``.
-        * rf (float, np.floating, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_
+        * rf (int, float, np.integer, np.floating, Series): `Risk-free rate <https://www.investopedia.com/terms/r/risk-freerate.asp>`_
             expressed in yearly (annualized) terms or return series.
         * nperiods (int): Frequency of returns (252 for daily, 12 for
             monthly, etc.). Inferred from `returns` if not provided. Must be

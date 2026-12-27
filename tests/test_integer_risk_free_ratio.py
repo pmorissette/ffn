@@ -82,3 +82,19 @@ def test_stats_do_not_coerce_non_rate_integer_subclasses(risk_free):
         with pytest.raises((AttributeError, TypeError)):
             stats.set_riskfree_rate(risk_free)
         assert stats.to_csv() == original
+
+
+@pytest.mark.parametrize("risk_free", [0, 1, np.int64(1)])
+def test_return_ratios_integer_annual_risk_free_rate(risk_free):
+    returns = _daily_prices().to_returns().dropna()
+    rate = float(risk_free)
+
+    pd.testing.assert_series_equal(ffn.to_excess_returns(returns, risk_free), ffn.to_excess_returns(returns, rate))
+    for calculate in (ffn.calc_sharpe, ffn.calc_sortino_ratio):
+        assert calculate(returns, rf=risk_free) == pytest.approx(calculate(returns, rf=rate))
+
+
+@pytest.mark.parametrize("calculate", [ffn.calc_sharpe, ffn.calc_sortino_ratio])
+def test_integer_annual_risk_free_rate_needs_nperiods(calculate):
+    with pytest.raises(ValueError, match="nperiods"):
+        calculate(pd.Series([0.01, -0.02, 0.03]), rf=1, annualize=False)
