@@ -2158,8 +2158,13 @@ def calc_total_return(prices):
     Each Series or DataFrame column uses its first and last observed prices when
     at least two observations are available.
 
+    An input with no rows returns a missing value for each price series.
+
     last / first - 1
     """
+    if len(prices.index) == 0:
+        return np.nan if isinstance(prices, pd.Series) else pd.Series(np.nan, index=prices.columns, dtype=float)
+
     # Keep vectorized endpoint arithmetic unless an endpoint is missing.
     if not prices.empty and prices.iloc[[0, -1]].isna().to_numpy().any():
         if isinstance(prices, pd.DataFrame):
