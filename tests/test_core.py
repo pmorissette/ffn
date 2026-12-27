@@ -7130,6 +7130,25 @@ def test_performance_stats_uses_observed_price_endpoints():
             assert stats.total_return == expected_total_return
 
 
+@mark.parametrize("first, last", [(100.0, 100.0625), (0.5, 60_000.0)], ids=["small-gain", "overflow"])
+def test_performance_stats_float16_total_return(first, last):
+    """Two intraday quotes can have a price ratio that float16 cannot represent."""
+    dates = pd.date_range("2025-01-01 09:00", periods=4, freq="h", tz="UTC")
+    prices = pd.Series([np.nan, first, last, np.nan], index=dates, name="asset", dtype="float16")
+    original = prices.copy()
+    expected = last / first - 1
+
+    with np.errstate(over="raise"):
+        stats = ffn.PerformanceStats(prices)
+        group = ffn.GroupStats(prices)
+
+    assert stats.total_return == approx(expected, rel=0, abs=1e-14)
+    assert stats.stats["total_return"] == stats.total_return
+    assert group["asset"].total_return == stats.total_return
+    assert prices.calc_total_return() == stats.total_return
+    pd.testing.assert_series_equal(prices, original)
+
+
 def test_performance_stats_date_range_reset_uses_observed_endpoints():
     """Restore observed endpoints when resetting a statistics date range."""
     dates = pd.date_range("2025-01-01", periods=5)
