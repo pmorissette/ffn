@@ -6619,6 +6619,43 @@ def test_performance_stats(df):
     assert num_stats == num_unique_stats
 
 
+@mark.parametrize(("dtype", "power"), [("float16", 13), ("float32", 26), ("Float32", 26), ("float64", 60), ("Float64", 60)])
+def test_performance_stats_preserves_small_positive_price_ratios(dtype, power):
+    """A rounded simple return of -1 must still allow a finite log return and a zero round trip."""
+    # Two-year spacing keeps the large recovery out of the yearly volatility calculation.
+    dates = pd.date_range("2016-01-01", periods=5, freq="2YS", tz="UTC")
+    prices = pd.Series([16, np.nan, 16 * 2.0**-power, 16, 16], index=dates, dtype=dtype, name="asset")
+    original = prices.copy()
+    observed = prices.dropna()
+    expected = pd.Series([np.nan, -power * math.log(2), power * math.log(2), 0], index=observed.index, dtype=dtype, name="asset")
+
+    for report in (prices.calc_stats(), prices.to_frame().calc_stats()):
+        stats = report if isinstance(report, ffn.PerformanceStats) else report["asset"]
+        pd.testing.assert_series_equal(stats.daily_prices, observed, check_freq=False)
+        pd.testing.assert_series_equal(stats.returns, observed.to_returns(), check_exact=True)
+        assert stats.returns.iloc[1] == -1
+        pd.testing.assert_series_equal(stats.log_returns, expected, check_exact=False, rtol=1e-6)
+        assert stats.log_returns.sum() == 0
+
+        report.set_date_range(start=dates[2])
+        stats = report if isinstance(report, ffn.PerformanceStats) else report["asset"]
+        pd.testing.assert_series_equal(stats.log_returns, observed.iloc[1:].to_log_returns(), check_freq=False)
+        report.set_date_range()
+        stats = report if isinstance(report, ffn.PerformanceStats) else report["asset"]
+        pd.testing.assert_series_equal(stats.log_returns, expected, check_exact=False, rtol=1e-6)
+
+    pd.testing.assert_series_equal(prices, original)
+
+
+def test_performance_stats_log_returns_distinguish_actual_zero():
+    """An actual zero price still produces an infinite loss and recovery."""
+    prices = pd.Series([1.0, 0.0, 1.0, 2.0], index=pd.date_range("2024-01-01", periods=4), name="asset")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        stats = prices.calc_stats()
+    expected = pd.Series([np.nan, -np.inf, np.inf, math.log(2)], index=prices.index, name="asset")
+    pd.testing.assert_series_equal(stats.log_returns, expected)
+
+
 def test_statistics_specifications_preserve_rows_and_fresh_lists():
     expected = [
         ("start", "Start", "dt"),
