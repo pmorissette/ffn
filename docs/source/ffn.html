@@ -864,7 +864,9 @@ Masked entries are invalid risk targets.</p></li>
 <a class="reference external" href="http://www.ledoit.net/honey.pdf">ledoit-wolf</a> (default) or <code class="docutils literal notranslate"><span class="pre">standard</span></code>.</p></li>
 <li><p><strong>risk_parity_method</strong> (<em>*</em>) – Risk parity estimation method:
 <code class="docutils literal notranslate"><span class="pre">ccd</span></code> (cyclical coordinate descent, default) or <code class="docutils literal notranslate"><span class="pre">slsqp</span></code>
-(scipy’s implementation of sequential least squares programming).</p></li>
+(scipy’s implementation of sequential least squares programming).
+With SLSQP, zero-variance assets must have zero risk budgets. Their
+allocation defaults to zero or follows a feasible starting allocation.</p></li>
 <li><p><strong>maximum_iterations</strong> (<em>*</em>) – Maximum iterations in iterative solutions.</p></li>
 <li><p><strong>tolerance</strong> (<em>*</em>) – Tolerance level in iterative solutions.</p></li>
 </ul>
@@ -879,6 +881,8 @@ Masked entries are invalid risk targets.</p></li>
 <dd class="field-even"><ul class="simple">
 <li><p><strong>* ValueError</strong> – If the standard covariance matrix is not positive semidefinite.</p></li>
 <li><p><strong>* ValueError</strong> – If return columns are duplicated or risk targets are invalid.</p></li>
+<li><p><strong>* RuntimeError</strong> – If SLSQP fails to find a portfolio with positive variance
+    and risk shares within <code class="docutils literal notranslate"><span class="pre">sqrt(tolerance)</span></code> of the normalized targets.</p></li>
 </ul>
 </dd>
 </dl>
@@ -908,6 +912,59 @@ passing an annualized dispersion returns an annualized hurdle.</p>
 <li><p>float – expected maximum Sharpe ratio under the null of no skill.</p></li>
 </ul>
 </p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_fdr_hurdle">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_fdr_hurdle</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">target_fdr</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.05</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">n_boot</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">1000</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">seed</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">grid_step</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.05</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_fdr_hurdle"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_fdr_hurdle" title="Link to this definition">¶</a></dt>
+<dd><p>Estimate a two-sided t-statistic hurdle for a strategy search.</p>
+<p>Supply every trial that was evaluated, with one column per trial. At each
+grid point, divide the expected number of false discoveries under a
+centered bootstrap null by the number of observed discoveries. The result
+is a plug-in estimate of <code class="docutils literal notranslate"><span class="pre">E[V]</span> <span class="pre">/</span> <span class="pre">R</span></code>. The function returns the smallest
+grid point at which the target holds for that and all stricter grid points.
+Trials with an absolute t-statistic at or above the hurdle count as
+discoveries, including trials with negative returns.</p>
+<p>The bootstrap draws the same periods for all trials to retain cross-trial
+dependence. It assumes observations are exchangeable across periods.
+Serial dependence can invalidate the estimate. Centering treats each
+trial as null when estimating the number of false discoveries. This is
+a diagnostic for the supplied panel and supplies no formal error control.</p>
+<p>Only periods observed by all trials enter the calculation. The function
+warns when this drops periods observed by some trials. Columns without
+meaningful dispersion are excluded. In the null, a zero-variance draw
+with nonzero mean counts as exceeding every finite hurdle.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>returns</strong> (<em>*</em>) – Aligned returns of all evaluated trials.</p></li>
+<li><p><strong>target_fdr</strong> (<em>*</em>) – Target estimated share of false discoveries.</p></li>
+<li><p><strong>n_boot</strong> (<em>*</em>) – Number of bootstrap draws, at least 100.</p></li>
+<li><p><strong>seed</strong> (<em>*</em>) – Random seed used by the bootstrap.</p></li>
+<li><p><strong>grid_step</strong> (<em>*</em>) – Positive spacing of candidate hurdles in t units.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><dl class="simple">
+<dt>First acceptable hurdle in absolute t units. A hurdle above</dt><dd><p>the largest observed absolute t-statistic marks a panel with no
+discoveries. Returns NaN when fewer than three complete periods
+remain or all trials have no meaningful dispersion.</p>
+</dd>
+</dl>
+</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><ul class="simple">
+<li><p>float</p></li>
+</ul>
+</p>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><p><strong>* ValueError</strong> – If an input parameter is invalid, a complete observation
+    is infinite, or there are fewer than two trials before screening or
+    exactly one after screening.</p>
 </dd>
 </dl>
 </dd></dl>
@@ -1198,7 +1255,7 @@ annualize=False for a per-period ratio. See <a class="reference internal" href="
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_sharpe</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">rf</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">nperiods</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">annualize</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">True</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_sharpe"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_sharpe" title="Link to this definition">¶</a></dt>
 <dd><p>Calculates the <a class="reference external" href="https://www.investopedia.com/terms/s/sharperatio.asp">Sharpe ratio</a>
 (see <a class="reference external" href="https://www.investopedia.com/ask/answers/010815/what-difference-between-sharpe-ratio-and-sortino-ratio.asp">Sharpe vs. Sortino</a>).</p>
-<p>If rf is a non-zero floating scalar, nperiods must be supplied or inferable.
+<p>If rf is a non-zero scalar, nperiods must be supplied or inferable.
 In this case, rf is assumed to be expressed in yearly (annualized) terms,
 even when annualize=False.</p>
 <p>Returns NaN when the aligned excess returns have no dispersion, independently for each
@@ -1780,14 +1837,16 @@ on the result (since the drawdown series is negative)</p>
 <dd><p>Given a series of returns, it will return the excess returns over rf.</p>
 <p>A Series risk-free return is aligned to the return index. For DataFrame
 returns, it is subtracted from every column by date. Float16 returns
-are promoted to float64 before subtraction to preserve small excess returns.</p>
+are promoted to float64 before subtraction to preserve small excess returns.
+Without a supplied or inferable frequency, a scalar rate is subtracted
+directly as a per-period rate.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
 <li><p><strong>returns</strong> (<em>*</em>) – Returns</p></li>
 <li><p><strong>rf</strong> (<em>*</em>) – <a class="reference external" href="https://www.investopedia.com/terms/r/risk-freerate.asp">Risk-Free rate(s)</a> expressed in annualized term or return series</p></li>
 <li><p><strong>nperiods</strong> (<em>*</em>) – Optional. If provided, will convert rf to different
-frequency using deannualize only if rf is a floating scalar</p></li>
+frequency using deannualize only if rf is a numeric scalar</p></li>
 </ul>
 </dd>
 <dt class="field-even">Returns<span class="colon">:</span></dt>

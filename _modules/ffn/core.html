@@ -2478,7 +2478,7 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    Calculates the `Sharpe ratio &lt;https://www.investopedia.com/terms/s/sharperatio.asp&gt;`_</span>
 <span class="sd">    (see `Sharpe vs. Sortino &lt;https://www.investopedia.com/ask/answers/010815/what-difference-between-sharpe-ratio-and-sortino-ratio.asp&gt;`_).</span>
 
-<span class="sd">    If rf is a non-zero floating scalar, nperiods must be supplied or inferable.</span>
+<span class="sd">    If rf is a non-zero scalar, nperiods must be supplied or inferable.</span>
 <span class="sd">    In this case, rf is assumed to be expressed in yearly (annualized) terms,</span>
 <span class="sd">    even when annualize=False.</span>
 
@@ -2487,7 +2487,7 @@ window.runMermaid = runMermaid;</script>
 
 <span class="sd">    Args:</span>
 <span class="sd">        * returns (Series, DataFrame): Input return series</span>
-<span class="sd">        * rf (float, np.floating, Series): `Risk-free rate &lt;https://www.investopedia.com/terms/r/risk-freerate.asp&gt;`_ expressed as a yearly (annualized) return or *return*</span>
+<span class="sd">        * rf (int, float, np.integer, np.floating, Series): `Risk-free rate &lt;https://www.investopedia.com/terms/r/risk-freerate.asp&gt;`_ expressed as a yearly (annualized) return or *return*</span>
 <span class="sd">            series (unlike PerformanceStats, which takes rf as a price series)</span>
 <span class="sd">        * nperiods (int): Frequency of returns (252 for daily, 12 for monthly,</span>
 <span class="sd">            etc.). Inferred from the index when omitted.</span>
@@ -2502,7 +2502,7 @@ window.runMermaid = runMermaid;</script>
     <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
         <span class="n">nperiods</span> <span class="o">=</span> <span class="n">infer_nperiods</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
 
-    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="n">_FLOATING_SCALAR_TYPES</span><span class="p">)</span> <span class="ow">and</span> <span class="n">rf</span> <span class="o">!=</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">_scalar_rate</span><span class="p">(</span><span class="n">rf</span><span class="p">),</span> <span class="n">_FLOATING_SCALAR_TYPES</span><span class="p">)</span> <span class="ow">and</span> <span class="n">rf</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Must provide nperiods if rf != 0"</span><span class="p">)</span>
 
     <span class="k">return</span> <span class="n">_calc_sharpe</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">to_excess_returns</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="n">nperiods</span><span class="p">),</span> <span class="n">nperiods</span><span class="p">,</span> <span class="n">annualize</span><span class="p">)</span></div>
@@ -3018,13 +3018,12 @@ window.runMermaid = runMermaid;</script>
 <span class="w">    </span><span class="sd">"""</span>
 <span class="sd">    Calculates long-only risk-budget weights with SLSQP.</span>
 
-<span class="sd">    The objective matches each asset's raw component contribution to its</span>
-<span class="sd">    requested share of portfolio variance. Both the target and covariance are</span>
-<span class="sd">    normalized so equivalent target proportions and return units produce the</span>
-<span class="sd">    same optimization problem.</span>
+<span class="sd">    Solve the convex risk-budgeting problem in volatility-scaled coordinates.</span>
+<span class="sd">    At the minimum, x * (corr @ x) = b. Dividing by asset volatilities and</span>
+<span class="sd">    normalizing the weights preserves these risk shares.</span>
 
 <span class="sd">    Args:</span>
-<span class="sd">        * x0 (np.array): Starting asset weights.</span>
+<span class="sd">        * x0 (np.array or None): Starting asset weights, or None for inverse volatility.</span>
 <span class="sd">        * cov (np.array): Covariance matrix.</span>
 <span class="sd">        * b (np.array): Relative risk target weights.</span>
 <span class="sd">        * maximum_iterations (int): Maximum iterations in iterative solutions.</span>
@@ -3033,44 +3032,63 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    Returns:</span>
 <span class="sd">        np.array {weight}</span>
 
-<span class="sd">    You can read more about ERC at</span>
-<span class="sd">    http://thierry-roncalli.com/download/erc.pdf</span>
+<span class="sd">    Reference: F. Spinu, An Algorithm for Computing Risk Parity Weights (2013).</span>
 
 <span class="sd">    """</span>
-    <span class="n">covariance_scale</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">diagonal</span><span class="p">(</span><span class="n">cov</span><span class="p">))</span>
-    <span class="c1"># Keep SLSQP's absolute tolerance independent of the units used for returns.</span>
-    <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">covariance_scale</span><span class="p">)</span> <span class="ow">and</span> <span class="n">covariance_scale</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
-        <span class="n">cov</span> <span class="o">=</span> <span class="n">cov</span> <span class="o">/</span> <span class="n">covariance_scale</span>
+    <span class="n">variances</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">cov</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">cov</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()</span> <span class="ow">or</span> <span class="p">(</span><span class="n">variances</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+        <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="s2">"Risk budgeting requires finite covariances and nonnegative asset variances"</span><span class="p">)</span>
+    <span class="n">active</span> <span class="o">=</span> <span class="n">variances</span> <span class="o">&gt;</span> <span class="mi">0</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">active</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">b</span><span class="p">[</span><span class="o">~</span><span class="n">active</span><span class="p">]</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">any</span><span class="p">()</span> <span class="ow">or</span> <span class="p">(</span><span class="n">cov</span><span class="p">[</span><span class="o">~</span><span class="n">active</span><span class="p">]</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+            <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="s2">"A zero-variance asset cannot carry a positive risk budget or nonzero covariance"</span><span class="p">)</span>
+        <span class="c1"># Zero-variance positions do not affect risk shares. Keep a feasible starting allocation to them.</span>
+        <span class="n">weights</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros_like</span><span class="p">(</span><span class="n">variances</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">x0</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">weights</span><span class="p">[</span><span class="o">~</span><span class="n">active</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">maximum</span><span class="p">(</span><span class="n">x0</span><span class="p">[</span><span class="o">~</span><span class="n">active</span><span class="p">],</span> <span class="mf">0.0</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">weights</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">&gt;=</span> <span class="mf">1.0</span><span class="p">:</span>
+                <span class="n">weights</span><span class="o">.</span><span class="n">fill</span><span class="p">(</span><span class="mf">0.0</span><span class="p">)</span>
+        <span class="n">start</span> <span class="o">=</span> <span class="n">x0</span><span class="p">[</span><span class="n">active</span><span class="p">]</span> <span class="k">if</span> <span class="n">x0</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="kc">None</span>
+        <span class="n">weights</span><span class="p">[</span><span class="n">active</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="mf">1.0</span> <span class="o">-</span> <span class="n">weights</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span> <span class="o">*</span> <span class="n">_erc_weights_slsqp</span><span class="p">(</span><span class="n">start</span><span class="p">,</span> <span class="n">cov</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">ix_</span><span class="p">(</span><span class="n">active</span><span class="p">,</span> <span class="n">active</span><span class="p">)],</span> <span class="n">b</span><span class="p">[</span><span class="n">active</span><span class="p">],</span> <span class="n">maximum_iterations</span><span class="p">,</span> <span class="n">tolerance</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">weights</span>
 
-    <span class="k">def</span><span class="w"> </span><span class="nf">fitness</span><span class="p">(</span><span class="n">weights</span><span class="p">,</span> <span class="n">covar</span><span class="p">):</span>
-        <span class="c1"># Raw component contributions sum to portfolio variance.</span>
-        <span class="n">trc</span> <span class="o">=</span> <span class="n">weights</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">matmul</span><span class="p">(</span><span class="n">covar</span><span class="p">,</span> <span class="n">weights</span><span class="p">)</span>
-        <span class="n">target_trc</span> <span class="o">=</span> <span class="n">b</span> <span class="o">*</span> <span class="n">trc</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
-        <span class="c1"># Preserve the accepted absolute-deviation objective's numerical stability.</span>
-        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">trc</span> <span class="o">-</span> <span class="n">target_trc</span><span class="p">))</span>
+    <span class="n">vol</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">variances</span><span class="p">)</span>
+    <span class="n">corr</span> <span class="o">=</span> <span class="n">cov</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">outer</span><span class="p">(</span><span class="n">vol</span><span class="p">,</span> <span class="n">vol</span><span class="p">)</span>
+    <span class="n">positive</span> <span class="o">=</span> <span class="n">b</span> <span class="o">&gt;</span> <span class="mi">0</span>
 
-    <span class="c1"># nonnegative</span>
-    <span class="n">bounds</span> <span class="o">=</span> <span class="p">[(</span><span class="mi">0</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">x0</span><span class="p">))]</span>
-    <span class="c1"># sum of weights must be equal to 1</span>
-    <span class="n">constraints</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"type"</span><span class="p">:</span> <span class="s2">"eq"</span><span class="p">,</span> <span class="s2">"fun"</span><span class="p">:</span> <span class="k">lambda</span> <span class="n">W</span><span class="p">:</span> <span class="nb">sum</span><span class="p">(</span><span class="n">W</span><span class="p">)</span> <span class="o">-</span> <span class="mf">1.0</span><span class="p">}</span>
-    <span class="n">options</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"maxiter"</span><span class="p">:</span> <span class="n">maximum_iterations</span><span class="p">}</span>
+    <span class="c1"># At the solution x.T @ corr @ x = 1. Cauchy-Schwarz gives (corr @ x)[i] &lt;= 1,</span>
+    <span class="c1"># so x[i] &gt;= b[i]. Solve for x - b &gt;= 0 to keep logs away from zero.</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">fitness</span><span class="p">(</span><span class="n">slack</span><span class="p">):</span>
+        <span class="n">x</span> <span class="o">=</span> <span class="n">b</span> <span class="o">+</span> <span class="n">slack</span>
+        <span class="n">gradient</span> <span class="o">=</span> <span class="n">corr</span> <span class="o">@</span> <span class="n">x</span>
+        <span class="n">value</span> <span class="o">=</span> <span class="mf">0.5</span> <span class="o">*</span> <span class="p">(</span><span class="n">x</span> <span class="o">@</span> <span class="n">gradient</span><span class="p">)</span> <span class="o">-</span> <span class="n">b</span><span class="p">[</span><span class="n">positive</span><span class="p">]</span> <span class="o">@</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">x</span><span class="p">[</span><span class="n">positive</span><span class="p">])</span>
+        <span class="n">gradient</span><span class="p">[</span><span class="n">positive</span><span class="p">]</span> <span class="o">-=</span> <span class="n">b</span><span class="p">[</span><span class="n">positive</span><span class="p">]</span> <span class="o">/</span> <span class="n">x</span><span class="p">[</span><span class="n">positive</span><span class="p">]</span>
+        <span class="k">return</span> <span class="n">value</span><span class="p">,</span> <span class="n">gradient</span>
 
+    <span class="n">start</span> <span class="o">=</span> <span class="n">x0</span> <span class="o">*</span> <span class="n">vol</span> <span class="k">if</span> <span class="n">x0</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">np</span><span class="o">.</span><span class="n">ones_like</span><span class="p">(</span><span class="n">vol</span><span class="p">)</span>
+    <span class="n">initial_variance</span> <span class="o">=</span> <span class="n">start</span> <span class="o">@</span> <span class="n">corr</span> <span class="o">@</span> <span class="n">start</span>
+    <span class="k">if</span> <span class="n">initial_variance</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="n">start</span> <span class="o">/=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">initial_variance</span><span class="p">)</span>
     <span class="n">optimized</span> <span class="o">=</span> <span class="n">minimize</span><span class="p">(</span>
         <span class="n">fitness</span><span class="p">,</span>
-        <span class="n">x0</span><span class="p">,</span>
-        <span class="p">(</span><span class="n">cov</span><span class="p">),</span>
+        <span class="n">np</span><span class="o">.</span><span class="n">maximum</span><span class="p">(</span><span class="n">start</span> <span class="o">-</span> <span class="n">b</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">),</span>
         <span class="n">method</span><span class="o">=</span><span class="s2">"SLSQP"</span><span class="p">,</span>
-        <span class="n">constraints</span><span class="o">=</span><span class="n">constraints</span><span class="p">,</span>
-        <span class="n">bounds</span><span class="o">=</span><span class="n">bounds</span><span class="p">,</span>
-        <span class="n">options</span><span class="o">=</span><span class="n">options</span><span class="p">,</span>
-        <span class="n">tol</span><span class="o">=</span><span class="n">tolerance</span><span class="p">,</span>
+        <span class="n">jac</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+        <span class="n">bounds</span><span class="o">=</span><span class="p">[(</span><span class="mi">0</span><span class="p">,</span> <span class="kc">None</span><span class="p">)]</span> <span class="o">*</span> <span class="nb">len</span><span class="p">(</span><span class="n">b</span><span class="p">),</span>
+        <span class="n">options</span><span class="o">=</span><span class="p">{</span><span class="s2">"maxiter"</span><span class="p">:</span> <span class="n">maximum_iterations</span><span class="p">},</span>
+        <span class="c1"># The objective changes quadratically near the minimum.</span>
+        <span class="n">tol</span><span class="o">=</span><span class="nb">max</span><span class="p">(</span><span class="n">tolerance</span><span class="o">**</span><span class="mi">2</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span><span class="p">),</span>
     <span class="p">)</span>
-    <span class="c1"># check if success</span>
     <span class="k">if</span> <span class="ow">not</span> <span class="n">optimized</span><span class="o">.</span><span class="n">success</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="n">optimized</span><span class="o">.</span><span class="n">message</span><span class="p">)</span>
 
-    <span class="c1"># return weight vector</span>
-    <span class="k">return</span> <span class="n">optimized</span><span class="o">.</span><span class="n">x</span>
+    <span class="n">weights</span> <span class="o">=</span> <span class="p">(</span><span class="n">optimized</span><span class="o">.</span><span class="n">x</span> <span class="o">+</span> <span class="n">b</span><span class="p">)</span> <span class="o">/</span> <span class="n">vol</span>
+    <span class="n">weights</span> <span class="o">/=</span> <span class="n">weights</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+    <span class="n">contributions</span> <span class="o">=</span> <span class="n">weights</span> <span class="o">*</span> <span class="p">(</span><span class="n">cov</span> <span class="o">@</span> <span class="n">weights</span><span class="p">)</span>
+    <span class="n">variance</span> <span class="o">=</span> <span class="n">contributions</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span><span class="n">variance</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">allclose</span><span class="p">(</span><span class="n">contributions</span> <span class="o">/</span> <span class="n">variance</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">tolerance</span><span class="p">))):</span>
+        <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="s2">"SLSQP failed to match the requested risk contributions"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">weights</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_erc_weights_ccd</span><span class="p">(</span><span class="n">x0</span><span class="p">,</span> <span class="n">cov</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">maximum_iterations</span><span class="p">,</span> <span class="n">tolerance</span><span class="p">):</span>
@@ -3153,6 +3171,8 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        * risk_parity_method (str): Risk parity estimation method:</span>
 <span class="sd">          ``ccd`` (cyclical coordinate descent, default) or ``slsqp``</span>
 <span class="sd">          (scipy's implementation of sequential least squares programming).</span>
+<span class="sd">          With SLSQP, zero-variance assets must have zero risk budgets. Their</span>
+<span class="sd">          allocation defaults to zero or follows a feasible starting allocation.</span>
 <span class="sd">        * maximum_iterations (int): Maximum iterations in iterative solutions.</span>
 <span class="sd">        * tolerance (float): Tolerance level in iterative solutions.</span>
 
@@ -3162,6 +3182,8 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    Raises:</span>
 <span class="sd">        * ValueError: If the standard covariance matrix is not positive semidefinite.</span>
 <span class="sd">        * ValueError: If return columns are duplicated or risk targets are invalid.</span>
+<span class="sd">        * RuntimeError: If SLSQP fails to find a portfolio with positive variance</span>
+<span class="sd">          and risk shares within ``sqrt(tolerance)`` of the normalized targets.</span>
 
 <span class="sd">    """</span>
     <span class="n">n</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">columns</span><span class="p">)</span>
@@ -3198,10 +3220,10 @@ window.runMermaid = runMermaid;</script>
         <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span><span class="s2">"covar_method not implemented"</span><span class="p">)</span>
 
     <span class="c1"># initial weights (default to inverse vol)</span>
-    <span class="k">if</span> <span class="n">initial_weights</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="k">if</span> <span class="n">initial_weights</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">risk_parity_method</span> <span class="o">==</span> <span class="s2">"ccd"</span><span class="p">:</span>
         <span class="n">inv_vol</span> <span class="o">=</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">diagonal</span><span class="p">(</span><span class="n">covar</span><span class="p">))</span>
         <span class="n">initial_weights</span> <span class="o">=</span> <span class="n">inv_vol</span> <span class="o">/</span> <span class="n">inv_vol</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
-    <span class="k">else</span><span class="p">:</span>
+    <span class="k">elif</span> <span class="n">initial_weights</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
         <span class="n">initial_weights</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">initial_weights</span><span class="p">)</span>
         <span class="n">initial_weights</span> <span class="o">=</span> <span class="n">initial_weights</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">result_type</span><span class="p">(</span><span class="n">initial_weights</span><span class="o">.</span><span class="n">dtype</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">float64</span><span class="p">),</span> <span class="n">copy</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
 
@@ -4151,7 +4173,7 @@ window.runMermaid = runMermaid;</script>
 
 <span class="sd">    Args:</span>
 <span class="sd">        * returns (Series or DataFrame): Returns</span>
-<span class="sd">        * rf (float, np.floating, Series): `Risk-free rate &lt;https://www.investopedia.com/terms/r/risk-freerate.asp&gt;`_ expressed in yearly (annualized) terms or return series.</span>
+<span class="sd">        * rf (int, float, np.integer, np.floating, Series): `Risk-free rate &lt;https://www.investopedia.com/terms/r/risk-freerate.asp&gt;`_ expressed in yearly (annualized) terms or return series.</span>
 <span class="sd">        * nperiods (int): Number of periods used for annualization. Must be</span>
 <span class="sd">            provided or inferable if annualize=True or rf is a non-zero scalar.</span>
 <span class="sd">        * annualize (bool): Annualize the result. Defaults to True. A non-zero</span>
@@ -4167,7 +4189,7 @@ window.runMermaid = runMermaid;</script>
     <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
         <span class="n">nperiods</span> <span class="o">=</span> <span class="n">infer_nperiods</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
 
-    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="n">_FLOATING_SCALAR_TYPES</span><span class="p">)</span> <span class="ow">and</span> <span class="n">rf</span> <span class="o">!=</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">_scalar_rate</span><span class="p">(</span><span class="n">rf</span><span class="p">),</span> <span class="n">_FLOATING_SCALAR_TYPES</span><span class="p">)</span> <span class="ow">and</span> <span class="n">rf</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"nperiods must be set or inferable if rf is a non-zero scalar"</span><span class="p">)</span>
 
     <span class="n">dtypes</span> <span class="o">=</span> <span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">dtype</span><span class="p">,)</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">)</span> <span class="k">else</span> <span class="n">returns</span><span class="o">.</span><span class="n">dtypes</span>
@@ -4208,12 +4230,14 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    A Series risk-free return is aligned to the return index. For DataFrame</span>
 <span class="sd">    returns, it is subtracted from every column by date. Float16 returns</span>
 <span class="sd">    are promoted to float64 before subtraction to preserve small excess returns.</span>
+<span class="sd">    Without a supplied or inferable frequency, a scalar rate is subtracted</span>
+<span class="sd">    directly as a per-period rate.</span>
 
 <span class="sd">    Args:</span>
 <span class="sd">        * returns (Series, DataFrame): Returns</span>
-<span class="sd">        * rf (float, np.floating, Series): `Risk-Free rate(s) &lt;https://www.investopedia.com/terms/r/risk-freerate.asp&gt;`_ expressed in annualized term or return series</span>
+<span class="sd">        * rf (int, float, np.integer, np.floating, Series): `Risk-Free rate(s) &lt;https://www.investopedia.com/terms/r/risk-freerate.asp&gt;`_ expressed in annualized term or return series</span>
 <span class="sd">        * nperiods (int): Optional. If provided, will convert rf to different</span>
-<span class="sd">            frequency using deannualize only if rf is a floating scalar</span>
+<span class="sd">            frequency using deannualize only if rf is a numeric scalar</span>
 <span class="sd">    Returns:</span>
 <span class="sd">        * excess_returns (Series, DataFrame): Returns - rf</span>
 
@@ -4221,13 +4245,13 @@ window.runMermaid = runMermaid;</script>
     <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
         <span class="n">nperiods</span> <span class="o">=</span> <span class="n">infer_nperiods</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
 
-    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="n">_FLOATING_SCALAR_TYPES</span><span class="p">)</span> <span class="ow">and</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-        <span class="c1"># Promote low-precision NumPy scalars before calculating a much smaller</span>
-        <span class="c1"># per-period rate, which could otherwise round to zero.</span>
-        <span class="n">scalar_rf</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">rf</span><span class="o">.</span><span class="n">item</span><span class="p">())</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">floating</span><span class="p">)</span> <span class="k">else</span> <span class="n">rf</span>
-        <span class="n">_rf</span> <span class="o">=</span> <span class="n">deannualize</span><span class="p">(</span><span class="n">scalar_rf</span><span class="p">,</span> <span class="n">nperiods</span><span class="p">)</span>
-    <span class="k">else</span><span class="p">:</span>
-        <span class="n">_rf</span> <span class="o">=</span> <span class="n">rf</span>
+    <span class="n">_rf</span> <span class="o">=</span> <span class="n">rf</span>
+    <span class="c1"># Integer zero needs no conversion, which preserves exact integer returns.</span>
+    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="ow">not</span> <span class="p">(</span><span class="nb">isinstance</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">integer</span><span class="p">))</span> <span class="ow">and</span> <span class="n">rf</span> <span class="o">==</span> <span class="mi">0</span><span class="p">):</span>
+        <span class="n">annual_rate</span> <span class="o">=</span> <span class="n">_scalar_rate</span><span class="p">(</span><span class="n">rf</span><span class="p">)</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">annual_rate</span><span class="p">,</span> <span class="n">_FLOATING_SCALAR_TYPES</span><span class="p">):</span>
+            <span class="c1"># Promote NumPy scalars before calculating a much smaller per-period rate.</span>
+            <span class="n">_rf</span> <span class="o">=</span> <span class="n">deannualize</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">annual_rate</span><span class="p">),</span> <span class="n">nperiods</span><span class="p">)</span>
 
     <span class="c1"># Small float16 moves can lose the rate adjustment or square to zero in risk ratios.</span>
     <span class="n">returns</span> <span class="o">=</span> <span class="n">_widen_float_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">_volatility_dtype</span><span class="p">)</span>
@@ -5254,7 +5278,7 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">            evaluated trials, e.g. as returned by :func:`calc_sharpe`. All</span>
 <span class="sd">            values must be available and finite; a masked, missing or</span>
 <span class="sd">            nonfinite score makes the result ``NaN``.</span>
-<span class="sd">        * rf (float, np.floating, Series): `Risk-free rate &lt;https://www.investopedia.com/terms/r/risk-freerate.asp&gt;`_</span>
+<span class="sd">        * rf (int, float, np.integer, np.floating, Series): `Risk-free rate &lt;https://www.investopedia.com/terms/r/risk-freerate.asp&gt;`_</span>
 <span class="sd">            expressed in yearly (annualized) terms or return series.</span>
 <span class="sd">        * nperiods (int): Frequency of returns (252 for daily, 12 for</span>
 <span class="sd">            monthly, etc.). Inferred from `returns` if not provided. Must be</span>
@@ -5331,6 +5355,115 @@ window.runMermaid = runMermaid;</script>
     <span class="k">if</span> <span class="ow">not</span> <span class="n">variance_adj</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
         <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
     <span class="k">return</span> <span class="n">scipy</span><span class="o">.</span><span class="n">stats</span><span class="o">.</span><span class="n">norm</span><span class="o">.</span><span class="n">cdf</span><span class="p">((</span><span class="n">sr</span> <span class="o">-</span> <span class="n">sr0</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">n</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">variance_adj</span><span class="p">))</span></div>
+
+
+
+<div class="viewcode-block" id="calc_fdr_hurdle">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_fdr_hurdle">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_fdr_hurdle</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">target_fdr</span><span class="o">=</span><span class="mf">0.05</span><span class="p">,</span> <span class="n">n_boot</span><span class="o">=</span><span class="mi">1000</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">grid_step</span><span class="o">=</span><span class="mf">0.05</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Estimate a two-sided t-statistic hurdle for a strategy search.</span>
+
+<span class="sd">    Supply every trial that was evaluated, with one column per trial. At each</span>
+<span class="sd">    grid point, divide the expected number of false discoveries under a</span>
+<span class="sd">    centered bootstrap null by the number of observed discoveries. The result</span>
+<span class="sd">    is a plug-in estimate of ``E[V] / R``. The function returns the smallest</span>
+<span class="sd">    grid point at which the target holds for that and all stricter grid points.</span>
+<span class="sd">    Trials with an absolute t-statistic at or above the hurdle count as</span>
+<span class="sd">    discoveries, including trials with negative returns.</span>
+
+<span class="sd">    The bootstrap draws the same periods for all trials to retain cross-trial</span>
+<span class="sd">    dependence. It assumes observations are exchangeable across periods.</span>
+<span class="sd">    Serial dependence can invalidate the estimate. Centering treats each</span>
+<span class="sd">    trial as null when estimating the number of false discoveries. This is</span>
+<span class="sd">    a diagnostic for the supplied panel and supplies no formal error control.</span>
+
+<span class="sd">    Only periods observed by all trials enter the calculation. The function</span>
+<span class="sd">    warns when this drops periods observed by some trials. Columns without</span>
+<span class="sd">    meaningful dispersion are excluded. In the null, a zero-variance draw</span>
+<span class="sd">    with nonzero mean counts as exceeding every finite hurdle.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * returns (DataFrame): Aligned returns of all evaluated trials.</span>
+<span class="sd">        * target_fdr (float): Target estimated share of false discoveries.</span>
+<span class="sd">        * n_boot (int): Number of bootstrap draws, at least 100.</span>
+<span class="sd">        * seed (int): Random seed used by the bootstrap.</span>
+<span class="sd">        * grid_step (float): Positive spacing of candidate hurdles in t units.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * float: First acceptable hurdle in absolute t units. A hurdle above</span>
+<span class="sd">          the largest observed absolute t-statistic marks a panel with no</span>
+<span class="sd">          discoveries. Returns NaN when fewer than three complete periods</span>
+<span class="sd">          remain or all trials have no meaningful dispersion.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        * ValueError: If an input parameter is invalid, a complete observation</span>
+<span class="sd">          is infinite, or there are fewer than two trials before screening or</span>
+<span class="sd">          exactly one after screening.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="mi">0</span> <span class="o">&lt;</span> <span class="n">target_fdr</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"target_fdr must be between 0 and 1"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">n_boot</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">integer</span><span class="p">))</span> <span class="ow">or</span> <span class="n">n_boot</span> <span class="o">&lt;</span> <span class="mi">100</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"n_boot must be an integer of at least 100"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">grid_step</span><span class="p">)</span> <span class="ow">or</span> <span class="n">grid_step</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"grid_step must be finite and positive"</span><span class="p">)</span>
+    <span class="n">grid_step</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">grid_step</span><span class="p">)</span>
+
+    <span class="n">panel</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span><span class="o">.</span><span class="n">dropna</span><span class="p">(</span><span class="n">how</span><span class="o">=</span><span class="s2">"all"</span><span class="p">)</span>
+    <span class="n">complete</span> <span class="o">=</span> <span class="n">panel</span><span class="o">.</span><span class="n">dropna</span><span class="p">(</span><span class="n">how</span><span class="o">=</span><span class="s2">"any"</span><span class="p">)</span>
+    <span class="n">n</span><span class="p">,</span> <span class="n">m</span> <span class="o">=</span> <span class="n">complete</span><span class="o">.</span><span class="n">shape</span>
+    <span class="k">if</span> <span class="n">m</span> <span class="o">&lt;</span> <span class="mi">2</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"need at least 2 trials; the hurdle comes from the multiplicity"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">n</span> <span class="o">&lt;</span> <span class="nb">len</span><span class="p">(</span><span class="n">panel</span><span class="p">):</span>
+        <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span><span class="sa">f</span><span class="s2">"calc_fdr_hurdle kept </span><span class="si">{</span><span class="n">n</span><span class="si">}</span><span class="s2"> of </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">panel</span><span class="p">)</span><span class="si">}</span><span class="s2"> periods observed by all </span><span class="si">{</span><span class="n">m</span><span class="si">}</span><span class="s2"> trials."</span><span class="p">,</span> <span class="n">stacklevel</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">n</span> <span class="o">&lt;</span> <span class="mi">3</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+
+    <span class="n">values</span> <span class="o">=</span> <span class="n">complete</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">values</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"complete returns must contain only finite values"</span><span class="p">)</span>
+    <span class="c1"># Normalize before reductions to keep the statistic independent of return units.</span>
+    <span class="n">scale</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">values</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+    <span class="n">values</span> <span class="o">=</span> <span class="n">values</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">scale</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">,</span> <span class="n">scale</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">)</span>
+    <span class="n">values</span> <span class="o">=</span> <span class="n">values</span><span class="p">[:,</span> <span class="n">np</span><span class="o">.</span><span class="n">ptp</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">4</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span><span class="p">]</span>
+    <span class="n">m</span> <span class="o">=</span> <span class="n">values</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
+    <span class="k">if</span> <span class="n">m</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+    <span class="k">if</span> <span class="n">m</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"need at least 2 trials with dispersion"</span><span class="p">)</span>
+
+    <span class="n">root_n</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
+    <span class="n">mean</span> <span class="o">=</span> <span class="n">values</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+    <span class="n">obs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sort</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">mean</span><span class="p">)</span> <span class="o">*</span> <span class="n">root_n</span> <span class="o">/</span> <span class="n">values</span><span class="o">.</span><span class="n">std</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">ddof</span><span class="o">=</span><span class="mi">1</span><span class="p">))</span>
+    <span class="n">demeaned</span> <span class="o">=</span> <span class="n">values</span> <span class="o">-</span> <span class="n">mean</span>
+    <span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="n">seed</span><span class="p">)</span>
+    <span class="n">null</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">empty</span><span class="p">((</span><span class="n">n_boot</span><span class="p">,</span> <span class="n">m</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">null</span><span class="p">:</span>
+        <span class="n">sample</span> <span class="o">=</span> <span class="n">demeaned</span><span class="p">[</span><span class="n">rng</span><span class="o">.</span><span class="n">integers</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">n</span><span class="p">,</span> <span class="n">size</span><span class="o">=</span><span class="n">n</span><span class="p">)]</span>
+        <span class="n">mean</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">sample</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
+        <span class="n">deviation</span> <span class="o">=</span> <span class="n">sample</span><span class="o">.</span><span class="n">std</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">ddof</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="n">constant</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ptp</span><span class="p">(</span><span class="n">sample</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span>
+        <span class="n">row</span><span class="p">[:]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">mean</span> <span class="o">==</span> <span class="mi">0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span><span class="p">)</span>
+        <span class="n">np</span><span class="o">.</span><span class="n">divide</span><span class="p">(</span><span class="n">mean</span> <span class="o">*</span> <span class="n">root_n</span><span class="p">,</span> <span class="n">deviation</span><span class="p">,</span> <span class="n">out</span><span class="o">=</span><span class="n">row</span><span class="p">,</span> <span class="n">where</span><span class="o">=~</span><span class="n">constant</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">deviation</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">))</span>
+    <span class="n">null</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sort</span><span class="p">(</span><span class="n">null</span><span class="o">.</span><span class="n">ravel</span><span class="p">())</span>
+
+    <span class="c1"># Between successive observed t-statistics the discovery count is fixed.</span>
+    <span class="c1"># Within that interval, the last failing point is bounded by a null order statistic.</span>
+    <span class="n">hurdle</span> <span class="o">=</span> <span class="mf">0.0</span>
+    <span class="k">for</span> <span class="n">index</span><span class="p">,</span> <span class="n">observed</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">obs</span><span class="p">):</span>
+        <span class="n">allowed</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">target_fdr</span> <span class="o">*</span> <span class="p">(</span><span class="n">m</span> <span class="o">-</span> <span class="n">index</span><span class="p">)</span> <span class="o">*</span> <span class="n">n_boot</span><span class="p">)</span>
+        <span class="n">bound</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">observed</span><span class="p">,</span> <span class="n">null</span><span class="p">[</span><span class="o">-</span><span class="n">allowed</span> <span class="o">-</span> <span class="mi">1</span><span class="p">])</span>
+        <span class="k">if</span> <span class="n">bound</span> <span class="o">/</span> <span class="mi">2</span><span class="o">**</span><span class="mi">52</span> <span class="o">&gt;=</span> <span class="n">grid_step</span><span class="p">:</span>
+            <span class="n">last_bad</span><span class="p">,</span> <span class="n">next_hurdle</span> <span class="o">=</span> <span class="n">bound</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">nextafter</span><span class="p">(</span><span class="n">bound</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">step</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">bound</span> <span class="o">/</span> <span class="n">grid_step</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">step</span> <span class="o">*</span> <span class="n">grid_step</span> <span class="o">&gt;</span> <span class="n">bound</span><span class="p">:</span>
+                <span class="n">step</span> <span class="o">-=</span> <span class="mi">1</span>
+            <span class="k">elif</span> <span class="p">(</span><span class="n">step</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="n">grid_step</span> <span class="o">&lt;=</span> <span class="n">bound</span><span class="p">:</span>
+                <span class="n">step</span> <span class="o">+=</span> <span class="mi">1</span>
+            <span class="n">last_bad</span><span class="p">,</span> <span class="n">next_hurdle</span> <span class="o">=</span> <span class="n">step</span> <span class="o">*</span> <span class="n">grid_step</span><span class="p">,</span> <span class="p">(</span><span class="n">step</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="n">grid_step</span>
+        <span class="k">if</span> <span class="n">index</span> <span class="o">==</span> <span class="mi">0</span> <span class="ow">or</span> <span class="n">last_bad</span> <span class="o">&gt;</span> <span class="n">obs</span><span class="p">[</span><span class="n">index</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]:</span>
+            <span class="n">hurdle</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="n">hurdle</span><span class="p">,</span> <span class="n">next_hurdle</span><span class="p">)</span>
+    <span class="k">return</span> <span class="nb">float</span><span class="p">(</span><span class="n">hurdle</span><span class="p">)</span></div>
 
 
 
@@ -5597,6 +5730,7 @@ window.runMermaid = runMermaid;</script>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_sharpe</span> <span class="o">=</span> <span class="n">calc_sharpe</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_sharpe_ratio</span> <span class="o">=</span> <span class="n">calc_sharpe</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_deflated_sharpe_ratio</span> <span class="o">=</span> <span class="n">calc_deflated_sharpe_ratio</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_fdr_hurdle</span> <span class="o">=</span> <span class="n">calc_fdr_hurdle</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_prob_backtest_overfitting</span> <span class="o">=</span> <span class="n">calc_prob_backtest_overfitting</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">to_excess_returns</span> <span class="o">=</span> <span class="n">to_excess_returns</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">to_ulcer_index</span> <span class="o">=</span> <span class="n">to_ulcer_index</span>
