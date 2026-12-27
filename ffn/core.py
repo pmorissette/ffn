@@ -548,7 +548,7 @@ class PerformanceStats:
             # add first month
             fidx = mr.index[0]
             try:
-                self.return_table[fidx.year][fidx.month] = float(mp.iloc[0]) / dp.iloc[0] - 1
+                self.return_table[fidx.year][fidx.month] = _endpoint_price_ratio(dp, dp.iloc[0], float(mp.iloc[0])) - 1
             except ZeroDivisionError:
                 self.return_table[fidx.year][fidx.month] = 0
 
@@ -564,7 +564,7 @@ class PerformanceStats:
         if typical_period < pd.Timedelta("93 days"):
             denom = _lookback_prices(dp, 3)
             if len(denom) > 0:
-                self.three_month = dp.iloc[-1] / denom.iloc[-1] - 1
+                self.three_month = _endpoint_price_ratio(dp, denom.iloc[-1], dp.iloc[-1]) - 1
 
         if typical_period < pd.Timedelta("32 days") and len(mr) >= 4:
             self.monthly_skew = mr.skew()
@@ -576,7 +576,7 @@ class PerformanceStats:
         if typical_period < pd.Timedelta("185 days"):
             denom = _lookback_prices(dp, 6)
             if len(denom) > 0:
-                self.six_month = dp.iloc[-1] / denom.iloc[-1] - 1
+                self.six_month = _endpoint_price_ratio(dp, denom.iloc[-1], dp.iloc[-1]) - 1
 
         # Will calculate yearly figures only if the input data has at least yearly frequency or higher (e.g monthly)
         # Rather < 367 days than <= 366 days in case of data taken at different hours of the days
@@ -589,7 +589,7 @@ class PerformanceStats:
             denom = _lookback_prices(dp, 12)
 
             if len(denom) > 0:
-                self.one_year = dp.iloc[-1] / denom.iloc[-1] - 1
+                self.one_year = _endpoint_price_ratio(dp, denom.iloc[-1], dp.iloc[-1]) - 1
 
             self.yearly_mean = yr.mean()
             self.yearly_vol = yr.std(ddof=1)
