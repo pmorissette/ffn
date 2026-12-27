@@ -4117,8 +4117,14 @@ def calc_gpd_risk_estimates(returns, cutoff=0.01, threshold=None):
         share = len(excesses) / len(values)
         if cutoff > share:
             return result
-        depth = np.log(share / cutoff)
-        beyond = scale * (np.expm1(shape * depth) / shape if shape else depth)
+        depth = np.log(share) - np.log(cutoff)
+        exponent = shape * depth
+        with np.errstate(over="ignore"):
+            if exponent > 700:
+                # Include the scale before exponentiating. Here exp(exponent) - 1 rounds to exp(exponent).
+                beyond = np.exp(exponent + np.log(scale) - np.log(shape))
+            else:
+                beyond = scale * (np.expm1(exponent) / shape if shape else depth)
         result["value_at_risk"] = limit - beyond
         result["conditional_value_at_risk"] = limit - (beyond + scale) / (1 - shape) if shape < 1 else -np.inf
         return result

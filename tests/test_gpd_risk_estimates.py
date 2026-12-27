@@ -97,6 +97,19 @@ def test_tail_without_a_mean_has_an_infinite_conditional_value_at_risk():
     assert result["conditional_value_at_risk"] == -np.inf
 
 
+@pytest.mark.parametrize(
+    "scale, shape, expected_var, expected_cvar",
+    [(0.01, 0.3, -1.670629691757184e94, -2.386613845367406e94), (1e-200, 1.5, -2.108220312328337e278, -np.inf)],
+)
+def test_very_small_cutoff_preserves_finite_quantile(monkeypatch, scale, shape, expected_var, expected_cvar):
+    # Reference values use decimal arithmetic before rounding to float64.
+    monkeypatch.setattr(ffn.core, "_fit_gpd", lambda excesses: (scale, shape))
+    result = ffn.calc_gpd_risk_estimates([-0.02, -0.01] + [0.0] * 18, cutoff=1e-320, threshold=0.0)
+
+    assert result["value_at_risk"] == pytest.approx(expected_var, rel=1e-12)
+    assert result["conditional_value_at_risk"] == pytest.approx(expected_cvar, rel=1e-12)
+
+
 def test_tail_that_piles_up_at_the_worst_return_is_uniform():
     returns = pd.Series([-0.05, -0.049, -0.048, -0.01] + [0.0] * 16)
 
