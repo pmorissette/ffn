@@ -436,8 +436,8 @@ class PerformanceStats:
         self.ytd = calc_ytd(dp, yp.loc[:year_end])
 
         # stats using daily data
-        self.returns = dp.to_returns()
-        self.log_returns = np.log1p(self.returns)
+        # A small positive ratio can round to a total loss after subtracting one.
+        self.returns, self.log_returns = _adjacent_price_returns(dp, log=None)
         r = self.returns
 
         if len(r) < 2:
@@ -1355,7 +1355,11 @@ def to_log_returns(prices):
 
 
 def _adjacent_price_returns(prices, *, log):
+    """Use one set of price ratios for simple returns, log returns, or both when log is None."""
+
     def finish(ratio):
+        if log is None:
+            return ratio - 1, np.log(ratio)
         return np.log(ratio) if log else ratio - 1
 
     def is_half(dtype):
@@ -1403,7 +1407,7 @@ def _adjacent_price_returns(prices, *, log):
         # pandas copy-on-write can replace a Series index during assignment.
         data.index = index
 
-    if log:
+    if log is not False:
         # A positive half-precision quotient may already have rounded to zero.
         replace_half(ratio, np.float16(1))
     result = finish(ratio)
@@ -1411,8 +1415,12 @@ def _adjacent_price_returns(prices, *, log):
     with np.errstate(divide="ignore", invalid="ignore"):
         quotient = values[1:] / values[:-1]
     with np.errstate(over="ignore"):
-        corrected = finish(quotient).astype("float16")
-    replace_half(result, corrected)
+        corrected = finish(quotient)
+        if log is None:
+            for output, values in zip(result, corrected):
+                replace_half(output, values.astype("float16"))
+        else:
+            replace_half(result, corrected.astype("float16"))
     return result
 
 
