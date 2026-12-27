@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 import matplotlib
 import numpy as np
 import pandas as pd
+import scipy.optimize
 import scipy.stats
 import sklearn.cluster
 import sklearn.covariance
@@ -3782,6 +3783,16 @@ def to_pain_ratio(prices, rf=0.0, nperiods=None):
     return np.divide(annual_excess * 100.0, prices.to_pain_index())
 
 
+def _observed_values(column):
+    """Return the non-missing values of a Series as a float64 array."""
+    if column.dtype == object:
+        # Older pandas casts object arrays before it replaces pd.NA.
+        values = column.to_numpy(na_value=np.nan).astype(float)
+    else:
+        values = column.to_numpy(dtype=float, na_value=np.nan)
+    return values[~np.isnan(values)]
+
+
 def _reduce_returns(returns, fn):
     """
     Apply ``fn`` to the non-missing float64 values of each return column.
@@ -3793,17 +3804,9 @@ def _reduce_returns(returns, fn):
     if not isinstance(returns, PandasObject):
         returns = pd.DataFrame(returns) if np.ndim(returns) > 1 else pd.Series(returns)
 
-    def reduce(column):
-        if column.dtype == object:
-            # Older pandas casts object arrays before it replaces pd.NA.
-            values = column.to_numpy(na_value=np.nan).astype(float)
-        else:
-            values = column.to_numpy(dtype=float, na_value=np.nan)
-        return fn(values[~np.isnan(values)])
-
     if isinstance(returns, pd.DataFrame):
-        return pd.Series([reduce(returns.iloc[:, i]) for i in range(returns.shape[1])], index=returns.columns, dtype=float)
-    return reduce(returns)
+        return pd.Series([fn(_observed_values(returns.iloc[:, i])) for i in range(returns.shape[1])], index=returns.columns, dtype=float)
+    return fn(_observed_values(returns))
 
 
 def _return_quantiles(values, cutoffs):
@@ -4000,6 +4003,136 @@ def calc_conditional_value_at_risk(returns, cutoff=0.05):
             return np.mean(tail)
 
     return _reduce_returns(returns, cvar)
+
+
+def _fit_gpd(excesses):
+    """
+    Fit a generalized Pareto distribution to positive excesses by maximum likelihood.
+
+    Returns the scale and the shape. For a fixed ratio of shape to scale the best
+    shape is known in closed form, which leaves a search in one variable
+    (Grimshaw, 1993, "Computing Maximum Likelihood Estimates for the Generalized
+    Pareto Distribution"). As there, the shape is kept at or above -1, because
+    the likelihood is unbounded below that.
+    """
+    largest = excesses.max()
+    x = excesses / largest
+    n = len(x)
+    with np.errstate(divide="ignore"):
+        log_x, log_rest = np.log(x), np.log1p(-x)
+
+    # s = log(1 + shape / scale) for excesses scaled to a maximum of one, so
+    # every real s is a valid distribution and s = 0 is the exponential one.
+    def shape_at(s):
+        if abs(s) < 1:
+            return np.mean(np.log1p(np.expm1(s) * x))
+        # The same logarithm, without rounding 1 - x + x * exp(s) to zero.
+        return np.mean(np.logaddexp(log_rest, log_x + s))
+
+    def scale_at(s):
+        return shape_at(s) / np.expm1(s) if s else np.mean(x)
+
+    def loss(s):
+        # Mean negative log-likelihood, less one.
+        return np.log(scale_at(s)) + shape_at(s)
+
+    lower = scipy.optimize.brentq(lambda s: shape_at(s) + 1, -n - 1, 0)
+    # No stationary point lies above this ratio of shape to scale (Grimshaw).
+    with np.errstate(over="ignore", divide="ignore"):
+        upper = min(np.log1p(2 * (np.mean(x) - x.min()) / x.min() ** 2), 700.0)
+
+    # The likelihood can have more than one peak, so bracket the best one first.
+    grid = np.sinh(np.linspace(np.arcsinh(lower), np.arcsinh(upper), 200))
+    grid[0], grid[-1] = lower, upper
+    losses = [loss(s) for s in grid]
+    best = int(np.argmin(losses))
+    bounds = grid[max(best - 1, 0)], grid[min(best + 1, len(grid) - 1)]
+    s = grid[best]
+    if bounds[0] < bounds[1]:
+        fit = scipy.optimize.minimize_scalar(loss, bounds=bounds, method="bounded", options={"xatol": 1e-10})
+        if fit.fun < losses[best]:
+            s = fit.x
+    if loss(s) + 1 > 0:
+        # At a shape of -1 the best fit is uniform up to the largest excess.
+        return largest, -1.0
+    return scale_at(s) * largest, shape_at(s)
+
+
+def calc_gpd_risk_estimates(returns, cutoff=0.01, threshold=None):
+    """
+    Estimates value at risk and conditional value at risk from a `generalized Pareto distribution <https://en.wikipedia.org/wiki/Generalized_Pareto_distribution>`_ fitted to the worst returns.
+
+    :func:`calc_value_at_risk` and :func:`calc_conditional_value_at_risk` read
+    the tail off the observed returns, which leaves little to go on for a small
+    ``cutoff``. This is the peaks-over-threshold method of extreme value theory:
+    it fits a curve to all returns below ``threshold`` and reads both numbers
+    off the curve, also beyond the worst observed return. The formulas are (10)
+    and (12) of `Gilli and Kellezi (2006) <https://doi.org/10.1007/s10614-006-9025-7>`_.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * cutoff (float): Share of all periods in the tail to estimate, above
+            0 and below 1. Defaults to 0.01.
+        * threshold (float): Return below which the curve is fitted. Defaults
+            to the 10% quantile of each return series.
+
+    Returns:
+        * Series, or a DataFrame with one column per return column for a
+            DataFrame or 2-d ndarray, with the rows
+
+            * threshold: the return below which the curve was fitted
+            * scale: scale of the fitted distribution, above 0
+            * shape: shape of the fitted distribution, at least -1. Higher
+              means heavier tails, and 0 is an exponential tail.
+            * value_at_risk: as a return, so a loss is negative
+            * conditional_value_at_risk: as a return, and ``-inf`` if the
+              shape is 1 or more, because such a tail has no finite mean
+
+    The fit is by maximum likelihood and depends on the threshold. It needs
+    some dozens of returns below it to be of use.
+
+    Missing returns are ignored. Everything but the threshold is NaN if fewer
+    than two different returns are below it, and both risk estimates are NaN if
+    a smaller share of the returns than ``cutoff`` is below it, because the
+    curve does not describe returns above the threshold. An empty series or one
+    with an infinite return gives NaN throughout.
+    """
+    if not 0 < cutoff < 1:
+        raise ValueError("cutoff must be above 0 and below 1")
+    if threshold is not None and not np.isfinite(threshold):
+        raise ValueError("threshold must be finite")
+
+    def estimate(values):
+        result = pd.Series(np.nan, index=["threshold", "scale", "shape", "value_at_risk", "conditional_value_at_risk"])
+        if len(values) == 0 or not np.isfinite(values).all():
+            return result
+        limit = float(np.quantile(values, 0.1) if threshold is None else threshold)
+        result["threshold"] = limit
+        excesses = limit - values[values < limit]
+        if len(np.unique(excesses)) < 2:
+            return result
+        scale, shape = _fit_gpd(excesses)
+        result["scale"], result["shape"] = scale, shape
+
+        share = len(excesses) / len(values)
+        if cutoff > share:
+            return result
+        depth = np.log(share / cutoff)
+        beyond = scale * (np.expm1(shape * depth) / shape if shape else depth)
+        result["value_at_risk"] = limit - beyond
+        result["conditional_value_at_risk"] = limit - (beyond + scale) / (1 - shape) if shape < 1 else -np.inf
+        return result
+
+    if not isinstance(returns, PandasObject):
+        returns = pd.DataFrame(returns) if np.ndim(returns) > 1 else pd.Series(returns)
+    if isinstance(returns, pd.DataFrame):
+        columns = [estimate(_observed_values(returns.iloc[:, i])) for i in range(returns.shape[1])]
+        if not columns:
+            return pd.DataFrame(index=estimate(np.array([])).index, columns=returns.columns, dtype=float)
+        result = pd.concat(columns, axis=1)
+        result.columns = returns.columns
+        return result
+    return estimate(_observed_values(returns))
 
 
 def calc_stability(returns):
@@ -4671,4 +4804,5 @@ def extend_pandas():
     PandasObject.calc_downside_risk = calc_downside_risk
     PandasObject.calc_value_at_risk = calc_value_at_risk
     PandasObject.calc_conditional_value_at_risk = calc_conditional_value_at_risk
+    PandasObject.calc_gpd_risk_estimates = calc_gpd_risk_estimates
     PandasObject.calc_stability = calc_stability
