@@ -9,7 +9,7 @@ from io import BytesIO, StringIO
 from threading import Lock
 from zoneinfo import ZoneInfo
 from matplotlib.colors import LogNorm
-from pytest import approx, fixture, mark, param, raises, warns
+from pytest import approx, fixture, mark, param, raises, skip, warns
 from numpy.testing import assert_almost_equal as aae
 from packaging.version import Version
 
@@ -4739,6 +4739,67 @@ def test_annualize():
     assert ffn.annualize(0.1, 60) == (1.1 ** (1.0 / (60.0 / 365)) - 1)
 
 
+@mark.parametrize("durations", [0, -60, np.inf, -np.inf, pd.Series([60.0, -60.0])])
+def test_annualize_rejects_nonpositive_or_infinite_durations(durations):
+    # A negative duration silently flipped a +10% return to about -44%
+    # annualized, and an infinite one reported 0 instead of failing.
+    with raises(ValueError, match="durations must be positive and finite"):
+        ffn.annualize(0.1, durations)
+
+
+@mark.parametrize("one_year", [0, -365.0, np.inf, np.nan])
+def test_annualize_rejects_nonpositive_or_nonfinite_one_year(one_year):
+    with raises(ValueError, match="one_year must be positive and finite"):
+        ffn.annualize(0.1, 60, one_year=one_year)
+
+
+def test_annualize_missing_duration_still_propagates():
+    assert np.isnan(ffn.annualize(0.1, np.nan))
+
+
+def test_annualize_preserves_nullable_durations():
+    durations = pd.Series([365, pd.NA], dtype="Float64")
+    result = ffn.annualize(0.1, durations)
+    assert np.isclose(result.iloc[0], 0.1)
+    assert pd.isna(result.iloc[1])
+
+
+def test_annualize_preserves_masked_durations():
+    durations = np.ma.array([365.0, -60.0], mask=[False, True])
+    result = ffn.annualize(0.1, durations)
+    assert np.isclose(result[0], 0.1)
+    assert np.ma.is_masked(result[1])
+
+
+def test_annualize_preserves_masked_scalar_duration():
+    assert np.ma.is_masked(ffn.annualize(0.1, np.ma.masked))
+
+
+def test_annualize_rejects_masked_scalar_year_length():
+    with raises(ValueError, match="one_year"):
+        ffn.annualize(0.1, 60, one_year=np.ma.masked)
+
+
+@mark.parametrize("one_year", [pd.Timedelta(days=365), np.timedelta64(365, "D")])
+def test_annualize_preserves_timedelta_durations(one_year):
+    durations = pd.Series([pd.Timedelta(days=365), pd.NaT])
+    result = ffn.annualize(0.1, durations, one_year=one_year)
+    assert np.isclose(result.iloc[0], 0.1)
+    assert pd.isna(result.iloc[1])
+    assert np.isclose(ffn.annualize(0.1, one_year, one_year=one_year), 0.1)
+
+
+@mark.parametrize("duration", [np.inf, -np.inf, pd.Series([np.inf, pd.NA], dtype="Float64")])
+def test_annualize_rejects_infinite_durations_when_pandas_treats_inf_as_missing(duration):
+    try:
+        pd.get_option("mode.use_inf_as_na")
+    except pd.errors.OptionError:
+        skip("pandas has no mode.use_inf_as_na option")
+    with pd.option_context("mode.use_inf_as_na", True):
+        with raises(ValueError, match="durations"):
+            ffn.annualize(0.1, duration)
+
+
 def test_annualize_preserves_intraday_float32_returns():
     minutes_per_day = 24 * 60
     expected = pd.Series(
@@ -5956,6 +6017,19 @@ def test_calc_deflated_sharpe_ratio_zero_dispersion():
 def test_deannualize():
     res = ffn.deannualize(0.05, 252)
     assert np.allclose(res, np.power(1.05, 1 / 252.0) - 1)
+
+
+@mark.parametrize("nperiods", [0, -12, np.inf, np.nan])
+def test_deannualize_rejects_nonpositive_or_nonfinite_nperiods(nperiods):
+    # A negative period count silently flipped the sign of the converted
+    # return, and an infinite one reported 0 instead of failing.
+    with raises(ValueError, match="nperiods must be positive and finite"):
+        ffn.deannualize(0.05, nperiods)
+
+
+def test_deannualize_without_inferable_frequency_raises_value_error():
+    with raises(ValueError, match="nperiods.*pass it explicitly"):
+        ffn.deannualize(pd.Series([0.1, 0.2]), None)
 
 
 def test_deannualize_intraday_float32_rates():

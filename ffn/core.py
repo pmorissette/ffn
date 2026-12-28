@@ -3352,6 +3352,39 @@ def rescale(x, min=0.0, max=1.0, axis=0):
         return innerfn(x, min, max)
 
 
+def _is_valid_object_period(value, allow_missing):
+    if value is pd.NA or value is pd.NaT or value is None:
+        return allow_missing
+    if isinstance(value, _FLOATING_SCALAR_TYPES) and np.isnan(value):
+        return allow_missing
+    if isinstance(value, timedelta):
+        return value > timedelta(0)
+    if isinstance(value, np.timedelta64):
+        return (allow_missing and np.isnat(value)) or value > np.timedelta64(0)
+    return not np.iscomplexobj(value) and 0 < value < np.inf
+
+
+def _validate_positive_finite(value, name, allow_missing=False):
+    """Reject period lengths that would silently flip or erase a return.
+
+    A negative duration or period count inverts the sign of the converted
+    return, an infinite one reports 0, and zero divides by zero. Missing
+    durations are data, not configuration, so they may still propagate.
+    """
+    values = np.ma.asarray(value)
+    present = values.compressed()
+    if present.dtype.kind == "O":
+        valid = all(_is_valid_object_period(item, allow_missing) for item in present)
+    elif present.dtype.kind == "m":
+        valid = (present > np.timedelta64(0)) | (allow_missing & np.isnat(present))
+    elif np.iscomplexobj(present):
+        valid = False
+    else:
+        valid = ((present > 0) & np.isfinite(present)) | (allow_missing & np.isnan(present))
+    if not np.all(valid) or (not allow_missing and present.size != values.size):
+        raise ValueError(f"{name} must be positive and finite")
+
+
 def annualize(returns, durations, one_year=365.0):
     """
     Annualize returns using their respective durations.
@@ -3359,7 +3392,12 @@ def annualize(returns, durations, one_year=365.0):
     Formula used is:
         (1 + returns) ** (1 / (durations / one_year)) - 1
 
+    Durations and ``one_year`` must be positive and finite. Missing
+    durations are allowed.
+
     """
+    _validate_positive_finite(durations, "durations", allow_missing=True)
+    _validate_positive_finite(one_year, "one_year")
     return np.power(1.0 + _widen_float_returns(returns, _wide_return_dtype), 1.0 / (durations / one_year)) - 1.0
 
 
@@ -3375,6 +3413,9 @@ def deannualize(returns, nperiods):
     """
     if nperiods is None:
         nperiods = infer_nperiods(returns)
+    if nperiods is None:
+        raise ValueError("nperiods must be positive and finite; pass it explicitly when the return frequency cannot be inferred")
+    _validate_positive_finite(nperiods, "nperiods")
     return np.power(1 + _widen_float_returns(returns, _wide_return_dtype), 1.0 / nperiods) - 1.0
 
 
