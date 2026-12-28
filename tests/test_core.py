@@ -4739,6 +4739,24 @@ def test_annualize():
     assert ffn.annualize(0.1, 60) == (1.1 ** (1.0 / (60.0 / 365)) - 1)
 
 
+@mark.parametrize("durations", [0, -60, np.inf, -np.inf, pd.Series([60.0, -60.0])])
+def test_annualize_rejects_nonpositive_or_infinite_durations(durations):
+    # A negative duration silently flipped a +10% return to about -44%
+    # annualized, and an infinite one reported 0 instead of failing.
+    with raises(ValueError, match="durations must be positive and finite"):
+        ffn.annualize(0.1, durations)
+
+
+@mark.parametrize("one_year", [0, -365.0, np.inf, np.nan])
+def test_annualize_rejects_nonpositive_or_nonfinite_one_year(one_year):
+    with raises(ValueError, match="one_year must be positive and finite"):
+        ffn.annualize(0.1, 60, one_year=one_year)
+
+
+def test_annualize_missing_duration_still_propagates():
+    assert np.isnan(ffn.annualize(0.1, np.nan))
+
+
 def test_annualize_preserves_intraday_float32_returns():
     minutes_per_day = 24 * 60
     expected = pd.Series(
@@ -5956,6 +5974,19 @@ def test_calc_deflated_sharpe_ratio_zero_dispersion():
 def test_deannualize():
     res = ffn.deannualize(0.05, 252)
     assert np.allclose(res, np.power(1.05, 1 / 252.0) - 1)
+
+
+@mark.parametrize("nperiods", [0, -12, np.inf, np.nan])
+def test_deannualize_rejects_nonpositive_or_nonfinite_nperiods(nperiods):
+    # A negative period count silently flipped the sign of the converted
+    # return, and an infinite one reported 0 instead of failing.
+    with raises(ValueError, match="nperiods must be positive and finite"):
+        ffn.deannualize(0.05, nperiods)
+
+
+def test_deannualize_without_inferable_frequency_raises_value_error():
+    with raises(ValueError, match="nperiods must be positive and finite"):
+        ffn.deannualize(pd.Series([0.1, 0.2]), None)
 
 
 def test_deannualize_intraday_float32_rates():
