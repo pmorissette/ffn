@@ -3958,6 +3958,39 @@ window.runMermaid = runMermaid;</script>
 
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_is_valid_object_period</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">allow_missing</span><span class="p">):</span>
+    <span class="k">if</span> <span class="n">value</span> <span class="ow">is</span> <span class="n">pd</span><span class="o">.</span><span class="n">NA</span> <span class="ow">or</span> <span class="n">value</span> <span class="ow">is</span> <span class="n">pd</span><span class="o">.</span><span class="n">NaT</span> <span class="ow">or</span> <span class="n">value</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">allow_missing</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">_FLOATING_SCALAR_TYPES</span><span class="p">)</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">value</span><span class="p">):</span>
+        <span class="k">return</span> <span class="n">allow_missing</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">timedelta</span><span class="p">):</span>
+        <span class="k">return</span> <span class="n">value</span> <span class="o">&gt;</span> <span class="n">timedelta</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">timedelta64</span><span class="p">):</span>
+        <span class="k">return</span> <span class="p">(</span><span class="n">allow_missing</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">isnat</span><span class="p">(</span><span class="n">value</span><span class="p">))</span> <span class="ow">or</span> <span class="n">value</span> <span class="o">&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">timedelta64</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+    <span class="k">return</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">iscomplexobj</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="ow">and</span> <span class="mi">0</span> <span class="o">&lt;</span> <span class="n">value</span> <span class="o">&lt;</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_validate_positive_finite</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">allow_missing</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Reject period lengths that would silently flip or erase a return.</span>
+
+<span class="sd">    A negative duration or period count inverts the sign of the converted</span>
+<span class="sd">    return, an infinite one reports 0, and zero divides by zero. Missing</span>
+<span class="sd">    durations are data, not configuration, so they may still propagate.</span>
+<span class="sd">    """</span>
+    <span class="n">values</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ma</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
+    <span class="n">present</span> <span class="o">=</span> <span class="n">values</span><span class="o">.</span><span class="n">compressed</span><span class="p">()</span>
+    <span class="k">if</span> <span class="n">present</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="o">==</span> <span class="s2">"O"</span><span class="p">:</span>
+        <span class="n">valid</span> <span class="o">=</span> <span class="nb">all</span><span class="p">(</span><span class="n">_is_valid_object_period</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="n">allow_missing</span><span class="p">)</span> <span class="k">for</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">present</span><span class="p">)</span>
+    <span class="k">elif</span> <span class="n">present</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="o">==</span> <span class="s2">"m"</span><span class="p">:</span>
+        <span class="n">valid</span> <span class="o">=</span> <span class="p">(</span><span class="n">present</span> <span class="o">&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">timedelta64</span><span class="p">(</span><span class="mi">0</span><span class="p">))</span> <span class="o">|</span> <span class="p">(</span><span class="n">allow_missing</span> <span class="o">&amp;</span> <span class="n">np</span><span class="o">.</span><span class="n">isnat</span><span class="p">(</span><span class="n">present</span><span class="p">))</span>
+    <span class="k">elif</span> <span class="n">np</span><span class="o">.</span><span class="n">iscomplexobj</span><span class="p">(</span><span class="n">present</span><span class="p">):</span>
+        <span class="n">valid</span> <span class="o">=</span> <span class="kc">False</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">valid</span> <span class="o">=</span> <span class="p">((</span><span class="n">present</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span> <span class="o">&amp;</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">present</span><span class="p">))</span> <span class="o">|</span> <span class="p">(</span><span class="n">allow_missing</span> <span class="o">&amp;</span> <span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">present</span><span class="p">))</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">valid</span><span class="p">)</span> <span class="ow">or</span> <span class="p">(</span><span class="ow">not</span> <span class="n">allow_missing</span> <span class="ow">and</span> <span class="n">present</span><span class="o">.</span><span class="n">size</span> <span class="o">!=</span> <span class="n">values</span><span class="o">.</span><span class="n">size</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be positive and finite"</span><span class="p">)</span>
+
+
 <div class="viewcode-block" id="annualize">
 <a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.annualize">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">annualize</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">durations</span><span class="p">,</span> <span class="n">one_year</span><span class="o">=</span><span class="mf">365.0</span><span class="p">):</span>
@@ -3967,7 +4000,12 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    Formula used is:</span>
 <span class="sd">        (1 + returns) ** (1 / (durations / one_year)) - 1</span>
 
+<span class="sd">    Durations and ``one_year`` must be positive and finite. Missing</span>
+<span class="sd">    durations are allowed.</span>
+
 <span class="sd">    """</span>
+    <span class="n">_validate_positive_finite</span><span class="p">(</span><span class="n">durations</span><span class="p">,</span> <span class="s2">"durations"</span><span class="p">,</span> <span class="n">allow_missing</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="n">_validate_positive_finite</span><span class="p">(</span><span class="n">one_year</span><span class="p">,</span> <span class="s2">"one_year"</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="mf">1.0</span> <span class="o">+</span> <span class="n">_widen_float_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">_wide_return_dtype</span><span class="p">),</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="p">(</span><span class="n">durations</span> <span class="o">/</span> <span class="n">one_year</span><span class="p">))</span> <span class="o">-</span> <span class="mf">1.0</span></div>
 
 
@@ -3986,6 +4024,9 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    """</span>
     <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
         <span class="n">nperiods</span> <span class="o">=</span> <span class="n">infer_nperiods</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"nperiods must be positive and finite; pass it explicitly when the return frequency cannot be inferred"</span><span class="p">)</span>
+    <span class="n">_validate_positive_finite</span><span class="p">(</span><span class="n">nperiods</span><span class="p">,</span> <span class="s2">"nperiods"</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">_widen_float_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">_wide_return_dtype</span><span class="p">),</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="n">nperiods</span><span class="p">)</span> <span class="o">-</span> <span class="mf">1.0</span></div>
 
 
