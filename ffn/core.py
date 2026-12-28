@@ -3359,11 +3359,10 @@ def _validate_positive_finite(value, name, allow_missing=False):
     return, an infinite one reports 0, and zero divides by zero. Missing
     durations are data, not configuration, so they may still propagate.
     """
-    values = np.asarray(value, dtype=float)
-    invalid = ~np.isfinite(values) | (values <= 0)
-    if allow_missing:
-        invalid &= ~np.isnan(values)
-    if invalid.any():
+    values = np.asanyarray(value)
+    missing = np.ma.filled(pd.isna(values), True)
+    present = values[~missing]
+    if (not allow_missing and missing.any()) or np.iscomplexobj(present) or not ((present > 0) & (present < np.inf)).all():
         raise ValueError(f"{name} must be positive and finite")
 
 

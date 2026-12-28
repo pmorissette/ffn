@@ -4757,6 +4757,20 @@ def test_annualize_missing_duration_still_propagates():
     assert np.isnan(ffn.annualize(0.1, np.nan))
 
 
+def test_annualize_preserves_nullable_durations():
+    durations = pd.Series([365, pd.NA], dtype="Float64")
+    result = ffn.annualize(0.1, durations)
+    assert np.isclose(result.iloc[0], 0.1)
+    assert pd.isna(result.iloc[1])
+
+
+def test_annualize_preserves_masked_durations():
+    durations = np.ma.array([365.0, -60.0], mask=[False, True])
+    result = ffn.annualize(0.1, durations)
+    assert np.isclose(result[0], 0.1)
+    assert np.ma.is_masked(result[1])
+
+
 def test_annualize_preserves_intraday_float32_returns():
     minutes_per_day = 24 * 60
     expected = pd.Series(
