@@ -3127,7 +3127,15 @@ def plot_heatmap(data, title="Heatmap", show_legend=True, show_labels=True, labe
     """
     fig, ax = plt.subplots(figsize=figsize)
 
-    heatmap = ax.pcolor(data, vmin=vmin, vmax=vmax, cmap=cmap, **kwargs)
+    # Matplotlib rejects object arrays. Convert only the mesh so labels keep the original values.
+    cells = data
+    if type(data) is pd.DataFrame and not data.empty:
+        dtypes = data.dtypes
+        real = all(dtype.kind in "iuf" for dtype in dtypes)
+        nullable = any(getattr(dtype, "na_value", None) is pd.NA for dtype in dtypes)
+        if real and nullable and np.asarray(data).dtype == object:
+            cells = data.to_numpy(dtype=float, na_value=np.nan)
+    heatmap = ax.pcolor(cells, vmin=vmin, vmax=vmax, cmap=cmap, **kwargs)
     # for some reason heatmap has the y values backwards....
     ax.invert_yaxis()
 

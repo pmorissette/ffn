@@ -3815,6 +3815,64 @@ def test_plot_heatmap_preserves_native_option_errors(failure):
     ffn.core.plt.close("all")
 
 
+@mark.parametrize("dtype", ["Float32", "Float64", "Int64", "UInt64"])
+@mark.parametrize("width", [1, 2])
+def test_plot_heatmap_nullable_numeric_export(dtype, width, chart_pyplot, recwarn):
+    """Only object exports need conversion. A single column can already supply a numeric array."""
+    data = pd.DataFrame([[1, 7], [9, 3]], dtype=dtype).iloc[:, :width]
+    original = data.copy()
+    native_dtype = np.asarray(data).dtype
+    result = data.plot_heatmap(show_legend=False, label_fmt=".0f")
+    result.gcf().canvas.draw()
+
+    assert result is chart_pyplot
+    mesh = result.gca().collections[0].get_array()
+    assert mesh.dtype == (np.dtype(float) if native_dtype == object else native_dtype)
+    np.testing.assert_array_equal(mesh.reshape(data.shape), [[1, 7][:width], [9, 3][:width]])
+    assert [text.get_text() for text in result.gca().texts] == ["1", "9", "7", "3"][: 2 * width]
+    pd.testing.assert_frame_equal(data, original)
+    assert not recwarn
+
+
+def test_plot_heatmap_nullable_returns(chart_pyplot, recwarn):
+    """Provider returns keep their column identities and mask a missing cell in the mesh."""
+    dates = pd.date_range("2024-01-01", periods=3)
+    prices = {"a": [100, 110, 121], "b": [100, 90, 99]}
+
+    def provider(ticker, field):
+        return pd.Series(prices[ticker], index=dates, dtype="Float64")
+
+    data = ffn.get("a,b", provider=provider).to_returns().dropna()
+    data.iloc[1, 0] = pd.NA
+    original = data.copy()
+    result = ffn.plot_heatmap(data, label_fmt=".0%")
+    result.gcf().canvas.draw()
+
+    ax = result.gca()
+    mesh = ax.collections[0].get_array().reshape(data.shape)
+    np.testing.assert_array_equal(np.ma.getmaskarray(mesh), [[False, False], [True, False]])
+    np.testing.assert_allclose(mesh.compressed(), [0.1, -0.1, 0.1])
+    assert {text.get_position(): text.get_text() for text in ax.texts} == {
+        (0.5, 0.5): "10%",
+        (0.5, 1.5): "<NA>",
+        (1.5, 0.5): "-10%",
+        (1.5, 1.5): "10%",
+    }
+    assert [tick.get_text() for tick in ax.get_xticklabels()] == ["a", "b"]
+    assert len(result.gcf().axes) == 2
+    pd.testing.assert_frame_equal(data, original)
+    assert not recwarn
+
+
+def test_plot_heatmap_nullable_integer_labels(chart_pyplot):
+    """Formatting the float mesh would round an integer above the exact float64 range."""
+    value = 2**53 + 1
+    data = pd.DataFrame([[value, 2]], dtype="UInt64")
+    result = ffn.plot_heatmap(data, label_fmt="d", show_legend=False)
+    result.gcf().canvas.draw()
+    assert [text.get_text() for text in result.gca().texts] == [str(value), "2"]
+
+
 def test_plot_heatmap_can_disable_cell_labels(recwarn):
     data = pd.DataFrame([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
 
