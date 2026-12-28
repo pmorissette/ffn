@@ -8762,6 +8762,53 @@ def test_performance_histogram_uses_supplied_axes(freq, ragged, explicit_figure,
     assert not plot_warnings
 
 
+@mark.parametrize("values, constant", [([100.0] * 10, 0.0), ([1.0, 2.0, 4.0, 8.0], 1.0), ([100.0, 100.0], 0.0)])
+def test_performance_histogram_constant_returns(values, constant, chart_pyplot):
+    """A constant sample has a valid histogram but no variance for a Gaussian KDE."""
+    prices = pd.Series(values, index=pd.date_range("2024-01-01", periods=len(values)), name="Fund")
+    original = prices.copy()
+    stats = prices.calc_stats()
+    fig, ax = chart_pyplot.subplots()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = stats.plot_histogram(ax=ax, bins=5, legend=True)
+        fig.canvas.draw()
+    assert not caught
+    assert result is ax
+    assert ax.get_title() == "Fund Return Histogram"
+    assert ax.get_ylabel() == "Density"
+    assert [text.get_text() for text in ax.get_legend().get_texts()] == ["Fund"]
+    assert len(ax.patches) == 5
+    assert sum(bar.get_width() * bar.get_height() for bar in ax.patches) == approx(1)
+    occupied = [bar for bar in ax.patches if bar.get_height() > 0]
+    assert len(occupied) == 1
+    assert occupied[0].get_x() <= constant < occupied[0].get_x() + occupied[0].get_width()
+    assert len(ax.lines) == 1
+    np.testing.assert_array_equal(ax.lines[0].get_xdata(), [0, 0])
+    pd.testing.assert_series_equal(prices, original)
+
+
+def test_performance_histogram_constant_returns_show_primary_axis(chart_pyplot):
+    prices = pd.Series([1.75**i for i in range(6)], index=pd.date_range("2024-01-01", periods=6))
+    _, primary = chart_pyplot.subplots()
+    pd.Series([1.0, 2.0]).plot(ax=primary, secondary_y=True)
+    assert not primary.yaxis.get_visible()
+
+    result = prices.calc_stats().plot_histogram(ax=primary)
+
+    assert result is primary
+    assert primary.yaxis.get_visible()
+    assert primary.get_ylabel() == "Density"
+
+
+def test_performance_histogram_constant_returns_follow_grid_default(chart_pyplot):
+    prices = pd.Series([1.75**i for i in range(6)], index=pd.date_range("2024-01-01", periods=6))
+    with chart_pyplot.rc_context({"axes.grid": False}):
+        ax = prices.calc_stats().plot_histogram()
+
+    assert not any(line.get_visible() for line in ax.get_xgridlines() + ax.get_ygridlines())
+
+
 def test_performance_histogram_preserves_existing_legend_and_color_cycle(statistics_chart_prices, chart_pyplot):
     stats = statistics_chart_prices.A.calc_stats()
     fig, ax = chart_pyplot.subplots()
