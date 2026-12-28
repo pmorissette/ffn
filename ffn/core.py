@@ -3132,9 +3132,11 @@ def plot_heatmap(data, title="Heatmap", show_legend=True, show_labels=True, labe
     nullable_numeric = False
     if isinstance(data, pd.DataFrame) and not data.empty:
         dtypes = data.dtypes
-        nullable_numeric = all(dtype.kind in "iuf" for dtype in dtypes) and any(getattr(dtype, "na_value", None) is pd.NA for dtype in dtypes)
+        real = all(dtype.kind in "iuf" or (dtype.kind == "O" and pd.api.types.is_numeric_dtype(dtype)) for dtype in dtypes)
+        nullable_numeric = real and any(getattr(dtype, "na_value", None) is pd.NA for dtype in dtypes)
         if nullable_numeric and np.asarray(data).dtype == object:
-            cells = data.to_numpy(dtype=float, na_value=np.nan)
+            # Older Arrow arrays need missing values replaced before the float cast.
+            cells = data.to_numpy(dtype=object, na_value=np.nan).astype(float)
     heatmap = ax.pcolor(cells, vmin=vmin, vmax=vmax, cmap=cmap, **kwargs)
     # for some reason heatmap has the y values backwards....
     ax.invert_yaxis()

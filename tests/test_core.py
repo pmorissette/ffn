@@ -5,11 +5,12 @@ import warnings
 import math
 import random
 import matplotlib
+from decimal import Decimal
 from io import BytesIO, StringIO
 from threading import Lock
 from zoneinfo import ZoneInfo
 from matplotlib.colors import LogNorm
-from pytest import approx, fixture, mark, param, raises, skip, warns
+from pytest import approx, fixture, importorskip, mark, param, raises, skip, warns
 from numpy.testing import assert_almost_equal as aae
 from packaging.version import Version
 
@@ -3882,6 +3883,24 @@ def test_plot_heatmap_nullable_dataframe_subclass(chart_pyplot):
     result.gcf().canvas.draw()
     mesh = result.gca().collections[0].get_array().reshape(data.shape)
     np.testing.assert_array_equal(np.ma.getmaskarray(mesh), [[False, False], [False, True]])
+
+
+@mark.parametrize("arrow_kind, value, label", [("int64", 2**53 + 1, "9007199254740993"), ("decimal", Decimal("1.23"), "1.23")])
+def test_plot_heatmap_nullable_arrow_numeric(arrow_kind, value, label, chart_pyplot):
+    pa = importorskip("pyarrow")
+    arrow_dtype = pa.int64() if arrow_kind == "int64" else pa.decimal128(10, 2)
+    dtype = pd.ArrowDtype(arrow_dtype)
+    if arrow_kind == "decimal" and not pd.api.types.is_numeric_dtype(dtype):
+        skip("pandas does not identify Arrow decimals as numeric")
+    data = pd.DataFrame({"amount": pd.Series([value, None], dtype=dtype)})
+
+    result = ffn.plot_heatmap(data, label_fmt="", show_legend=False)
+    result.gcf().canvas.draw()
+
+    mesh = result.gca().collections[0].get_array().reshape(data.shape)
+    np.testing.assert_array_equal(np.ma.getmaskarray(mesh), [[False], [True]])
+    np.testing.assert_allclose(mesh.compressed(), [float(value)])
+    assert [text.get_text() for text in result.gca().texts] == [label, "<NA>"]
 
 
 def test_plot_heatmap_can_disable_cell_labels(recwarn):
