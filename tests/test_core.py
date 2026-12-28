@@ -9,7 +9,7 @@ from io import BytesIO, StringIO
 from threading import Lock
 from zoneinfo import ZoneInfo
 from matplotlib.colors import LogNorm
-from pytest import approx, fixture, mark, param, raises, warns
+from pytest import approx, fixture, mark, param, raises, skip, warns
 from numpy.testing import assert_almost_equal as aae
 from packaging.version import Version
 
@@ -4771,6 +4771,35 @@ def test_annualize_preserves_masked_durations():
     assert np.ma.is_masked(result[1])
 
 
+def test_annualize_preserves_masked_scalar_duration():
+    assert np.ma.is_masked(ffn.annualize(0.1, np.ma.masked))
+
+
+def test_annualize_rejects_masked_scalar_year_length():
+    with raises(ValueError, match="one_year"):
+        ffn.annualize(0.1, 60, one_year=np.ma.masked)
+
+
+@mark.parametrize("one_year", [pd.Timedelta(days=365), np.timedelta64(365, "D")])
+def test_annualize_preserves_timedelta_durations(one_year):
+    durations = pd.Series([pd.Timedelta(days=365), pd.NaT])
+    result = ffn.annualize(0.1, durations, one_year=one_year)
+    assert np.isclose(result.iloc[0], 0.1)
+    assert pd.isna(result.iloc[1])
+    assert np.isclose(ffn.annualize(0.1, one_year, one_year=one_year), 0.1)
+
+
+@mark.parametrize("duration", [np.inf, -np.inf, pd.Series([np.inf, pd.NA], dtype="Float64")])
+def test_annualize_rejects_infinite_durations_when_pandas_treats_inf_as_missing(duration):
+    try:
+        pd.get_option("mode.use_inf_as_na")
+    except pd.errors.OptionError:
+        skip("pandas has no mode.use_inf_as_na option")
+    with pd.option_context("mode.use_inf_as_na", True):
+        with raises(ValueError, match="durations"):
+            ffn.annualize(0.1, duration)
+
+
 def test_annualize_preserves_intraday_float32_returns():
     minutes_per_day = 24 * 60
     expected = pd.Series(
@@ -5999,7 +6028,7 @@ def test_deannualize_rejects_nonpositive_or_nonfinite_nperiods(nperiods):
 
 
 def test_deannualize_without_inferable_frequency_raises_value_error():
-    with raises(ValueError, match="nperiods must be positive and finite"):
+    with raises(ValueError, match="nperiods.*pass it explicitly"):
         ffn.deannualize(pd.Series([0.1, 0.2]), None)
 
 
