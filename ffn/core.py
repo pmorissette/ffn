@@ -4571,6 +4571,55 @@ def calc_batting_average(returns, benchmark_returns):
     return _reduce_with_benchmark(returns, benchmark_returns, batting_average)
 
 
+def calc_beta_fragility(returns, benchmark_returns):
+    """
+    Calculates how a return series does at the benchmark's extremes compared with its middle.
+
+    The periods with the lowest, median and highest benchmark return are taken.
+    The result is the return on the straight line between the two extremes, read
+    at the median benchmark return, less the return actually made there. Below
+    zero, large benchmark moves cost more than the middle period suggests, as
+    with short options. Above zero they help, and a series that moves in
+    proportion to the benchmark gives zero.
+
+    This is empyrical's ``beta_fragility_heuristic``, after the
+    `fragility heuristic <https://ideas.repec.org/p/imf/imfwpa/2012-216.html>`_ of Taleb, Canetti et al. (2012).
+    It rests on three benchmark levels only, so a single unusual period can
+    decide it.
+
+    Returns are paired by index label, or by position if either input is an
+    array. Periods missing on either side are ignored. With an even number of
+    periods the upper of the two middle ones is the median. Periods that share
+    one of the three benchmark returns are averaged. Fewer than three pairs, an
+    infinite return, or a benchmark that does not vary give NaN.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * benchmark_returns (Series, 1-d ndarray): Benchmark returns
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    returns, benchmark_returns = _as_benchmark_pair(returns, benchmark_returns)
+
+    def beta_fragility(values, market):
+        if len(values) < 3 or not (np.isfinite(values).all() and np.isfinite(market).all()):
+            return np.nan
+        middle = len(market) // 2
+        low, mid, high = np.partition(market, [0, middle, len(market) - 1])[[0, middle, -1]]
+        # Halves keep the range of extreme returns finite.
+        spread = high / 2 - low / 2
+        # As in _regress_on_benchmark, treat a spread within rounding as no variation.
+        if spread <= 2 * np.finfo(float).eps * max(abs(low), abs(high)):
+            return np.nan
+        at_low, at_mid, at_high = (np.mean(values[market == level]) for level in (low, mid, high))
+        weight = (mid / 2 - low / 2) / spread
+        return float((1 - weight) * at_low + weight * at_high - at_mid)
+
+    return _reduce_with_benchmark(returns, benchmark_returns, beta_fragility)
+
+
 def calc_expected_max_sharpe(n_trials, sr_std):
     """
     Calculates the expected maximum `Sharpe ratio <https://www.investopedia.com/terms/s/sharperatio.asp>`_
@@ -5053,6 +5102,7 @@ def extend_pandas():
     PandasObject.calc_up_capture = calc_up_capture
     PandasObject.calc_down_capture = calc_down_capture
     PandasObject.calc_batting_average = calc_batting_average
+    PandasObject.calc_beta_fragility = calc_beta_fragility
     PandasObject.calc_risk_return = calc_risk_return_ratio
     PandasObject.calc_risk_return_ratio = calc_risk_return_ratio
     PandasObject.calc_erc_weights = calc_erc_weights
