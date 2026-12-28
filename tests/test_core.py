@@ -5,11 +5,12 @@ import warnings
 import math
 import random
 import matplotlib
+from decimal import Decimal
 from io import BytesIO, StringIO
 from threading import Lock
 from zoneinfo import ZoneInfo
 from matplotlib.colors import LogNorm
-from pytest import approx, fixture, mark, param, raises, skip, warns
+from pytest import approx, fixture, importorskip, mark, param, raises, skip, warns
 from numpy.testing import assert_almost_equal as aae
 from packaging.version import Version
 
@@ -3813,6 +3814,93 @@ def test_plot_heatmap_preserves_native_option_errors(failure):
     with raises(error, match=message):
         ffn.plot_heatmap(data, **options)
     ffn.core.plt.close("all")
+
+
+@mark.parametrize("dtype", ["Float32", "Float64", "Int64", "UInt64"])
+@mark.parametrize("width", [1, 2])
+def test_plot_heatmap_nullable_numeric_export(dtype, width, chart_pyplot, recwarn):
+    """Only object exports need conversion. A single column can already supply a numeric array."""
+    data = pd.DataFrame([[1, 7], [9, 3]], dtype=dtype).iloc[:, :width]
+    original = data.copy()
+    native_dtype = np.asarray(data).dtype
+    result = data.plot_heatmap(show_legend=False, label_fmt=".0f")
+    result.gcf().canvas.draw()
+
+    assert result is chart_pyplot
+    mesh = result.gca().collections[0].get_array()
+    assert mesh.dtype == (np.dtype(float) if native_dtype == object else native_dtype)
+    np.testing.assert_array_equal(mesh.reshape(data.shape), [[1, 7][:width], [9, 3][:width]])
+    assert [text.get_text() for text in result.gca().texts] == ["1", "9", "7", "3"][: 2 * width]
+    pd.testing.assert_frame_equal(data, original)
+    assert not recwarn
+
+
+def test_plot_heatmap_nullable_returns(chart_pyplot, recwarn):
+    """Provider returns keep their column identities and mask a missing cell in the mesh."""
+    dates = pd.date_range("2024-01-01", periods=3)
+    prices = {"a": [100, 110, 121], "b": [100, 90, 99]}
+
+    def provider(ticker, field):
+        return pd.Series(prices[ticker], index=dates, dtype="Float64")
+
+    data = ffn.get("a,b", provider=provider).to_returns().dropna()
+    data.iloc[1, 0] = pd.NA
+    original = data.copy()
+    result = ffn.plot_heatmap(data, label_fmt=".0%")
+    result.gcf().canvas.draw()
+
+    ax = result.gca()
+    mesh = ax.collections[0].get_array().reshape(data.shape)
+    np.testing.assert_array_equal(np.ma.getmaskarray(mesh), [[False, False], [True, False]])
+    np.testing.assert_allclose(mesh.compressed(), [0.1, -0.1, 0.1])
+    assert {text.get_position(): text.get_text() for text in ax.texts} == {
+        (0.5, 0.5): "10%",
+        (0.5, 1.5): "<NA>",
+        (1.5, 0.5): "-10%",
+        (1.5, 1.5): "10%",
+    }
+    assert [tick.get_text() for tick in ax.get_xticklabels()] == ["a", "b"]
+    assert len(result.gcf().axes) == 2
+    pd.testing.assert_frame_equal(data, original)
+    assert not recwarn
+
+
+@mark.parametrize("rows, labels", [([[2**53 + 1, 2]], ["9007199254740993", "2"]), ([[2**53 + 1], [pd.NA]], ["9007199254740993", "<NA>"])])
+def test_plot_heatmap_nullable_integer_labels(rows, labels, chart_pyplot):
+    """Labels retain exact integers even when the mesh uses floats."""
+    data = pd.DataFrame(rows, dtype="UInt64")
+    result = ffn.plot_heatmap(data, label_fmt="d", show_legend=False)
+    result.gcf().canvas.draw()
+    assert [text.get_text() for text in result.gca().texts] == labels
+
+
+def test_plot_heatmap_nullable_dataframe_subclass(chart_pyplot):
+    class ReturnFrame(pd.DataFrame):
+        pass
+
+    data = ReturnFrame([[1, 2], [3, pd.NA]], dtype="Float64")
+    result = data.plot_heatmap(show_legend=False)
+    result.gcf().canvas.draw()
+    mesh = result.gca().collections[0].get_array().reshape(data.shape)
+    np.testing.assert_array_equal(np.ma.getmaskarray(mesh), [[False, False], [False, True]])
+
+
+@mark.parametrize("arrow_kind, value, label", [("int64", 2**53 + 1, "9007199254740993"), ("decimal", Decimal("1.23"), "1.23")])
+def test_plot_heatmap_nullable_arrow_numeric(arrow_kind, value, label, chart_pyplot):
+    pa = importorskip("pyarrow")
+    arrow_dtype = pa.int64() if arrow_kind == "int64" else pa.decimal128(10, 2)
+    dtype = pd.ArrowDtype(arrow_dtype)
+    if arrow_kind == "decimal" and not pd.api.types.is_numeric_dtype(dtype):
+        skip("pandas does not identify Arrow decimals as numeric")
+    data = pd.DataFrame({"amount": pd.Series([value, None], dtype=dtype)})
+
+    result = ffn.plot_heatmap(data, label_fmt="", show_legend=False)
+    result.gcf().canvas.draw()
+
+    mesh = result.gca().collections[0].get_array().reshape(data.shape)
+    np.testing.assert_array_equal(np.ma.getmaskarray(mesh), [[False], [True]])
+    np.testing.assert_allclose(mesh.compressed(), [float(value)])
+    assert [text.get_text() for text in result.gca().texts] == [label, "<NA>"]
 
 
 def test_plot_heatmap_can_disable_cell_labels(recwarn):
