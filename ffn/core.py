@@ -872,7 +872,9 @@ class PerformanceStats:
         ax.axvline(0, linewidth=4)
         # A constant sample has a histogram but no variance for a Gaussian KDE.
         if not ser.empty and np.isfinite(ser.iloc[0]) and ser.eq(ser.iloc[0]).all():
+            ax.yaxis.set_visible(True)
             ax.set_ylabel("Density")
+            getattr(ax, "right_ax", ax).grid(plt.rcParams["axes.grid"])
             return ax
 
         # Use one KDE subplot so pandas leaves the histogram legend alone.

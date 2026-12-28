@@ -8700,6 +8700,27 @@ def test_performance_histogram_constant_returns(values, constant, chart_pyplot):
     pd.testing.assert_series_equal(prices, original)
 
 
+def test_performance_histogram_constant_returns_show_primary_axis(chart_pyplot):
+    prices = pd.Series([1.75**i for i in range(6)], index=pd.date_range("2024-01-01", periods=6))
+    _, primary = chart_pyplot.subplots()
+    pd.Series([1.0, 2.0]).plot(ax=primary, secondary_y=True)
+    assert not primary.yaxis.get_visible()
+
+    result = prices.calc_stats().plot_histogram(ax=primary)
+
+    assert result is primary
+    assert primary.yaxis.get_visible()
+    assert primary.get_ylabel() == "Density"
+
+
+def test_performance_histogram_constant_returns_follow_grid_default(chart_pyplot):
+    prices = pd.Series([1.75**i for i in range(6)], index=pd.date_range("2024-01-01", periods=6))
+    with chart_pyplot.rc_context({"axes.grid": False}):
+        ax = prices.calc_stats().plot_histogram()
+
+    assert not any(line.get_visible() for line in ax.get_xgridlines() + ax.get_ygridlines())
+
+
 def test_performance_histogram_preserves_existing_legend_and_color_cycle(statistics_chart_prices, chart_pyplot):
     stats = statistics_chart_prices.A.calc_stats()
     fig, ax = chart_pyplot.subplots()
