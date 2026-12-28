@@ -870,6 +870,11 @@ class PerformanceStats:
 
         ax.set_title(title)
         ax.axvline(0, linewidth=4)
+        # A constant sample has a histogram but no variance for a Gaussian KDE.
+        if not ser.empty and np.isfinite(ser.iloc[0]) and ser.eq(ser.iloc[0]).all():
+            ax.set_ylabel("Density")
+            return ax
+
         # Use one KDE subplot so pandas leaves the histogram legend alone.
         # None lets Matplotlib continue the axes' existing color cycle.
         # Honor pandas' linked secondary axes without changing the usual KDE grid default.
