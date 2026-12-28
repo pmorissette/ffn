@@ -3127,13 +3127,13 @@ def plot_heatmap(data, title="Heatmap", show_legend=True, show_labels=True, labe
     """
     fig, ax = plt.subplots(figsize=figsize)
 
-    # Matplotlib rejects object arrays. Convert only the mesh so labels keep the original values.
+    # Matplotlib rejects object arrays, while nullable labels need their original scalars.
     cells = data
-    if type(data) is pd.DataFrame and not data.empty:
+    nullable_numeric = False
+    if isinstance(data, pd.DataFrame) and not data.empty:
         dtypes = data.dtypes
-        real = all(dtype.kind in "iuf" for dtype in dtypes)
-        nullable = any(getattr(dtype, "na_value", None) is pd.NA for dtype in dtypes)
-        if real and nullable and np.asarray(data).dtype == object:
+        nullable_numeric = all(dtype.kind in "iuf" for dtype in dtypes) and any(getattr(dtype, "na_value", None) is pd.NA for dtype in dtypes)
+        if nullable_numeric and np.asarray(data).dtype == object:
             cells = data.to_numpy(dtype=float, na_value=np.nan)
     heatmap = ax.pcolor(cells, vmin=vmin, vmax=vmax, cmap=cmap, **kwargs)
     # for some reason heatmap has the y values backwards....
@@ -3152,7 +3152,7 @@ def plot_heatmap(data, title="Heatmap", show_legend=True, show_labels=True, labe
     offset = 0.0 if shading.lower() == "nearest" else 0.5
 
     if show_labels:
-        vals = data.values
+        vals = data.to_numpy(dtype=object) if nullable_numeric else data.values
         for x in range(data.shape[1]):
             for y in range(data.shape[0]):
                 plt.text(

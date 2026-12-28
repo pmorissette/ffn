@@ -3864,13 +3864,24 @@ def test_plot_heatmap_nullable_returns(chart_pyplot, recwarn):
     assert not recwarn
 
 
-def test_plot_heatmap_nullable_integer_labels(chart_pyplot):
-    """Formatting the float mesh would round an integer above the exact float64 range."""
-    value = 2**53 + 1
-    data = pd.DataFrame([[value, 2]], dtype="UInt64")
+@mark.parametrize("rows, labels", [([[2**53 + 1, 2]], ["9007199254740993", "2"]), ([[2**53 + 1], [pd.NA]], ["9007199254740993", "<NA>"])])
+def test_plot_heatmap_nullable_integer_labels(rows, labels, chart_pyplot):
+    """Labels retain exact integers even when the mesh uses floats."""
+    data = pd.DataFrame(rows, dtype="UInt64")
     result = ffn.plot_heatmap(data, label_fmt="d", show_legend=False)
     result.gcf().canvas.draw()
-    assert [text.get_text() for text in result.gca().texts] == [str(value), "2"]
+    assert [text.get_text() for text in result.gca().texts] == labels
+
+
+def test_plot_heatmap_nullable_dataframe_subclass(chart_pyplot):
+    class ReturnFrame(pd.DataFrame):
+        pass
+
+    data = ReturnFrame([[1, 2], [3, pd.NA]], dtype="Float64")
+    result = data.plot_heatmap(show_legend=False)
+    result.gcf().canvas.draw()
+    mesh = result.gca().collections[0].get_array().reshape(data.shape)
+    np.testing.assert_array_equal(np.ma.getmaskarray(mesh), [[False, False], [False, True]])
 
 
 def test_plot_heatmap_can_disable_cell_labels(recwarn):
