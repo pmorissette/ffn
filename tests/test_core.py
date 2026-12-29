@@ -5655,7 +5655,7 @@ def test_calc_prob_backtest_overfitting_undefined_full_output(value):
     assert result["logits"].isna().all()
 
 
-@mark.parametrize("invalid", [np.nan, np.inf, -np.inf])
+@mark.parametrize("invalid", [np.nan, np.inf, -np.inf, pd.NA])
 @mark.parametrize("trial", ["a", "b"])
 def test_calc_prob_backtest_overfitting_nonfinite_metric(invalid, trial):
     returns = pd.DataFrame({"a": [11, 12, 13, 14], "b": [1, 2, 3, 4]})
