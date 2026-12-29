@@ -13,7 +13,9 @@ from zoneinfo import ZoneInfo
 import matplotlib
 import numpy as np
 import pandas as pd
+import scipy.cluster.hierarchy
 import scipy.optimize
+import scipy.spatial.distance
 import scipy.stats
 import sklearn.cluster
 import sklearn.covariance
@@ -2693,6 +2695,112 @@ def calc_erc_weights(
     return pd.Series(erc_weights, index=returns.columns, name="erc")
 
 
+def _bisect_hrp_weights(covariance, order):
+    """Split the capital of ever smaller halves of ``order`` by inverse cluster variance."""
+
+    def cluster_variance(items):
+        # Variance of the cluster's inverse-variance portfolio.
+        block = covariance[np.ix_(items, items)]
+        weights = 1.0 / np.diagonal(block)
+        weights = weights / weights.sum()
+        # A perfectly hedged cluster can round to a tiny negative variance.
+        return max(weights @ block @ weights, 0.0)
+
+    weights = np.ones(len(order))
+    clusters = [order]
+    while clusters:
+        items = clusters.pop()
+        if len(items) < 2:
+            continue
+        left, right = items[: len(items) // 2], items[len(items) // 2 :]
+        left_variance, right_variance = cluster_variance(left), cluster_variance(right)
+        total = left_variance + right_variance
+        # Two riskless clusters give no reason to prefer either.
+        left_share = right_variance / total if total > 0 else 0.5
+        weights[left] *= left_share
+        weights[right] *= 1.0 - left_share
+        clusters += [left, right]
+    return weights
+
+
+def calc_hrp_weights(returns, covar_method="ledoit-wolf", linkage_method="single"):
+    """
+    Calculates the hierarchical risk parity (HRP) weights given a DataFrame of
+    returns.
+
+    Assets are clustered by the correlation of their returns and ordered so that
+    similar assets are next to each other. The ordered list is then halved again
+    and again, and each time the capital is split between the two halves in
+    inverse proportion to their variance. The weights are nonnegative and sum to
+    one. Unlike :func:`calc_mean_var_weights`, this uses no expected returns and
+    does not invert the covariance matrix, so it also works when the matrix is
+    singular, for example with more assets than observations.
+
+    Assets with no non-missing returns or only one distinct non-missing return
+    are excluded from the portfolio (their weight is set to NaN), as in
+    :func:`calc_inv_vol_weights`.
+
+    Args:
+        * returns (DataFrame): Returns for multiple securities with unique column labels.
+        * covar_method (str): Covariance matrix estimation method:
+          `ledoit-wolf <http://www.ledoit.net/honey.pdf>`_ (default) or ``standard``,
+          the sample covariance used in the paper. ``ledoit-wolf`` needs returns
+          without missing values.
+        * linkage_method (str): How the distance between two clusters is measured, any
+          method of ``scipy.cluster.hierarchy.linkage`` [default ``single``, as in the
+          paper].
+
+    Returns:
+        Series {col_name: weight}
+
+    Raises:
+        * ValueError: If return columns are duplicated, returns are complex or infinite, or the
+          covariance matrix is not finite, has a zero variance or, with ``standard``,
+          is not positive semidefinite.
+
+    Reference:
+        Lopez de Prado, Marcos, Building Diversified Portfolios that Outperform
+        Out-of-Sample (2016), Journal of Portfolio Management 42 (4), 59-69.
+        Available at SSRN: https://ssrn.com/abstract=2708678
+
+    """
+    if covar_method not in ("ledoit-wolf", "standard"):
+        raise NotImplementedError("covar_method not implemented")
+    if not returns.columns.is_unique:
+        raise ValueError("returns columns must be unique")
+
+    if any(np.iscomplexobj(returns.iloc[:, i]) for i in range(len(returns.columns))):
+        raise ValueError("returns must be real")
+
+    result = pd.Series(np.nan, index=returns.columns, name="hrp", dtype=float)
+    # Positional labels keep the estimators independent of the asset identifiers.
+    sample = pd.DataFrame({i: pd.to_numeric(returns.iloc[:, i]).to_numpy(dtype=float, na_value=np.nan) for i in range(len(result))})
+    if np.isinf(sample.to_numpy()).any():
+        raise ValueError("returns must not be infinite")
+
+    active = np.flatnonzero(sample.max() > sample.min())
+    if len(active) < 2:
+        result.iloc[active] = 1.0
+        return result
+
+    # The weights do not depend on the unit of the returns, but tiny or huge variances would underflow or overflow.
+    sample = sample[active] / sample[active].abs().to_numpy()[sample[active].notna().to_numpy()].max()
+    covariance = _calc_ledoit_wolf_covariance(sample) if covar_method == "ledoit-wolf" else _calc_standard_covariance(sample)
+    variance = np.diagonal(covariance)
+    if not np.isfinite(covariance).all() or (variance <= 0).any():
+        raise ValueError("covariance matrix must be finite with positive variances")
+
+    volatility = np.sqrt(variance)
+    correlation = np.clip(covariance / volatility / volatility[:, None], -1.0, 1.0)
+    np.fill_diagonal(correlation, 1.0)
+    # Compare assets by their distances to every asset, not only to each other.
+    distance = scipy.spatial.distance.pdist(np.sqrt((1.0 - correlation) / 2.0))
+    order = scipy.cluster.hierarchy.leaves_list(scipy.cluster.hierarchy.linkage(distance, method=linkage_method))
+
+    result.iloc[active] = _bisect_hrp_weights(covariance, order)
+    return result
+
+
 def get_num_days_required(offset, period="d", perc_required=0.90, annualization_factor=252):
     """
     Estimates the number of days required to assume that data is OK.
@@ -5171,6 +5279,7 @@ def extend_pandas():
     PandasObject.calc_risk_return = calc_risk_return_ratio
     PandasObject.calc_risk_return_ratio = calc_risk_return_ratio
     PandasObject.calc_erc_weights = calc_erc_weights
+    PandasObject.calc_hrp_weights = calc_hrp_weights
     PandasObject.calc_inv_vol_weights = calc_inv_vol_weights
     PandasObject.calc_mean_var_weights = calc_mean_var_weights
     PandasObject.calc_clusters = calc_clusters

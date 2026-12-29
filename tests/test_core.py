@@ -9295,3 +9295,131 @@ def test_rescale_nullable_missing_slice(dtype):
     pd.testing.assert_frame_equal(frame.T.rescale(min=-1, max=1, axis=1), expected.T)
     pd.testing.assert_series_equal(frame["missing"].rescale(), expected["missing"])
     pd.testing.assert_series_equal(frame["prices"].rescale(min=-1, max=1), expected["prices"])
+
+
+@fixture
+def clustered_returns():
+    # Four orthogonal patterns give exact variances: 5 for "a" and "b" (covariance 3),
+    # 20 for "c" and "d" (covariance 12), and none between the two pairs.
+    signs = np.array([[1, 1], [1, -1]])
+    h = np.kron(np.kron(signs, signs), signs)[:, 1:5] * np.sqrt(7 / 8)
+    a, b = 2 * h[:, 0] + h[:, 1], 2 * h[:, 0] - h[:, 1]
+    c, d = 2 * (2 * h[:, 2] + h[:, 3]), 2 * (2 * h[:, 2] - h[:, 3])
+    return pd.DataFrame({"a": a, "c": c, "b": b, "d": d})
+
+
+def test_calc_hrp_weights_hand_worked(clustered_returns):
+    # The pairs have variances (5 + 5 + 2 * 3) / 4 = 4 and 16, so they get 80% and 20%.
+    expected = pd.Series({"a": 0.4, "c": 0.1, "b": 0.4, "d": 0.1}, name="hrp")
+
+    pd.testing.assert_series_equal(ffn.calc_hrp_weights(clustered_returns, covar_method="standard"), expected)
+    pd.testing.assert_series_equal(clustered_returns.calc_hrp_weights(covar_method="standard"), expected)
+
+
+@mark.parametrize(
+    "covar_method, linkage_method, expected",
+    [
+        ("standard", "single", [0.0457892951, 0.0171372071, 0.0572969098, 0.2739413218, 0.4314344300, 0.1744008361]),
+        ("standard", "ward", [0.0765676434, 0.0178625833, 0.0766518439, 0.1021463098, 0.5297388676, 0.1970327519]),
+        ("ledoit-wolf", "single", [0.0658185965, 0.0703671919, 0.0806193228, 0.1228917887, 0.4308306399, 0.2294724602]),
+    ],
+)
+def test_calc_hrp_weights_matches_published_code(covar_method, linkage_method, expected):
+    # Expected values come from the code published by the author of the method
+    # (https://quantresearch.org/HRP.py.txt), run on the same covariance matrix.
+    random = np.random.RandomState(2)
+    returns = pd.DataFrame(random.normal(size=(40, 6)) @ random.normal(size=(6, 6)))
+
+    actual = returns.calc_hrp_weights(covar_method=covar_method, linkage_method=linkage_method)
+
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-9)
+
+
+@mark.parametrize("covar_method", ["ledoit-wolf", "standard"])
+def test_calc_hrp_weights_more_assets_than_observations(covar_method):
+    returns = pd.DataFrame(np.random.RandomState(1).normal(size=(10, 30)))
+
+    weights = returns.calc_hrp_weights(covar_method=covar_method)
+
+    assert (weights > 0).all()
+    assert weights.sum() == approx(1.0)
+
+
+@mark.parametrize("covar_method", ["ledoit-wolf", "standard"])
+@mark.parametrize("scale", [1e-200, 1e-4, 1e200])
+def test_calc_hrp_weights_do_not_depend_on_unit(clustered_returns, covar_method, scale):
+    expected = clustered_returns.calc_hrp_weights(covar_method=covar_method)
+
+    actual = (clustered_returns * scale).calc_hrp_weights(covar_method=covar_method)
+
+    pd.testing.assert_series_equal(actual, expected)
+
+
+@mark.parametrize("dtype", ["float16", "float32", "Float32", "Float64", object])
+def test_calc_hrp_weights_dtypes(clustered_returns, dtype):
+    expected = clustered_returns.calc_hrp_weights()
+
+    actual = clustered_returns.astype(dtype).calc_hrp_weights()
+
+    pd.testing.assert_series_equal(actual, expected, check_exact=False, rtol=1e-3)
+    assert actual.dtype == np.float64
+
+
+@mark.parametrize("covar_method", ["ledoit-wolf", "standard"])
+def test_calc_hrp_weights_excludes_assets_without_variation(clustered_returns, covar_method):
+    returns = clustered_returns.assign(cash=0.1, empty=np.nan)
+    returns["single"] = [1.0] + [np.nan] * 7
+    expected = clustered_returns.calc_hrp_weights(covar_method=covar_method).reindex(returns.columns)
+
+    pd.testing.assert_series_equal(returns.calc_hrp_weights(covar_method=covar_method), expected)
+    assert returns[["cash", "a"]].calc_hrp_weights(covar_method=covar_method).fillna(-1).tolist() == [-1, 1]
+    assert returns[["cash", "empty"]].calc_hrp_weights(covar_method=covar_method).isna().all()
+    assert returns[[]].calc_hrp_weights(covar_method=covar_method).empty
+
+
+def test_calc_hrp_weights_missing_returns(clustered_returns):
+    clustered_returns.iloc[0, 0] = np.nan
+
+    weights = clustered_returns.calc_hrp_weights(covar_method="standard")
+
+    assert weights.sum() == approx(1.0)
+    with raises(ValueError, match="NaN"):
+        clustered_returns.calc_hrp_weights()
+
+
+def test_calc_hrp_weights_perfect_hedges(clustered_returns):
+    a, c = clustered_returns["a"], clustered_returns["c"]
+
+    # A riskless pair takes everything; two riskless pairs share the capital.
+    one = pd.DataFrame({"a": a, "short a": -a, "c": c, "d": clustered_returns["d"]})
+    np.testing.assert_allclose(one.calc_hrp_weights(covar_method="standard"), [0.5, 0.5, 0, 0], atol=1e-12)
+
+    two = pd.DataFrame({"a": a, "short a": -a, "c": c, "short c": -c})
+    weights = two.calc_hrp_weights(covar_method="standard")
+    assert weights.sum() == approx(1.0)
+    assert (weights >= 0).all()
+
+
+def test_calc_hrp_weights_mixed_identifiers(clustered_returns):
+    expected = clustered_returns.calc_hrp_weights().to_numpy()
+    clustered_returns.columns = ["a", 1, ("b", 2), None]
+
+    weights = clustered_returns.calc_hrp_weights()
+
+    assert weights.index.equals(clustered_returns.columns)
+    np.testing.assert_array_equal(weights, expected)
+
+
+def test_calc_hrp_weights_rejects_invalid_input(clustered_returns):
+    with raises(ValueError, match="unique"):
+        clustered_returns.set_axis(["a", "a", "b", "c"], axis=1).calc_hrp_weights()
+    with raises(ValueError, match="infinite"):
+        clustered_returns.replace(clustered_returns.iloc[0, 0], np.inf).calc_hrp_weights()
+    with raises(ValueError, match="real"):
+        (clustered_returns * 1j).calc_hrp_weights()
+    with raises(ValueError, match="positive variances"):
+        clustered_returns.assign(a=clustered_returns["a"] * 1e-200).calc_hrp_weights(covar_method="standard")
+    with raises(NotImplementedError, match="covar_method"):
+        clustered_returns.calc_hrp_weights(covar_method="other")
+    with raises(ValueError, match="[Mm]ethod"):
+        clustered_returns.calc_hrp_weights(linkage_method="other")
