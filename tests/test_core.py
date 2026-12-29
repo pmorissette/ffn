@@ -3478,6 +3478,33 @@ def test_random_weights_preserves_empty_nan_noop(bounds, total, random_weights_r
     assert random.getstate() == state
 
 
+@mark.parametrize(
+    "bounds,total",
+    [
+        ((0, np.inf), 1.0),
+        ((-np.inf, 1), 1.0),
+        ((-np.inf, np.inf), 0.0),
+        ((0, np.inf), np.inf),
+        ((np.float32(0), np.float32(np.inf)), 1.0),
+        ((0, np.array(np.inf)), 1.0),
+    ],
+)
+def test_random_weights_rejects_infinite_constraints(bounds, total, random_weights_rng):
+    """Infinite bounds pass feasibility but used to yield NaN weights."""
+    state = random.getstate()
+    with raises(ValueError, match="finite"):
+        ffn.random_weights(3, bounds, total)
+    assert random.getstate() == state
+
+
+@mark.parametrize("bounds,total", [((0, np.inf), 0), ((-np.inf, np.inf), 0)])
+def test_random_weights_preserves_empty_infinite_noop(bounds, total, random_weights_rng):
+    """No weights need to satisfy unused constraints when the portfolio is empty."""
+    state = random.getstate()
+    assert ffn.random_weights(0, bounds, total) == []
+    assert random.getstate() == state
+
+
 @mark.parametrize("count", [3.0, np.float64(3), np.array(3.0)])
 @mark.parametrize("bounds,total", [((np.nan, 1), 1), ((0, np.nan), 1), ((0, 1), np.nan)])
 def test_random_weights_preserves_invalid_count_with_nan(count, bounds, total, random_weights_rng):
