@@ -33,3 +33,5 @@ def test_intraday_cagr_compounds_to_total_return_in_a_selected_window():
     assert (1 + stats.cagr) ** years - 1 == pytest.approx(stats.total_return)
     # Daily statistics still use each day's last price.
     np.testing.assert_allclose(stats.returns.dropna(), [110.0 / 120.0 - 1, 132.0 / 110.0 - 1])
+    daily_cagr = (132.0 / 120.0) ** (365.25 / 366) - 1
+    assert stats.calmar == pytest.approx(daily_cagr / (1 - 110.0 / 120.0))
