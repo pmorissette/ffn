@@ -477,7 +477,7 @@ class PerformanceStats:
             self.best_day = r.max()
             self.worst_day = r.min()
 
-        self.cagr = calc_cagr(dp)
+        self.cagr = calc_cagr(observed_prices)
         self.incep = self.cagr
 
         self.drawdown = dp.to_drawdown_series()
