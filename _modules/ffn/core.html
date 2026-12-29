@@ -644,7 +644,7 @@ window.runMermaid = runMermaid;</script>
     <span class="c1"># Daily labels are midnight, so use the raw asset timestamp to bound the final bin.</span>
     <span class="n">rf_prices</span> <span class="o">=</span> <span class="n">rf_prices</span><span class="p">[</span><span class="n">rf_prices</span><span class="o">.</span><span class="n">index</span> <span class="o">&lt;=</span> <span class="n">end</span><span class="p">]</span>
     <span class="n">endpoint_prices</span> <span class="o">=</span> <span class="n">rf_prices</span><span class="o">.</span><span class="n">resample</span><span class="p">(</span><span class="s2">"D"</span><span class="p">)</span><span class="o">.</span><span class="n">last</span><span class="p">()</span><span class="o">.</span><span class="n">reindex</span><span class="p">(</span><span class="n">dates</span><span class="p">)</span>
-    <span class="k">return</span> <span class="n">endpoint_prices</span> <span class="o">/</span> <span class="n">endpoint_prices</span><span class="o">.</span><span class="n">shift</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span>
+    <span class="k">return</span> <span class="n">endpoint_prices</span><span class="o">.</span><span class="n">to_returns</span><span class="p">()</span>
 
 
 <div class="viewcode-block" id="PerformanceStats">
