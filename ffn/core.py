@@ -1,13 +1,12 @@
 import copy
+import fractions
 import itertools
 import os
 import random
 import warnings
 from collections import defaultdict as _defaultdict
 from datetime import timedelta
-from fractions import Fraction
 from math import comb as _comb
-from math import fsum as _fsum
 from zoneinfo import ZoneInfo
 
 import matplotlib
@@ -4613,7 +4612,7 @@ def calc_beta_fragility(returns, benchmark_returns):
         middle = len(market) // 2
         low, mid, high = np.partition(market, [0, middle, len(market) - 1])[[0, middle, -1]]
         # Interpolate in exact ratios so neither an extreme spread nor a tiny weight is lost.
-        left, median, right = map(Fraction, (low, mid, high))
+        left, median, right = map(fractions.Fraction, (low, mid, high))
         spread = right - left
         # As in _regress_on_benchmark, treat a spread within rounding as no variation.
         if spread <= 4 * float_info.eps * max(abs(low), abs(high)):
@@ -4621,11 +4620,7 @@ def calc_beta_fragility(returns, benchmark_returns):
 
         def mean_at(level):
             tied = values[market == level]
-            try:
-                total = Fraction(_fsum(tied))
-            except OverflowError:
-                total = sum(map(Fraction, tied))
-            return total / len(tied)
+            return sum(map(fractions.Fraction, tied)) / len(tied)
 
         at_low, at_mid, at_high = (mean_at(level) for level in (low, mid, high))
         result = ((right - median) * at_low + (median - left) * at_high) / spread - at_mid

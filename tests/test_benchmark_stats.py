@@ -175,6 +175,15 @@ def test_beta_fragility_preserves_residual_in_tied_mean():
     assert ffn.calc_beta_fragility([1.7e308, 1.0, -1.7e308, 0.0, 0.0, 0.0, 0.0], market) == pytest.approx(1 / 6)
 
 
+def test_beta_fragility_tied_mean_is_order_independent_near_overflow():
+    value = float(np.finfo(float).max)
+    market = [-1.0] * 4 + [0.0] + [1.0] * 4
+    tail = [value / 4] * 5
+
+    assert ffn.calc_beta_fragility([value, value, -value, 1.0] + tail, market) == 0.125
+    assert ffn.calc_beta_fragility([value, -value, value, 1.0] + tail, market) == 0.125
+
+
 def test_beta_fragility_preserves_small_interpolation_weight():
     mid = np.nextafter(1.0, 0.0)
     assert ffn.calc_beta_fragility([1.7e308, 0.0, 0.0], [-1.0, mid, 1.0]) == pytest.approx(1.7e308 * ((1 - mid) / 2))
