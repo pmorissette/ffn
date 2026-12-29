@@ -5,6 +5,7 @@ import random
 import warnings
 from collections import defaultdict as _defaultdict
 from datetime import timedelta
+from decimal import Decimal
 from math import comb as _comb
 from zoneinfo import ZoneInfo
 
@@ -3039,7 +3040,7 @@ def random_weights(n, bounds=(0.0, 1.0), total=1.0):
 
     Raises:
         * ValueError: if bounds are reversed, the total is infeasible, or a
-          nonempty portfolio has a NaN bound or total.
+          nonempty portfolio has a NaN or infinite bound or total.
 
     """
     low = bounds[0]
@@ -3051,6 +3052,23 @@ def random_weights(n, bounds=(0.0, 1.0), total=1.0):
         type(value) is int or ((isinstance(value, np.integer) or (type(value) is np.ndarray and value.ndim == 0)) and value.dtype.kind in "iu") for value in (n, low, high)
     ):
         n, low, high = (int(value) for value in (n, low, high))
+
+    # Reject infinity before the feasibility shortcut or weight allocation.
+    for constraint in (low, high, total):
+        if isinstance(constraint, np.ndarray) and constraint.size == 1:
+            constraint = constraint.item()
+        if isinstance(constraint, Decimal):
+            infinite = constraint.is_infinite()
+        else:
+            infinite = isinstance(constraint, (float, np.floating, complex, np.complexfloating)) and np.isinf(constraint)
+        if infinite:
+            try:
+                count = range(n).stop
+            except TypeError:
+                break  # Preserve the existing validation order for invalid counts.
+            if count > 0:
+                raise ValueError("bounds and total must be finite for a nonempty portfolio")
+            break
 
     if high < low:
         raise ValueError("Higher bound must be greater or equal to lower bound")
