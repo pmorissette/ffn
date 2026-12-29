@@ -4,8 +4,9 @@ import numpy as np
 import warnings
 import math
 import random
+import sys
 import matplotlib
-from decimal import Decimal
+from decimal import Decimal, FloatOperation, localcontext
 from io import BytesIO, StringIO
 from threading import Lock
 from zoneinfo import ZoneInfo
@@ -3392,7 +3393,7 @@ def test_random_weights_rejects_reversed_integer_lower_bound(low, random_weights
     assert random.getstate() == state
 
 
-@mark.parametrize("low,total", [(np.array(np.int64(1), dtype=object), 128.0), (-np.inf, 1.0), (np.array(np.float32(-1), dtype=object), 1.0)])
+@mark.parametrize("low,total", [(np.array(np.int64(1), dtype=object), 128.0), (0.0, 1.0), (np.array(np.float32(-1), dtype=object), 1.0)])
 def test_random_weights_preserves_other_feasible_lower_bounds(low, total, random_weights_rng):
     high = total / 103
     state = random.getstate()
@@ -3487,6 +3488,9 @@ def test_random_weights_preserves_empty_nan_noop(bounds, total, random_weights_r
         ((0, np.inf), np.inf),
         ((np.float32(0), np.float32(np.inf)), 1.0),
         ((0, np.array(np.inf)), 1.0),
+        ((0, np.array([np.inf])), 1.0),
+        ((0, np.complex128(np.inf)), 1.0),
+        ((0, 1), Decimal("Infinity")),
     ],
 )
 def test_random_weights_rejects_infinite_constraints(bounds, total, random_weights_rng):
@@ -3495,6 +3499,22 @@ def test_random_weights_rejects_infinite_constraints(bounds, total, random_weigh
     with raises(ValueError, match="finite"):
         ffn.random_weights(3, bounds, total)
     assert random.getstate() == state
+
+
+@mark.parametrize("n,bounds", [(103, (-np.inf, 1.0 / 103)), (sys.maxsize, (0, np.inf))])
+def test_random_weights_validates_infinity_before_constructing_weights(n, bounds, random_weights_rng):
+    state = random.getstate()
+    with raises(ValueError, match="finite"):
+        ffn.random_weights(n, bounds)
+    assert random.getstate() == state
+
+
+def test_random_weights_preserves_decimal_context(random_weights_rng):
+    with localcontext() as context:
+        context.traps[FloatOperation] = True
+        weights = ffn.random_weights(3, (0, 1), Decimal("1"))
+        assert math.fsum(weights) == approx(1)
+        assert not context.flags[FloatOperation]
 
 
 @mark.parametrize("bounds,total", [((0, np.inf), 0), ((-np.inf, np.inf), 0)])

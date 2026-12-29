@@ -5,6 +5,7 @@ import random
 import warnings
 from collections import defaultdict as _defaultdict
 from datetime import timedelta
+from decimal import Decimal
 from math import comb as _comb
 from zoneinfo import ZoneInfo
 
@@ -3052,6 +3053,23 @@ def random_weights(n, bounds=(0.0, 1.0), total=1.0):
     ):
         n, low, high = (int(value) for value in (n, low, high))
 
+    # Reject infinity before the feasibility shortcut or weight allocation.
+    for constraint in (low, high, total):
+        if isinstance(constraint, np.ndarray) and constraint.size == 1:
+            constraint = constraint.item()
+        if isinstance(constraint, Decimal):
+            infinite = constraint.is_infinite()
+        else:
+            infinite = isinstance(constraint, (float, np.floating, complex, np.complexfloating)) and np.isinf(constraint)
+        if infinite:
+            try:
+                count = range(n).stop
+            except TypeError:
+                break  # Preserve the existing validation order for invalid counts.
+            if count > 0:
+                raise ValueError("bounds and total must be finite for a nonempty portfolio")
+            break
+
     if high < low:
         raise ValueError("Higher bound must be greater or equal to lower bound")
 
@@ -3092,13 +3110,9 @@ def random_weights(n, bounds=(0.0, 1.0), total=1.0):
     # Construct it first to preserve its TypeError before checking NaN.
     indices = range(n)
     # NaN is unequal to itself; self-comparison also avoids NumPy checks
-    # that can reject valid large Python integers. Infinite bounds pass the
-    # feasibility comparisons above but make the residual arithmetic below
-    # produce NaN weights, so reject them on the same path.
+    # that can reject valid large Python integers.
     if n > 0 and (low != low or high != high or total != total):  # noqa: PLR0124
         raise ValueError("bounds and total must not be NaN for a nonempty portfolio")
-    if n > 0 and any(value == np.inf or value == -np.inf for value in (low, high, total)):
-        raise ValueError("bounds and total must be finite for a nonempty portfolio")
 
     for i in indices:
         rn = n - i - 1
