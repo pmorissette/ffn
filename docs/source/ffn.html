@@ -259,6 +259,8 @@ prices. With weekly or monthly prices, daily statistics such as
 <code class="docutils literal notranslate"><span class="pre">daily_vol</span></code> and <code class="docutils literal notranslate"><span class="pre">daily_sharpe</span></code> remain <code class="docutils literal notranslate"><span class="pre">NaN</span></code>. Monthly and yearly
 statistics, and full-period measures such as <code class="docutils literal notranslate"><span class="pre">cagr</span></code>, can still be
 calculated when sufficient observations are available.</p>
+<p>CAGR uses the first and last observed prices and their timestamps.
+The Calmar ratio uses daily closing prices for both annualized return and drawdown.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
