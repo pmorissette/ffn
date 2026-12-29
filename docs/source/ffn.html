@@ -907,7 +907,7 @@ Masked entries are invalid risk targets.</p></li>
 <li><p><strong>risk_parity_method</strong> (<em>*</em>) – Risk parity estimation method:
 <code class="docutils literal notranslate"><span class="pre">ccd</span></code> (cyclical coordinate descent, default) or <code class="docutils literal notranslate"><span class="pre">slsqp</span></code>
 (scipy’s implementation of sequential least squares programming).
-With SLSQP, zero-variance assets must have zero risk budgets. Their
+Assets with zero estimated variance must have zero risk budgets. Their
 allocation defaults to zero or follows a feasible starting allocation.</p></li>
 <li><p><strong>maximum_iterations</strong> (<em>*</em>) – Maximum iterations in iterative solutions.</p></li>
 <li><p><strong>tolerance</strong> (<em>*</em>) – Tolerance level in iterative solutions.</p></li>
