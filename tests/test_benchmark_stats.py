@@ -11,7 +11,7 @@ BENCHMARK = pd.Series([0.01, -0.01, 0.02, -0.02, 0.0])
 # Twice the benchmark plus 0.001 a period, so alpha and beta are exact.
 RETURNS = 2.0 * BENCHMARK + 0.001
 
-FUNCTIONS = ["calc_beta", "calc_up_beta", "calc_down_beta", "calc_alpha", "calc_up_capture", "calc_down_capture", "calc_batting_average"]
+FUNCTIONS = ["calc_beta", "calc_up_beta", "calc_down_beta", "calc_alpha", "calc_up_capture", "calc_down_capture", "calc_batting_average", "calc_beta_fragility"]
 ANNUALIZED = ["calc_alpha", "calc_up_capture", "calc_down_capture"]
 
 
@@ -120,6 +120,102 @@ def test_batting_average_of_infinite_returns_is_undefined(returns, market):
     assert np.isnan(ffn.calc_batting_average(returns, market))
 
 
+def test_beta_fragility_compares_the_extremes_with_the_middle(use_pandas):
+    market = pd.Series([0.01, -0.04, 0.0, 0.04, -0.01])
+    # The median benchmark return is 0.0, halfway between the two extremes.
+    returns = pd.Series([0.5, -0.06, 0.01, 0.02, 0.5])
+
+    assert _call("calc_beta_fragility", use_pandas, returns, market) == pytest.approx(-0.03)
+    # A median benchmark return of 0.02 weights the upper extreme by 3/4.
+    market = pd.Series([0.03, -0.04, 0.02, 0.04, -0.01])
+    assert _call("calc_beta_fragility", use_pandas, returns, market) == pytest.approx(0.25 * -0.06 + 0.75 * 0.02 - 0.01)
+
+
+def test_beta_fragility_sign_follows_the_curvature():
+    market = pd.Series(np.linspace(-0.05, 0.05, 21))
+
+    assert (2 * market + 0.01).calc_beta_fragility(market) == pytest.approx(0, abs=1e-15)
+    assert (-market.abs()).calc_beta_fragility(market) == pytest.approx(-0.05)
+    assert market.abs().calc_beta_fragility(market) == pytest.approx(0.05)
+
+
+def test_beta_fragility_averages_tied_benchmark_returns_in_any_order():
+    market = pd.Series([-0.02, -0.02, 0.0, 0.0, 0.0, 0.02, 0.02])
+    returns = pd.Series([-0.05, -0.01, 0.01, 0.02, 0.03, 0.01, 0.03])
+
+    for seed in range(5):
+        order = np.random.default_rng(seed).permutation(len(market))
+        assert ffn.calc_beta_fragility(returns.to_numpy()[order], market.to_numpy()[order]) == pytest.approx(-0.025)
+
+
+def test_beta_fragility_with_extreme_returns():
+    market = pd.Series([-1.7e308, 0.0, 1.7e308])
+
+    assert market.div(2).calc_beta_fragility(market) == 0
+    assert (market * 1e-320).calc_beta_fragility(market * 1e-320) == 0
+    assert pd.Series([-0.03, 0.0, 0.01]).calc_beta_fragility(market) == pytest.approx(-0.01)
+
+
+def test_beta_fragility_averages_large_tied_returns_without_overflow():
+    market = [-1.0, -1.0, 0.0, 1.0]
+    returns = [1.6e308, 1.6e308, 1.3e308, 1.2e308]
+
+    with np.errstate(over="raise"):
+        assert ffn.calc_beta_fragility(returns, market) == pytest.approx(1e307)
+
+
+def test_beta_fragility_averages_ties_near_the_sum_limit():
+    value = np.nextafter(np.finfo(float).max / 20, 0.0)
+    with np.errstate(over="raise"):
+        assert ffn.calc_beta_fragility([value] * 20 + [0.0] * 21, [-1.0] * 20 + [0.0] * 20 + [1.0]) == pytest.approx(value / 2)
+
+
+def test_beta_fragility_preserves_residual_in_tied_mean():
+    market = [-1.0, -1.0, -1.0, 0.0, 0.25, 0.5, 1.0]
+    assert ffn.calc_beta_fragility([1.7e308, 1.0, -1.7e308, 0.0, 0.0, 0.0, 0.0], market) == pytest.approx(1 / 6)
+
+
+def test_beta_fragility_tied_mean_is_order_independent_near_overflow():
+    value = float(np.finfo(float).max)
+    market = [-1.0] * 4 + [0.0] + [1.0] * 4
+    tail = [value / 4] * 5
+
+    assert ffn.calc_beta_fragility([value, value, -value, 1.0] + tail, market) == 0.125
+    assert ffn.calc_beta_fragility([value, -value, value, 1.0] + tail, market) == 0.125
+
+
+def test_beta_fragility_preserves_small_interpolation_weight():
+    mid = np.nextafter(1.0, 0.0)
+    assert ffn.calc_beta_fragility([1.7e308, 0.0, 0.0], [-1.0, mid, 1.0]) == pytest.approx(1.7e308 * ((1 - mid) / 2))
+
+
+def test_beta_fragility_preserves_subnormal_asset_returns():
+    step = np.nextafter(0.0, 1.0)
+    assert ffn.calc_beta_fragility([step, 0.0, step], [-1.0, 0.0, 1.0]) == step
+
+
+def test_beta_fragility_preserves_subnormal_benchmark_variation():
+    step = np.nextafter(0.0, 1.0)
+
+    assert ffn.calc_beta_fragility([-1.0, 0.0, 1.0], [-step, 0.0, step]) == 0.0
+    assert ffn.calc_beta_fragility([-1.0, 0.0, 1.0], [0.0, step, 2 * step]) == 0.0
+
+
+@pytest.mark.parametrize(
+    "returns, market",
+    [
+        ([0.01, 0.02], [0.01, 0.02]),
+        ([0.01, 0.02, 0.03], [0.01, 0.01, 0.01]),
+        ([0.01, 0.02, 0.03], [0.3, 0.1 + 0.2, 0.3]),
+        ([np.inf, 0.02, 0.03], [0.01, 0.02, 0.03]),
+        ([0.01, 0.02, 0.03], [0.01, 0.02, -np.inf]),
+    ],
+    ids=["two-periods", "flat-benchmark", "rounding-benchmark", "infinite-return", "infinite-benchmark"],
+)
+def test_beta_fragility_is_undefined(returns, market):
+    assert np.isnan(ffn.calc_beta_fragility(returns, market))
+
+
 def test_capture_compares_compound_returns(use_pandas):
     # The benchmark rises in the first and third periods and falls in the second and fourth.
     returns = pd.Series([0.02, -0.01, 0.03, 0.02, 0.5])
@@ -138,7 +234,7 @@ def test_capture_compares_compound_returns(use_pandas):
 
 @pytest.mark.parametrize("name", FUNCTIONS)
 def test_benchmark_against_itself(use_pandas, name):
-    expected = 0.0 if name in ["calc_alpha", "calc_batting_average"] else 1.0
+    expected = 0.0 if name in ["calc_alpha", "calc_batting_average", "calc_beta_fragility"] else 1.0
 
     assert _call(name, use_pandas, BENCHMARK) == pytest.approx(expected)
 
@@ -274,6 +370,7 @@ def test_values_match_empyrical_reloaded():
     assert returns.calc_up_beta(market) == pytest.approx(4.901212516547036)
     assert returns.calc_down_beta(market) == pytest.approx(2.510269318273473)
     assert returns.calc_batting_average(market) == pytest.approx(2 / 3)
+    assert returns.calc_beta_fragility(market) == pytest.approx(-0.012473938373791446)
     assert returns.calc_alpha(market, nperiods=12) == pytest.approx(0.1575082875145799)
     assert returns.calc_alpha(market, rf=0.03, nperiods=12) == pytest.approx(0.15602695184854087)
     assert returns.calc_up_capture(market, nperiods=12) == pytest.approx(1.727647276052826)
