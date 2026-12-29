@@ -2487,7 +2487,6 @@ def _erc_weights_slsqp(x0, cov, b, maximum_iterations, tolerance):
         start = x0[active] if x0 is not None else None
         weights[active] = (1.0 - weights.sum()) * _erc_weights_slsqp(start, cov[np.ix_(active, active)], b[active], maximum_iterations, tolerance)
         return weights
-
     vol = np.sqrt(variances)
     corr = cov / np.outer(vol, vol)
     positive = b > 0
@@ -2533,7 +2532,7 @@ def _erc_weights_ccd(x0, cov, b, maximum_iterations, tolerance):
     a DataFrame of returns.
 
     Args:
-        * x0 (np.array): Starting asset weights.
+        * x0 (np.array or None): Starting asset weights, or None for inverse volatility.
         * cov (np.array): covariance matrix.
         * b (np.array): Risk target weights.
         * maximum_iterations (int): Maximum iterations in iterative solutions.
@@ -2549,9 +2548,12 @@ def _erc_weights_ccd(x0, cov, b, maximum_iterations, tolerance):
         Available at SSRN: https://ssrn.com/abstract=2325255
 
     """
+    var = np.diagonal(cov)
+    if x0 is None:
+        inv_vol = 1.0 / np.sqrt(var)
+        x0 = inv_vol / inv_vol.sum()
     n = len(x0)
     x = x0.copy()
-    var = np.diagonal(cov)
     ctr = cov.dot(x)
     sigma_x = np.sqrt(x.T.dot(ctr))
 
@@ -2605,7 +2607,7 @@ def calc_erc_weights(
         * risk_parity_method (str): Risk parity estimation method:
           ``ccd`` (cyclical coordinate descent, default) or ``slsqp``
           (scipy's implementation of sequential least squares programming).
-          With SLSQP, zero-variance assets must have zero risk budgets. Their
+          Assets with zero estimated variance must have zero risk budgets. Their
           allocation defaults to zero or follows a feasible starting allocation.
         * maximum_iterations (int): Maximum iterations in iterative solutions.
         * tolerance (float): Tolerance level in iterative solutions.
@@ -2640,7 +2642,8 @@ def calc_erc_weights(
         risk_weights = risk_weights.astype(dtype, copy=False)
     except (TypeError, ValueError) as error:
         raise ValueError("risk_weights must contain real numeric values") from error
-    if np.any(risk_mask) or not np.isfinite(risk_weights).all() or (risk_weights < 0).any() or not (risk_weights > 0).any():
+    positive_budget = risk_weights > 0
+    if np.any(risk_mask) or not np.isfinite(risk_weights).all() or (risk_weights < 0).any() or not positive_budget.any():
         raise ValueError("risk_weights must be finite and nonnegative with a positive total")
     risk_weights = risk_weights / np.max(risk_weights)
     risk_weights = risk_weights / np.sum(risk_weights)
@@ -2653,22 +2656,32 @@ def calc_erc_weights(
     else:
         raise NotImplementedError("covar_method not implemented")
 
-    # initial weights (default to inverse vol)
-    if initial_weights is None and risk_parity_method == "ccd":
-        inv_vol = 1.0 / np.sqrt(np.diagonal(covar))
-        initial_weights = inv_vol / inv_vol.sum()
-    elif initial_weights is not None:
+    if initial_weights is not None:
         initial_weights = np.asarray(initial_weights)
         initial_weights = initial_weights.astype(np.result_type(initial_weights.dtype, np.float64), copy=False)
 
-    # calc risk parity weights matrix
     if risk_parity_method == "ccd":
-        # cyclical coordinate descent implementation
-        erc_weights = _erc_weights_ccd(initial_weights, covar, risk_weights, maximum_iterations, tolerance)
+        active = np.diag(covar) != 0
+        if active.all():
+            erc_weights = _erc_weights_ccd(initial_weights, covar, risk_weights, maximum_iterations, tolerance)
+        else:
+            # Check the original targets: normalization can round a positive target to zero.
+            if positive_budget[~active].any() or (covar[~active] != 0).any():
+                raise ValueError("A zero-variance asset cannot carry a positive risk budget or nonzero covariance")
+            # Solve on risky assets and retain any feasible starting allocation to cash.
+            erc_weights = np.zeros(n)
+            start = None
+            if initial_weights is not None:
+                erc_weights[~active] = np.maximum(initial_weights[~active], 0.0)
+                cash_weight = erc_weights.sum()
+                if not (0 <= cash_weight < 1):
+                    erc_weights.fill(0.0)
+                if np.any(initial_weights[active]):
+                    start = initial_weights[active]
+            risky = _erc_weights_ccd(start, covar[np.ix_(active, active)], risk_weights[active], maximum_iterations, tolerance)
+            erc_weights[active] = (1.0 - erc_weights.sum()) * risky
     elif risk_parity_method == "slsqp":
-        # scipys slsqp optimizer
         erc_weights = _erc_weights_slsqp(initial_weights, covar, risk_weights, maximum_iterations, tolerance)
-
     else:
         raise NotImplementedError("risk_parity_method not implemented")
 

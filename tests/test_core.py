@@ -2075,14 +2075,48 @@ def test_calc_erc_weights_slsqp_zero_portfolio_risk():
         returns.calc_erc_weights(covar_method="standard", risk_parity_method="slsqp")
 
 
-@mark.parametrize("start, cash", [(None, 0.0), ([0.8, 0.2], 0.2)])
-def test_calc_erc_weights_slsqp_zero_variance_with_zero_budget(start, cash):
+@mark.parametrize("method", ["ccd", "slsqp"])
+@mark.parametrize("start, cash", [(None, 0.0), ([0.8, 0.2], 0.2), ([0.0, 1.0], 0.0)])
+def test_calc_erc_weights_zero_variance_with_zero_budget(method, start, cash):
     returns = pd.DataFrame({"asset": [1.0, -1.0], "cash": [0.0, 0.0]})
-    weights = returns.calc_erc_weights(initial_weights=start, risk_weights=[1, 0], covar_method="standard", risk_parity_method="slsqp")
+    weights = returns.calc_erc_weights(initial_weights=start, risk_weights=[1, 0], covar_method="standard", risk_parity_method=method)
     pd.testing.assert_series_equal(weights, pd.Series([1 - cash, cash], index=returns.columns, name="erc"))
 
-    with raises(RuntimeError, match="zero-variance asset"):
-        returns.calc_erc_weights(covar_method="standard", risk_parity_method="slsqp")
+
+@mark.parametrize("method, error", [("ccd", ValueError), ("slsqp", RuntimeError)])
+def test_calc_erc_weights_zero_variance_positive_budget(method, error):
+    returns = pd.DataFrame({"asset": [1.0, -1.0], "cash": [0.0, 0.0]})
+    with raises(error, match="zero-variance asset"):
+        returns.calc_erc_weights(covar_method="standard", risk_parity_method=method)
+
+
+def test_calc_erc_weights_ccd_rejects_positive_cash_budget_that_underflows():
+    returns = pd.DataFrame({"asset": [1.0, -1.0], "cash": [0.0, 0.0]})
+    with raises(ValueError, match="zero-variance asset"):
+        returns.calc_erc_weights(risk_weights=[1e300, 1e-100], covar_method="standard")
+
+
+def test_calc_erc_weights_slsqp_preserves_zero_risky_start_when_cash_is_discarded():
+    returns = pd.DataFrame({"A": [0.0, -2.0, 1.0, 0.0, 0.0], "B": [-2.0, -3.0, -1.0, 3.0, -1.0], "cash": [0.0] * 5})
+    weights = returns.calc_erc_weights(
+        initial_weights=[0, 0, 1], risk_weights=[4, 2, 0], covar_method="standard", risk_parity_method="slsqp", maximum_iterations=8
+    )
+    np.testing.assert_allclose(weights, [0.77343536, 0.22656464, 0.0], atol=1e-7)
+
+
+def test_calc_erc_weights_ccd_discards_missing_cash_start():
+    returns = pd.DataFrame({"asset": [1.0, -1.0], "cash": [0.0, 0.0]})
+    weights = returns.calc_erc_weights(initial_weights=[0.8, np.nan], risk_weights=[1, 0], covar_method="standard")
+    np.testing.assert_array_equal(weights, [1.0, 0.0])
+
+
+def test_calc_erc_weights_ccd_cash_preserves_risk_shares():
+    returns = pd.DataFrame({"A": [0.01, -0.01, 0, 0], "cash": [0.0] * 4, "B": [0, 0, 0.02, -0.02]})
+    weights = returns.calc_erc_weights(initial_weights=[0.4, 0.3, 0.3], risk_weights=[1, 0, 4], covar_method="standard")
+    contributions = weights * (returns.cov() @ weights)
+    pd.testing.assert_index_equal(weights.index, returns.columns)
+    np.testing.assert_allclose(weights, [0.35, 0.3, 0.35], atol=1e-4)
+    np.testing.assert_allclose(contributions / contributions.sum(), [0.2, 0.0, 0.8], atol=1e-4)
 
 
 def test_calc_erc_weights_slsqp_checks_successful_result(monkeypatch):
