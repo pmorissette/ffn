@@ -567,6 +567,22 @@ def test_performance_stats_same_holding_as_riskfree_has_no_daily_excess(calendar
     pd.testing.assert_series_equal(risk_free, original_rf)
 
 
+def test_daily_riskfree_preserves_half_precision_returns():
+    dates = pd.bdate_range("2025-01-06", periods=5)
+    risk_free = pd.Series([100, 100.0625, 100.125, 100.1875, 100.25], index=dates, dtype="float16")
+    prices = pd.Series([100, 100, 100.125, 100.25, 100.3125], index=dates, dtype="float16")
+
+    # Rounding each risk-free price ratio before subtracting one reverses the sign of both ratios.
+    stats = ffn.PerformanceStats(prices, rf=risk_free)
+    returns, rf = prices.to_returns(), risk_free.to_returns()
+    assert stats.daily_sharpe == pytest.approx(returns.calc_sharpe(rf=rf))
+    assert stats.daily_sortino == pytest.approx(returns.calc_sortino_ratio(rf=rf))
+
+    same = ffn.PerformanceStats(risk_free, rf=risk_free)
+    assert np.isnan(same.daily_sharpe)
+    assert np.isnan(same.daily_sortino)
+
+
 @pytest.mark.parametrize("timezone", [None, "Asia/Kolkata"])
 def test_daily_riskfree_stops_at_last_observed_asset_price(timezone):
     dates = pd.date_range("2025-01-06 15:30", periods=5, tz=timezone)

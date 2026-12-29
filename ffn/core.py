@@ -200,7 +200,7 @@ def _riskfree_interval_returns(rf_prices, dates, end):
     # Daily labels are midnight, so use the raw asset timestamp to bound the final bin.
     rf_prices = rf_prices[rf_prices.index <= end]
     endpoint_prices = rf_prices.resample("D").last().reindex(dates)
-    return endpoint_prices / endpoint_prices.shift(1) - 1
+    return endpoint_prices.to_returns()
 
 
 class PerformanceStats:
