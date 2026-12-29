@@ -1702,13 +1702,26 @@ def _lookback_prices(prices, months):
     is Mar 30, and the last month-end price on or before that is Feb 28.
     Calendar month-ends follow the same rule; intervening weekend dates retain
     their day-number anchor.
+
+    With one price a month, a weekend or holiday can put the price of the starting
+    month just after that anchor: Apr 1 less three months is Jan 1, but January's
+    first business day is Jan 2. That price is used, not the one a month earlier.
     """
     end = prices.index[-1]
     last_business_day = pd.offsets.BMonthEnd().rollback(end + pd.offsets.MonthEnd(0))
     if end.is_month_end or end.normalize() == last_business_day.normalize():
         months_elapsed = prices.index.year * 12 + prices.index.month
         return prices[months_elapsed <= end.year * 12 + end.month - months]
-    return prices[: end - pd.DateOffset(months=months)]
+    start = end - pd.DateOffset(months=months)
+    anchor = prices[:start]
+    following = prices.index[len(anchor)]
+    closer = anchor.empty or following - start < start - anchor.index[-1]
+    if (following.year, following.month) == (start.year, start.month) and closer and following.day - start.day <= 4:
+        # Four days cover a long weekend. A later price would shorten the period instead.
+        dates = prices.index[max(len(anchor) - 1, 0) :]
+        if (dates.year * 12 + dates.month).is_unique:
+            return prices.iloc[: len(anchor) + 1]
+    return anchor
 
 
 def _lookback_cagr(prices, years, typical_period):
