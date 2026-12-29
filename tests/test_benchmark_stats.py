@@ -122,11 +122,11 @@ def test_batting_average_of_infinite_returns_is_undefined(returns, market):
 
 def test_beta_fragility_compares_the_extremes_with_the_middle(use_pandas):
     market = pd.Series([0.01, -0.04, 0.0, 0.04, -0.01])
-    # Middle return 0.01. The line between the extremes is at (-0.06 + 0.02) / 2 there.
+    # The median benchmark return is 0.0, halfway between the two extremes.
     returns = pd.Series([0.5, -0.06, 0.01, 0.02, 0.5])
 
     assert _call("calc_beta_fragility", use_pandas, returns, market) == pytest.approx(-0.03)
-    # A middle three quarters of the way up weights the upper extreme by 3/4.
+    # A median benchmark return of 0.02 weights the upper extreme by 3/4.
     market = pd.Series([0.03, -0.04, 0.02, 0.04, -0.01])
     assert _call("calc_beta_fragility", use_pandas, returns, market) == pytest.approx(0.25 * -0.06 + 0.75 * 0.02 - 0.01)
 
@@ -154,6 +154,21 @@ def test_beta_fragility_with_extreme_returns():
     assert market.div(2).calc_beta_fragility(market) == 0
     assert (market * 1e-320).calc_beta_fragility(market * 1e-320) == 0
     assert pd.Series([-0.03, 0.0, 0.01]).calc_beta_fragility(market) == pytest.approx(-0.01)
+
+
+def test_beta_fragility_averages_large_tied_returns_without_overflow():
+    market = [-1.0, -1.0, 0.0, 1.0]
+    returns = [1.6e308, 1.6e308, 1.3e308, 1.2e308]
+
+    with np.errstate(over="raise"):
+        assert ffn.calc_beta_fragility(returns, market) == pytest.approx(1e307)
+
+
+def test_beta_fragility_preserves_subnormal_benchmark_variation():
+    step = np.nextafter(0.0, 1.0)
+
+    assert ffn.calc_beta_fragility([-1.0, 0.0, 1.0], [-step, 0.0, step]) == 0.0
+    assert ffn.calc_beta_fragility([-1.0, 0.0, 1.0], [0.0, step, 2 * step]) == 0.0
 
 
 @pytest.mark.parametrize(

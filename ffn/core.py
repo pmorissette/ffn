@@ -4582,10 +4582,10 @@ def calc_beta_fragility(returns, benchmark_returns):
     with short options. Above zero they help, and a series that moves in
     proportion to the benchmark gives zero.
 
-    This is empyrical's ``beta_fragility_heuristic``, after the
+    This follows empyrical's ``beta_fragility_heuristic``, after the
     `fragility heuristic <https://ideas.repec.org/p/imf/imfwpa/2012-216.html>`_ of Taleb, Canetti et al. (2012).
-    It rests on three benchmark levels only, so a single unusual period can
-    decide it.
+    The estimate uses three benchmark levels, so a single unusual period can
+    have a large effect.
 
     Returns are paired by index label, or by position if either input is an
     array. Periods missing on either side are ignored. With an even number of
@@ -4602,19 +4602,30 @@ def calc_beta_fragility(returns, benchmark_returns):
             for a DataFrame or 2-d ndarray (even with a single column)
     """
     returns, benchmark_returns = _as_benchmark_pair(returns, benchmark_returns)
+    float_info = np.finfo(float)
 
     def beta_fragility(values, market):
         if len(values) < 3 or not (np.isfinite(values).all() and np.isfinite(market).all()):
             return np.nan
         middle = len(market) // 2
         low, mid, high = np.partition(market, [0, middle, len(market) - 1])[[0, middle, -1]]
-        # Halves keep the range of extreme returns finite.
-        spread = high / 2 - low / 2
+        # Power-of-two scaling keeps extreme differences finite and preserves subnormal variation.
+        _, exponent = np.frexp(max(abs(low), abs(high)))
+        scaled_low, scaled_mid, scaled_high = np.ldexp([low, mid, high], -exponent)
+        spread = scaled_high - scaled_low
         # As in _regress_on_benchmark, treat a spread within rounding as no variation.
-        if spread <= 2 * np.finfo(float).eps * max(abs(low), abs(high)):
+        if spread <= 4 * float_info.eps * max(abs(scaled_low), abs(scaled_high)):
             return np.nan
-        at_low, at_mid, at_high = (np.mean(values[market == level]) for level in (low, mid, high))
-        weight = (mid / 2 - low / 2) / spread
+
+        def mean_at(level):
+            tied = values[market == level]
+            scale = np.abs(tied).max()
+            if scale >= float_info.max / len(tied):
+                return np.mean(tied / scale) * scale
+            return np.mean(tied)
+
+        at_low, at_mid, at_high = (mean_at(level) for level in (low, mid, high))
+        weight = (scaled_mid - scaled_low) / spread
         return float((1 - weight) * at_low + weight * at_high - at_mid)
 
     return _reduce_with_benchmark(returns, benchmark_returns, beta_fragility)
