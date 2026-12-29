@@ -4999,7 +4999,8 @@ def calc_prob_backtest_overfitting(trial_returns, n_blocks=16, metric=None, full
                 # Subclasses and extension storage retain native alignment and option behavior.
                 std = std.where((std > 0) & (sample.max() > sample.min()))
             return (sample.mean() / std).to_numpy()
-        return np.array([metric(series) for _, series in sample.items()], dtype=float)
+        # A nullable pandas reduction can return pd.NA, which cannot be cast to float.
+        return np.array([np.nan if (score := metric(series)) is pd.NA else score for _, series in sample.items()], dtype=float)
 
     indices = range(n_blocks)
     logits = []
