@@ -510,6 +510,14 @@ class PerformanceStats:
         mr = self.monthly_returns
 
         if len(mr) < 2:
+            # There is no month-to-month return yet, but the daily prices
+            # already give the partial month's return and YTD.
+            if len(mr) == 1:
+                first = mr.index[0]
+                row = dict.fromkeys(range(1, 13), 0)
+                row[first.month] = self.mtd
+                row[13] = self.ytd
+                self.return_table[first.year] = row
             return
 
         # Use the same annual endpoints for the return table and yearly statistics.
