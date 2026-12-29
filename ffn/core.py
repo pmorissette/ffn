@@ -5273,7 +5273,8 @@ def resample_returns(returns, func, seed=0, num_trials=100):
         sample.index = sample_index
         stats.loc[i] = func(sample)
 
-    return stats
+    # DataFrame results are collected in object columns; restore their numeric dtypes.
+    return stats.infer_objects()
 
 
 def extend_pandas():
