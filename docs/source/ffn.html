@@ -581,6 +581,46 @@ infinite return, or a benchmark that does not vary give NaN.</p>
 </dd></dl>
 
 <dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_beta_fragility">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_beta_fragility</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">benchmark_returns</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_beta_fragility"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_beta_fragility" title="Link to this definition">¶</a></dt>
+<dd><p>Calculates how a return series does at the benchmark’s extremes compared with its middle.</p>
+<p>The periods with the lowest, median and highest benchmark return are taken.
+The result is the return on the straight line between the two extremes, read
+at the median benchmark return, less the return actually made there. Below
+zero, large benchmark moves cost more than the middle period suggests, as
+with short options. Above zero they help, and a series that moves in
+proportion to the benchmark gives zero.</p>
+<p>This follows empyrical’s <code class="docutils literal notranslate"><span class="pre">beta_fragility_heuristic</span></code>, after the
+<a class="reference external" href="https://ideas.repec.org/p/imf/imfwpa/2012-216.html">fragility heuristic</a> of Taleb, Canetti et al. (2012).
+The estimate uses three benchmark levels, so a single unusual period can
+have a large effect.</p>
+<p>Returns are paired by index label, or by position if either input is an
+array. Periods missing on either side are ignored. With an even number of
+periods the upper of the two middle ones is the median. Periods that share
+one of the three benchmark returns are averaged. Fewer than three pairs, an
+infinite return, or a benchmark whose spread is within floating-point
+rounding of zero give NaN.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>returns</strong> (<em>*</em>) – Returns</p></li>
+<li><p><strong>benchmark_returns</strong> (<em>*</em>) – Benchmark returns</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><dl class="simple">
+<dt>float for a Series or 1-d ndarray, or a Series indexed by column</dt><dd><p>for a DataFrame or 2-d ndarray (even with a single column)</p>
+</dd>
+</dl>
+</li>
+</ul>
+</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
 <dt class="sig sig-object py" id="ffn.core.calc_cagr">
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_cagr</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">prices</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_cagr"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_cagr" title="Link to this definition">¶</a></dt>
 <dd><p>Calculates the <a class="reference external" href="https://www.investopedia.com/terms/c/cagr.asp">CAGR (compound annual growth rate)</a> for given prices.</p>

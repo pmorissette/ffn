@@ -443,6 +443,7 @@ window.runMermaid = runMermaid;</script>
             
   <h1>Source code for ffn.core</h1><div class="highlight"><pre>
 <span></span><span class="kn">import</span><span class="w"> </span><span class="nn">copy</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">fractions</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">itertools</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">random</span>
@@ -5287,6 +5288,69 @@ window.runMermaid = runMermaid;</script>
 
 
 
+<div class="viewcode-block" id="calc_beta_fragility">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_beta_fragility">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_beta_fragility</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Calculates how a return series does at the benchmark's extremes compared with its middle.</span>
+
+<span class="sd">    The periods with the lowest, median and highest benchmark return are taken.</span>
+<span class="sd">    The result is the return on the straight line between the two extremes, read</span>
+<span class="sd">    at the median benchmark return, less the return actually made there. Below</span>
+<span class="sd">    zero, large benchmark moves cost more than the middle period suggests, as</span>
+<span class="sd">    with short options. Above zero they help, and a series that moves in</span>
+<span class="sd">    proportion to the benchmark gives zero.</span>
+
+<span class="sd">    This follows empyrical's ``beta_fragility_heuristic``, after the</span>
+<span class="sd">    `fragility heuristic &lt;https://ideas.repec.org/p/imf/imfwpa/2012-216.html&gt;`_ of Taleb, Canetti et al. (2012).</span>
+<span class="sd">    The estimate uses three benchmark levels, so a single unusual period can</span>
+<span class="sd">    have a large effect.</span>
+
+<span class="sd">    Returns are paired by index label, or by position if either input is an</span>
+<span class="sd">    array. Periods missing on either side are ignored. With an even number of</span>
+<span class="sd">    periods the upper of the two middle ones is the median. Periods that share</span>
+<span class="sd">    one of the three benchmark returns are averaged. Fewer than three pairs, an</span>
+<span class="sd">    infinite return, or a benchmark whose spread is within floating-point</span>
+<span class="sd">    rounding of zero give NaN.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * returns (Series, DataFrame, ndarray): Returns</span>
+<span class="sd">        * benchmark_returns (Series, 1-d ndarray): Benchmark returns</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * float for a Series or 1-d ndarray, or a Series indexed by column</span>
+<span class="sd">            for a DataFrame or 2-d ndarray (even with a single column)</span>
+<span class="sd">    """</span>
+    <span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span> <span class="o">=</span> <span class="n">_as_benchmark_pair</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">)</span>
+    <span class="n">float_info</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">beta_fragility</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">market</span><span class="p">):</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">3</span> <span class="ow">or</span> <span class="ow">not</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">values</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">market</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()):</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+        <span class="n">middle</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">market</span><span class="p">)</span> <span class="o">//</span> <span class="mi">2</span>
+        <span class="n">low</span><span class="p">,</span> <span class="n">mid</span><span class="p">,</span> <span class="n">high</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">partition</span><span class="p">(</span><span class="n">market</span><span class="p">,</span> <span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="n">middle</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">market</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">])[[</span><span class="mi">0</span><span class="p">,</span> <span class="n">middle</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">]]</span>
+        <span class="c1"># Interpolate in exact ratios so neither an extreme spread nor a tiny weight is lost.</span>
+        <span class="n">left</span><span class="p">,</span> <span class="n">median</span><span class="p">,</span> <span class="n">right</span> <span class="o">=</span> <span class="nb">map</span><span class="p">(</span><span class="n">fractions</span><span class="o">.</span><span class="n">Fraction</span><span class="p">,</span> <span class="p">(</span><span class="n">low</span><span class="p">,</span> <span class="n">mid</span><span class="p">,</span> <span class="n">high</span><span class="p">))</span>
+        <span class="n">spread</span> <span class="o">=</span> <span class="n">right</span> <span class="o">-</span> <span class="n">left</span>
+        <span class="c1"># As in _regress_on_benchmark, treat a spread within rounding as no variation.</span>
+        <span class="k">if</span> <span class="n">spread</span> <span class="o">&lt;=</span> <span class="mi">4</span> <span class="o">*</span> <span class="n">float_info</span><span class="o">.</span><span class="n">eps</span> <span class="o">*</span> <span class="nb">max</span><span class="p">(</span><span class="nb">abs</span><span class="p">(</span><span class="n">low</span><span class="p">),</span> <span class="nb">abs</span><span class="p">(</span><span class="n">high</span><span class="p">)):</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+
+        <span class="k">def</span><span class="w"> </span><span class="nf">mean_at</span><span class="p">(</span><span class="n">level</span><span class="p">):</span>
+            <span class="n">tied</span> <span class="o">=</span> <span class="n">values</span><span class="p">[</span><span class="n">market</span> <span class="o">==</span> <span class="n">level</span><span class="p">]</span>
+            <span class="k">return</span> <span class="nb">sum</span><span class="p">(</span><span class="nb">map</span><span class="p">(</span><span class="n">fractions</span><span class="o">.</span><span class="n">Fraction</span><span class="p">,</span> <span class="n">tied</span><span class="p">))</span> <span class="o">/</span> <span class="nb">len</span><span class="p">(</span><span class="n">tied</span><span class="p">)</span>
+
+        <span class="n">at_low</span><span class="p">,</span> <span class="n">at_mid</span><span class="p">,</span> <span class="n">at_high</span> <span class="o">=</span> <span class="p">(</span><span class="n">mean_at</span><span class="p">(</span><span class="n">level</span><span class="p">)</span> <span class="k">for</span> <span class="n">level</span> <span class="ow">in</span> <span class="p">(</span><span class="n">low</span><span class="p">,</span> <span class="n">mid</span><span class="p">,</span> <span class="n">high</span><span class="p">))</span>
+        <span class="n">result</span> <span class="o">=</span> <span class="p">((</span><span class="n">right</span> <span class="o">-</span> <span class="n">median</span><span class="p">)</span> <span class="o">*</span> <span class="n">at_low</span> <span class="o">+</span> <span class="p">(</span><span class="n">median</span> <span class="o">-</span> <span class="n">left</span><span class="p">)</span> <span class="o">*</span> <span class="n">at_high</span><span class="p">)</span> <span class="o">/</span> <span class="n">spread</span> <span class="o">-</span> <span class="n">at_mid</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="k">return</span> <span class="nb">float</span><span class="p">(</span><span class="n">result</span><span class="p">)</span>
+        <span class="k">except</span> <span class="ne">OverflowError</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span> <span class="k">if</span> <span class="n">result</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="k">else</span> <span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">inf</span>
+
+    <span class="k">return</span> <span class="n">_reduce_with_benchmark</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">beta_fragility</span><span class="p">)</span></div>
+
+
+
 <div class="viewcode-block" id="calc_expected_max_sharpe">
 <a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_expected_max_sharpe">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">calc_expected_max_sharpe</span><span class="p">(</span><span class="n">n_trials</span><span class="p">,</span> <span class="n">sr_std</span><span class="p">):</span>
@@ -5786,6 +5850,7 @@ window.runMermaid = runMermaid;</script>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_up_capture</span> <span class="o">=</span> <span class="n">calc_up_capture</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_down_capture</span> <span class="o">=</span> <span class="n">calc_down_capture</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_batting_average</span> <span class="o">=</span> <span class="n">calc_batting_average</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_beta_fragility</span> <span class="o">=</span> <span class="n">calc_beta_fragility</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_risk_return</span> <span class="o">=</span> <span class="n">calc_risk_return_ratio</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_risk_return_ratio</span> <span class="o">=</span> <span class="n">calc_risk_return_ratio</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_erc_weights</span> <span class="o">=</span> <span class="n">calc_erc_weights</span>
