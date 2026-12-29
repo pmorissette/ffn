@@ -216,6 +216,9 @@ class PerformanceStats:
     statistics, and full-period measures such as ``cagr``, can still be
     calculated when sufficient observations are available.
 
+    CAGR uses the first and last observed prices and their timestamps.
+    The Calmar ratio uses daily closing prices for both annualized return and drawdown.
+
     Args:
         * prices (Series): A price series. A DatetimeIndex must be monotonic increasing.
             Unavailable outer observations are excluded from endpoint statistics when total
@@ -477,7 +480,7 @@ class PerformanceStats:
             self.best_day = r.max()
             self.worst_day = r.min()
 
-        self.cagr = calc_cagr(dp)
+        self.cagr = calc_cagr(observed_prices)
         self.incep = self.cagr
 
         self.drawdown = dp.to_drawdown_series()
@@ -487,8 +490,9 @@ class PerformanceStats:
             self.avg_drawdown = self.drawdown_details["drawdown"].mean()
             self.avg_drawdown_days = self.drawdown_details["Length"].mean()
 
+        daily_cagr = calc_cagr(dp)
         with np.errstate(invalid="ignore", divide="ignore"):
-            self.calmar = np.divide(self.cagr, np.abs(self.max_drawdown))
+            self.calmar = np.divide(daily_cagr, np.abs(self.max_drawdown))
 
         # Daily skew and kurtosis need four daily rows; shorter series still reach
         # the monthly and yearly statistics, which apply their own length gates.
