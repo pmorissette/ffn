@@ -164,6 +164,27 @@ def test_beta_fragility_averages_large_tied_returns_without_overflow():
         assert ffn.calc_beta_fragility(returns, market) == pytest.approx(1e307)
 
 
+def test_beta_fragility_averages_ties_near_the_sum_limit():
+    value = np.nextafter(np.finfo(float).max / 20, 0.0)
+    with np.errstate(over="raise"):
+        assert ffn.calc_beta_fragility([value] * 20 + [0.0] * 21, [-1.0] * 20 + [0.0] * 20 + [1.0]) == pytest.approx(value / 2)
+
+
+def test_beta_fragility_preserves_residual_in_tied_mean():
+    market = [-1.0, -1.0, -1.0, 0.0, 0.25, 0.5, 1.0]
+    assert ffn.calc_beta_fragility([1.7e308, 1.0, -1.7e308, 0.0, 0.0, 0.0, 0.0], market) == pytest.approx(1 / 6)
+
+
+def test_beta_fragility_preserves_small_interpolation_weight():
+    mid = np.nextafter(1.0, 0.0)
+    assert ffn.calc_beta_fragility([1.7e308, 0.0, 0.0], [-1.0, mid, 1.0]) == pytest.approx(1.7e308 * ((1 - mid) / 2))
+
+
+def test_beta_fragility_preserves_subnormal_asset_returns():
+    step = np.nextafter(0.0, 1.0)
+    assert ffn.calc_beta_fragility([step, 0.0, step], [-1.0, 0.0, 1.0]) == step
+
+
 def test_beta_fragility_preserves_subnormal_benchmark_variation():
     step = np.nextafter(0.0, 1.0)
 

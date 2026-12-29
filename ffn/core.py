@@ -5,7 +5,9 @@ import random
 import warnings
 from collections import defaultdict as _defaultdict
 from datetime import timedelta
+from fractions import Fraction
 from math import comb as _comb
+from math import fsum as _fsum
 from zoneinfo import ZoneInfo
 
 import matplotlib
@@ -4591,7 +4593,8 @@ def calc_beta_fragility(returns, benchmark_returns):
     array. Periods missing on either side are ignored. With an even number of
     periods the upper of the two middle ones is the median. Periods that share
     one of the three benchmark returns are averaged. Fewer than three pairs, an
-    infinite return, or a benchmark that does not vary give NaN.
+    infinite return, or a benchmark whose spread is within floating-point
+    rounding of zero give NaN.
 
     Args:
         * returns (Series, DataFrame, ndarray): Returns
@@ -4609,24 +4612,27 @@ def calc_beta_fragility(returns, benchmark_returns):
             return np.nan
         middle = len(market) // 2
         low, mid, high = np.partition(market, [0, middle, len(market) - 1])[[0, middle, -1]]
-        # Power-of-two scaling keeps extreme differences finite and preserves subnormal variation.
-        _, exponent = np.frexp(max(abs(low), abs(high)))
-        scaled_low, scaled_mid, scaled_high = np.ldexp([low, mid, high], -exponent)
-        spread = scaled_high - scaled_low
+        # Interpolate in exact ratios so neither an extreme spread nor a tiny weight is lost.
+        left, median, right = map(Fraction, (low, mid, high))
+        spread = right - left
         # As in _regress_on_benchmark, treat a spread within rounding as no variation.
-        if spread <= 4 * float_info.eps * max(abs(scaled_low), abs(scaled_high)):
+        if spread <= 4 * float_info.eps * max(abs(low), abs(high)):
             return np.nan
 
         def mean_at(level):
             tied = values[market == level]
-            scale = np.abs(tied).max()
-            if scale >= float_info.max / len(tied):
-                return np.mean(tied / scale) * scale
-            return np.mean(tied)
+            try:
+                total = Fraction(_fsum(tied))
+            except OverflowError:
+                total = sum(map(Fraction, tied))
+            return total / len(tied)
 
         at_low, at_mid, at_high = (mean_at(level) for level in (low, mid, high))
-        weight = (scaled_mid - scaled_low) / spread
-        return float((1 - weight) * at_low + weight * at_high - at_mid)
+        result = ((right - median) * at_low + (median - left) * at_high) / spread - at_mid
+        try:
+            return float(result)
+        except OverflowError:
+            return np.inf if result > 0 else -np.inf
 
     return _reduce_with_benchmark(returns, benchmark_returns, beta_fragility)
 
