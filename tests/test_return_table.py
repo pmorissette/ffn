@@ -134,3 +134,12 @@ def test_return_table_includes_a_single_partial_month(dtype):
         assert row["YTD"] == pytest.approx(-0.99)
         assert row.drop(["Feb", "YTD"]).eq(0).all()
         assert pd.isna(stats.monthly_mean)
+
+
+def test_first_month_return_is_unchanged_by_missing_tail():
+    dates = pd.to_datetime(["2024-02-01", "2024-02-29", "2024-03-01"])
+    prices = pd.Series([100, 100.025, np.nan], index=dates, dtype="float32")
+
+    partial = ffn.PerformanceStats(prices.iloc[:2])
+    padded = ffn.PerformanceStats(prices)
+    assert partial.return_table.at[2024, "Feb"] == padded.return_table.at[2024, "Feb"]
