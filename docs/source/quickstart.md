@@ -383,7 +383,7 @@ dbc     0.00%
 dtype: object
 ```
 
-If you prefer not to rely on expected returns, {py:func}`ffn.core.calc_inv_vol_weights`, {py:func}`ffn.core.calc_erc_weights` (equal risk contribution) and {py:func}`ffn.core.calc_hrp_weights` (hierarchical risk parity) use only the risk of the assets and are called the same way.
+For allocations without expected returns, use `returns.calc_inv_vol_weights()`, `returns.calc_erc_weights()` (equal risk contribution), or `returns.calc_hrp_weights()` (hierarchical risk parity).
 
 Some other interesting functions are the clustering routines, such as a Python implementation of David Varadi's Fast Threshold Clustering Algorithm (FTCA)
 

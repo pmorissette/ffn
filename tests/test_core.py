@@ -9387,6 +9387,13 @@ def test_calc_hrp_weights_missing_returns(clustered_returns):
         clustered_returns.calc_hrp_weights()
 
 
+def test_calc_hrp_weights_rejects_inconsistent_pairwise_covariance():
+    returns = pd.DataFrame({"a": [0, 1e-12, 0, np.nan], "b": [0, 1e-12, np.nan, 0], "c": [1, 0, 0, 0]})
+
+    with raises(ValueError, match="positive semidefinite"):
+        returns.calc_hrp_weights(covar_method="standard")
+
+
 def test_calc_hrp_weights_perfect_hedges(clustered_returns):
     a, c = clustered_returns["a"], clustered_returns["c"]
 
@@ -9398,6 +9405,15 @@ def test_calc_hrp_weights_perfect_hedges(clustered_returns):
     weights = two.calc_hrp_weights(covar_method="standard")
     assert weights.sum() == approx(1.0)
     assert (weights >= 0).all()
+
+
+def test_calc_hrp_weights_preserves_very_small_cluster_variances(clustered_returns):
+    clustered_returns[["a", "b"]] *= 1e-155
+
+    weights = clustered_returns.calc_hrp_weights(covar_method="standard")
+
+    np.testing.assert_allclose(weights[["a", "b"]], [0.5, 0.5], rtol=1e-10)
+    np.testing.assert_allclose(weights[["c", "d"]], [1.25e-311, 1.25e-311], rtol=1e-10, atol=0)
 
 
 def test_calc_hrp_weights_mixed_identifiers(clustered_returns):
@@ -9415,8 +9431,9 @@ def test_calc_hrp_weights_rejects_invalid_input(clustered_returns):
         clustered_returns.set_axis(["a", "a", "b", "c"], axis=1).calc_hrp_weights()
     with raises(ValueError, match="infinite"):
         clustered_returns.replace(clustered_returns.iloc[0, 0], np.inf).calc_hrp_weights()
-    with raises(ValueError, match="real"):
-        (clustered_returns * 1j).calc_hrp_weights()
+    for dtype in (complex, object):
+        with raises(ValueError, match="real"):
+            (clustered_returns * 1j).astype(dtype).calc_hrp_weights()
     with raises(ValueError, match="positive variances"):
         clustered_returns.assign(a=clustered_returns["a"] * 1e-200).calc_hrp_weights(covar_method="standard")
     with raises(NotImplementedError, match="covar_method"):

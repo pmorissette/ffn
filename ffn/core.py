@@ -2353,19 +2353,23 @@ def _calc_ledoit_wolf_covariance(returns):
 def _calc_standard_covariance(returns):
     """Reject material indefiniteness without changing existing non-finite failures."""
     covariance = returns.cov().to_numpy()
+    _validate_covariance_psd(covariance)
+    return covariance
+
+
+def _validate_covariance_psd(covariance):
     if covariance.size == 0 or not np.isfinite(covariance).all():
-        return covariance
+        return
 
     scale = np.max(np.abs(covariance))
     if scale == 0:
-        return covariance
+        return
     # Scale only the validation copy so finite matrices cannot overflow the spectrum.
     eigenvalues = np.linalg.eigvalsh(covariance / scale)
     # Bound eigensolver roundoff relative to both matrix size and spectral scale.
     tolerance = np.finfo(eigenvalues.dtype).eps * len(eigenvalues) * np.max(np.abs(eigenvalues))
     if eigenvalues[0] < -tolerance:
         raise ValueError("standard covariance matrix must be positive semidefinite")
-    return covariance
 
 
 def calc_mean_var_weights(returns, weight_bounds=(0.0, 1.0), rf=0.0, covar_method="ledoit-wolf", options=None):
@@ -2701,7 +2705,8 @@ def _bisect_hrp_weights(covariance, order):
     def cluster_variance(items):
         # Variance of the cluster's inverse-variance portfolio.
         block = covariance[np.ix_(items, items)]
-        weights = 1.0 / np.diagonal(block)
+        diagonal = np.diagonal(block)
+        weights = diagonal.min() / diagonal
         weights = weights / weights.sum()
         # A perfectly hedged cluster can round to a tiny negative variance.
         return max(weights @ block @ weights, 0.0)
@@ -2716,9 +2721,8 @@ def _bisect_hrp_weights(covariance, order):
         left_variance, right_variance = cluster_variance(left), cluster_variance(right)
         total = left_variance + right_variance
         # Two riskless clusters give no reason to prefer either.
-        left_share = right_variance / total if total > 0 else 0.5
-        weights[left] *= left_share
-        weights[right] *= 1.0 - left_share
+        weights[left] *= right_variance / total if total > 0 else 0.5
+        weights[right] *= left_variance / total if total > 0 else 0.5
         clusters += [left, right]
     return weights
 
@@ -2738,17 +2742,20 @@ def calc_hrp_weights(returns, covar_method="ledoit-wolf", linkage_method="single
 
     Assets with no non-missing returns or only one distinct non-missing return
     are excluded from the portfolio (their weight is set to NaN), as in
-    :func:`calc_inv_vol_weights`.
+    :func:`calc_inv_vol_weights`. If only one asset remains, it receives all the
+    weight. If none remain, all weights are NaN.
 
     Args:
         * returns (DataFrame): Returns for multiple securities with unique column labels.
         * covar_method (str): Covariance matrix estimation method:
           `ledoit-wolf <http://www.ledoit.net/honey.pdf>`_ (default) or ``standard``,
-          the sample covariance used in the paper. ``ledoit-wolf`` needs returns
-          without missing values.
-        * linkage_method (str): How the distance between two clusters is measured, any
-          method of ``scipy.cluster.hierarchy.linkage`` [default ``single``, as in the
-          paper].
+          the sample covariance used in the paper. With two or more eligible
+          assets, ``ledoit-wolf`` requires complete returns for those assets.
+          ``standard`` uses pairwise complete observations and rejects an
+          indefinite covariance matrix.
+        * linkage_method (str): A ``scipy.cluster.hierarchy.linkage`` method applied to
+          the Euclidean distances between the assets' correlation-distance profiles
+          [default ``single``, as in the reference implementation].
 
     Returns:
         Series {col_name: weight}
@@ -2769,12 +2776,15 @@ def calc_hrp_weights(returns, covar_method="ledoit-wolf", linkage_method="single
     if not returns.columns.is_unique:
         raise ValueError("returns columns must be unique")
 
-    if any(np.iscomplexobj(returns.iloc[:, i]) for i in range(len(returns.columns))):
-        raise ValueError("returns must be real")
-
     result = pd.Series(np.nan, index=returns.columns, name="hrp", dtype=float)
     # Positional labels keep the estimators independent of the asset identifiers.
-    sample = pd.DataFrame({i: pd.to_numeric(returns.iloc[:, i]).to_numpy(dtype=float, na_value=np.nan) for i in range(len(result))})
+    sample_columns = {}
+    for i in range(len(result)):
+        column = pd.to_numeric(returns.iloc[:, i])
+        if np.iscomplexobj(column):
+            raise ValueError("returns must be real")
+        sample_columns[i] = column.to_numpy(dtype=float, na_value=np.nan)
+    sample = pd.DataFrame(sample_columns)
     if np.isinf(sample.to_numpy()).any():
         raise ValueError("returns must not be infinite")
 
@@ -2784,15 +2794,23 @@ def calc_hrp_weights(returns, covar_method="ledoit-wolf", linkage_method="single
         return result
 
     # The weights do not depend on the unit of the returns, but tiny or huge variances would underflow or overflow.
-    sample = sample[active] / sample[active].abs().to_numpy()[sample[active].notna().to_numpy()].max()
-    covariance = _calc_ledoit_wolf_covariance(sample) if covar_method == "ledoit-wolf" else _calc_standard_covariance(sample)
+    sample = sample[active]
+    sample = sample / np.nanmax(np.abs(sample.to_numpy()))
+    covariance = _calc_ledoit_wolf_covariance(sample) if covar_method == "ledoit-wolf" else sample.cov().to_numpy()
     variance = np.diagonal(covariance)
     if not np.isfinite(covariance).all() or (variance <= 0).any():
         raise ValueError("covariance matrix must be finite with positive variances")
 
     volatility = np.sqrt(variance)
-    correlation = np.clip(covariance / volatility / volatility[:, None], -1.0, 1.0)
+    with np.errstate(over="ignore"):
+        correlation = covariance / volatility / volatility[:, None]
+    if not np.isfinite(correlation).all():
+        raise ValueError("correlation matrix must be finite")
     np.fill_diagonal(correlation, 1.0)
+    if covar_method == "standard":
+        # Validate in correlation units so a high-variance asset cannot mask an invalid block.
+        _validate_covariance_psd(correlation)
+    correlation = np.clip(correlation, -1.0, 1.0)
     # Compare assets by their distances to every asset, not only to each other.
     distance = scipy.spatial.distance.pdist(np.sqrt((1.0 - correlation) / 2.0))
     order = scipy.cluster.hierarchy.leaves_list(scipy.cluster.hierarchy.linkage(distance, method=linkage_method))
