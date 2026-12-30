@@ -643,8 +643,12 @@ window.runMermaid = runMermaid;</script>
 <a class="viewcode-back" href="../../docs/source/ffn.html#ffn.data.web">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">web</span><span class="p">(</span><span class="n">ticker</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">field</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">start</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">end</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">mrefresh</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">source</span><span class="o">=</span><span class="s2">"yahoo"</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""</span>
-<span class="sd">    Data provider wrapper around pandas.io.data provider. Provides</span>
-<span class="sd">    memoization.</span>
+<span class="sd">    Deprecated wrapper for :func:`ffn.data.yf`. Only ``source="yahoo"`` is</span>
+<span class="sd">    supported. Other sources raise ValueError.</span>
+
+<span class="sd">    Use :func:`ffn.data.yf` to keep the cached Yahoo results and original</span>
+<span class="sd">    return shape, or ``ffn.get(ticker, provider="yahoo")`` for a DataFrame</span>
+<span class="sd">    with one column per requested ticker or field.</span>
 <span class="sd">    """</span>
     <span class="k">if</span> <span class="n">source</span> <span class="o">==</span> <span class="s2">"yahoo"</span><span class="p">:</span>
         <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span><span class="s2">"web function is deprecated, as , use yf() instead"</span><span class="p">)</span>
