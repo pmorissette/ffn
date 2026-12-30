@@ -137,6 +137,22 @@ def _scalar_rate(rf):
     return rf
 
 
+def _needs_scalar_rf_deannualization(rf):
+    """Return True when ``rf`` is a non-zero scalar annual rate that needs ``nperiods``."""
+    annual_rate = _scalar_rate(rf)
+    return isinstance(annual_rate, _FLOATING_SCALAR_TYPES) and annual_rate != 0
+
+
+def _validate_period_count(value, name):
+    """Require a positive, finite real scalar period count (excluding booleans)."""
+    if isinstance(value, np.ndarray):
+        if value.ndim != 0 or (np.ma.isMaskedArray(value) and np.ma.is_masked(value)) or value.dtype.kind not in "iufO":
+            raise ValueError(f"{name} must be positive and finite")
+        value = value.data[()] if np.ma.isMaskedArray(value) else value[()]
+    if not _is_valid_object_period(value, allow_missing=False, allow_timedelta=False):
+        raise ValueError(f"{name} must be positive and finite")
+
+
 def _validate_prices_index(prices):
     """Require datetime price indexes to be monotonic increasing."""
     if isinstance(prices, (pd.Series, pd.DataFrame)) and isinstance(prices.index, pd.DatetimeIndex) and not prices.index.is_monotonic_increasing:
@@ -244,7 +260,8 @@ class PerformanceStats:
             or enable daily statistics for weekly or monthly input.
 
     Raises:
-        * ValueError: If the price series contains no usable value.
+        * ValueError: If the price series contains no usable value or
+            ``annualization_factor`` is not positive and finite.
 
     Attributes:
         * name: Name, derived from price series name
@@ -259,6 +276,8 @@ class PerformanceStats:
 
     def __init__(self, prices, rf=0.0, annualization_factor=None):
         _validate_prices_index(prices)
+        if annualization_factor is not None:
+            _validate_period_count(annualization_factor, "annualization_factor")
         super().__init__()
         self.prices = prices
         self.name = self.prices.name
@@ -1004,7 +1023,8 @@ class GroupStats(dict):
         * annualization_factor (float): Annualization factor used for each series.
 
     Raises:
-        * ValueError: If any price series contains no usable value.
+        * ValueError: If any price series contains no usable value or
+            ``annualization_factor`` is not positive and finite.
 
     Attributes:
         * stats (DataFrame): Dataframe containing stats for each
@@ -1022,6 +1042,8 @@ class GroupStats(dict):
         # Validate before merge can normalize one input's row order.
         for price in prices:
             _validate_prices_index(price)
+        if annualization_factor is not None:
+            _validate_period_count(annualization_factor, "annualization_factor")
 
         self._annualization_factor_override = annualization_factor
         # Preserve configuration when date-range updates rebuild the child statistics.
@@ -1605,7 +1627,8 @@ def calc_perf_stats(prices, risk_free_rate=0.0, annualization_factor=252):
         * annualization_factor (int): Annualizing factor. Default is 252 (trading days)
 
     Raises:
-        * ValueError: If the price series contains no usable value.
+        * ValueError: If the price series contains no usable value or
+            ``annualization_factor`` is not positive and finite.
 
     """
     return PerformanceStats(prices, rf=risk_free_rate, annualization_factor=annualization_factor)
@@ -1624,7 +1647,8 @@ def calc_stats(prices, annualization_factor=None):
         * annualization_factor (float): Annualization factor used in calculations
 
     Raises:
-        * ValueError: If any input price series contains no usable value.
+        * ValueError: If any input price series contains no usable value or
+            ``annualization_factor`` is not positive and finite.
     """
     if isinstance(prices, pd.Series):
         return PerformanceStats(prices, annualization_factor=annualization_factor)
@@ -2013,18 +2037,24 @@ def calc_sharpe(returns, rf=0.0, nperiods=None, annualize=True):
         * annualize (bool): Annualize the result. Defaults to True.
 
     Raises:
-        * ValueError: If nperiods cannot be inferred and is needed for annualization
-            or a non-zero scalar risk-free rate. Supply nperiods explicitly, or
-            use annualize=False for a per-period ratio with no scalar rate conversion.
+        * ValueError: If nperiods is needed for annualization or a non-zero
+            scalar risk-free rate and is missing, nonpositive, or nonfinite.
+            Supply a positive, finite nperiods explicitly, or use
+            annualize=False for a per-period ratio with no scalar rate
+            conversion.
 
     """
-    if nperiods is None:
+    needs_rf_conversion = _needs_scalar_rf_deannualization(rf)
+    if nperiods is None and (annualize or needs_rf_conversion):
         nperiods = infer_nperiods(returns)
 
-    if nperiods is None and isinstance(_scalar_rate(rf), _FLOATING_SCALAR_TYPES) and rf != 0:
+    if nperiods is None and needs_rf_conversion:
         raise ValueError("Must provide nperiods if rf != 0")
+    if nperiods is not None and (annualize or needs_rf_conversion):
+        _validate_period_count(nperiods, "nperiods")
 
-    return _calc_sharpe(returns.to_excess_returns(rf, nperiods=nperiods), nperiods, annualize)
+    excess_nperiods = nperiods if needs_rf_conversion else None
+    return _calc_sharpe(returns.to_excess_returns(rf, nperiods=excess_nperiods), nperiods, annualize)
 
 
 def _calc_sharpe(er, nperiods, annualize=True):
@@ -2034,8 +2064,10 @@ def _calc_sharpe(er, nperiods, annualize=True):
     rule independently to each DataFrame column so a constant column does not affect
     valid neighboring columns.
     """
-    if annualize and nperiods is None:
-        raise ValueError("Cannot infer return frequency. Pass nperiods or set annualize=False.")
+    if annualize:
+        if nperiods is None:
+            raise ValueError("Cannot infer return frequency. Pass nperiods or set annualize=False.")
+        _validate_period_count(nperiods, "nperiods")
 
     with np.errstate(invalid="ignore"):
         std = er.std(ddof=1)
@@ -3601,19 +3633,31 @@ def rescale(x, min=0.0, max=1.0, axis=0):
         return innerfn(x, min, max)
 
 
-def _is_valid_object_period(value, allow_missing):
+def _is_valid_object_period(value, allow_missing, allow_timedelta=False):
     if value is pd.NA or value is pd.NaT or value is None:
         return allow_missing
-    if isinstance(value, _FLOATING_SCALAR_TYPES) and np.isnan(value):
-        return allow_missing
+    if isinstance(value, (bool, np.bool_, np.datetime64)):
+        return False
     if isinstance(value, timedelta):
-        return value > timedelta(0)
+        return allow_timedelta and value > timedelta(0)
     if isinstance(value, np.timedelta64):
-        return (allow_missing and np.isnat(value)) or value > np.timedelta64(0)
-    return not np.iscomplexobj(value) and 0 < value < np.inf
+        return allow_timedelta and ((allow_missing and np.isnat(value)) or value > np.timedelta64(0))
+    if isinstance(value, (int, np.integer)):
+        return bool(value > 0)
+    if isinstance(value, _FLOATING_SCALAR_TYPES):
+        if np.isnan(value):
+            return allow_missing
+        return bool(np.isfinite(value) and value > 0)
+    if isinstance(value, fractions.Fraction):
+        return value > 0
+    if isinstance(value, Decimal):
+        if value.is_qnan():
+            return allow_missing
+        return value.is_finite() and value > 0
+    return False
 
 
-def _validate_positive_finite(value, name, allow_missing=False):
+def _validate_positive_finite(value, name, allow_missing=False, allow_timedelta=False):
     """Reject period lengths that would silently flip or erase a return.
 
     A negative duration or period count inverts the sign of the converted
@@ -3623,13 +3667,15 @@ def _validate_positive_finite(value, name, allow_missing=False):
     values = np.ma.asarray(value)
     present = values.compressed()
     if present.dtype.kind == "O":
-        valid = all(_is_valid_object_period(item, allow_missing) for item in present)
+        valid = all(_is_valid_object_period(item, allow_missing, allow_timedelta) for item in present)
     elif present.dtype.kind == "m":
-        valid = (present > np.timedelta64(0)) | (allow_missing & np.isnat(present))
-    elif np.iscomplexobj(present):
-        valid = False
-    else:
+        valid = allow_timedelta and ((present > np.timedelta64(0)) | (allow_missing & np.isnat(present)))
+    elif present.dtype.kind in "iu":
+        valid = present > 0
+    elif present.dtype.kind == "f":
         valid = ((present > 0) & np.isfinite(present)) | (allow_missing & np.isnan(present))
+    else:
+        valid = False
     if not np.all(valid) or (not allow_missing and present.size != values.size):
         raise ValueError(f"{name} must be positive and finite")
 
@@ -3645,8 +3691,8 @@ def annualize(returns, durations, one_year=365.0):
     durations are allowed.
 
     """
-    _validate_positive_finite(durations, "durations", allow_missing=True)
-    _validate_positive_finite(one_year, "one_year")
+    _validate_positive_finite(durations, "durations", allow_missing=True, allow_timedelta=True)
+    _validate_positive_finite(one_year, "one_year", allow_timedelta=True)
     return np.power(1.0 + _widen_float_returns(returns, _wide_return_dtype), 1.0 / (durations / one_year)) - 1.0
 
 
@@ -3797,8 +3843,15 @@ def infer_nperiods(data, annualization_factor=None):
         * int, float or None -- Periods per year, or ``None`` if the frequency
           cannot be inferred or is unsupported.
 
+    Raises:
+        * ValueError: If ``annualization_factor`` is provided and is not
+            positive and finite.
+
     """
-    annualization_factor = annualization_factor or TRADING_DAYS_PER_YEAR
+    if annualization_factor is None:
+        annualization_factor = TRADING_DAYS_PER_YEAR
+    else:
+        _validate_period_count(annualization_factor, "annualization_factor")
     freq = infer_freq(data)
 
     if freq is None:
@@ -3850,17 +3903,22 @@ def calc_sortino_ratio(returns, rf=0.0, nperiods=None, annualize=True):
             scalar risk-free rate still needs nperiods when annualize=False.
 
     Raises:
-        * ValueError: If nperiods cannot be inferred and is needed for annualization
-            or a non-zero scalar risk-free rate. Supply nperiods explicitly, or
-            use annualize=False for a per-period ratio with no scalar rate conversion.
+        * ValueError: If nperiods is needed for annualization or a non-zero
+            scalar risk-free rate and is missing, nonpositive, or nonfinite.
+            Supply a positive, finite nperiods explicitly, or use
+            annualize=False for a per-period ratio with no scalar rate
+            conversion.
 
     """
     # An inferable return frequency is sufficient to deannualize a scalar rate.
-    if nperiods is None:
+    needs_rf_conversion = _needs_scalar_rf_deannualization(rf)
+    if nperiods is None and (annualize or needs_rf_conversion):
         nperiods = infer_nperiods(returns)
 
-    if nperiods is None and isinstance(_scalar_rate(rf), _FLOATING_SCALAR_TYPES) and rf != 0:
+    if nperiods is None and needs_rf_conversion:
         raise ValueError("nperiods must be set or inferable if rf is a non-zero scalar")
+    if nperiods is not None and (annualize or needs_rf_conversion):
+        _validate_period_count(nperiods, "nperiods")
 
     dtypes = (returns.dtype,) if isinstance(returns, pd.Series) else returns.dtypes
     if all(dtype.kind in "iuf" for dtype in dtypes) and any(dtype.kind in "iu" for dtype in dtypes):
@@ -3868,13 +3926,16 @@ def calc_sortino_ratio(returns, rf=0.0, nperiods=None, annualize=True):
         returns = returns.astype(float)
         if isinstance(rf, pd.Series) and rf.dtype.kind in "iu":
             rf = rf.astype(float)
-    return _calc_sortino_ratio(returns.to_excess_returns(rf, nperiods=nperiods), nperiods, annualize)
+    excess_nperiods = nperiods if needs_rf_conversion else None
+    return _calc_sortino_ratio(returns.to_excess_returns(rf, nperiods=excess_nperiods), nperiods, annualize)
 
 
 def _calc_sortino_ratio(er, nperiods, annualize=True):
     """Calculate Sortino from already aligned excess returns."""
-    if annualize and nperiods is None:
-        raise ValueError("Cannot infer return frequency. Pass nperiods or set annualize=False.")
+    if annualize:
+        if nperiods is None:
+            raise ValueError("Cannot infer return frequency. Pass nperiods or set annualize=False.")
+        _validate_period_count(nperiods, "nperiods")
 
     if isinstance(er, pd.Series) and er.dtype.kind == "f":
         negative_returns = np.minimum(er, 0.0)
@@ -3909,14 +3970,17 @@ def to_excess_returns(returns, rf, nperiods=None):
         * excess_returns (Series, DataFrame): Returns - rf
 
     """
-    if nperiods is None:
+    annual_rate = _scalar_rate(rf)
+    is_scalar_rf = isinstance(annual_rate, _FLOATING_SCALAR_TYPES)
+    if nperiods is None and is_scalar_rf and annual_rate != 0:
         nperiods = infer_nperiods(returns)
 
     _rf = rf
-    # Integer zero needs no conversion, which preserves exact integer returns.
-    if nperiods is not None and not (isinstance(rf, (int, np.integer)) and rf == 0):
-        annual_rate = _scalar_rate(rf)
-        if isinstance(annual_rate, _FLOATING_SCALAR_TYPES):
+    if nperiods is not None and is_scalar_rf:
+        # Integer zero needs no conversion, which preserves exact integer returns.
+        if isinstance(rf, (int, np.integer)) and rf == 0:
+            _validate_positive_finite(nperiods, "nperiods")
+        else:
             # Promote NumPy scalars before calculating a much smaller per-period rate.
             _rf = deannualize(float(annual_rate), nperiods)
 
@@ -4031,8 +4095,9 @@ def _annual_excess_return(prices, rf, nperiods):
         if isinstance(column.index, (pd.DatetimeIndex, pd.TimedeltaIndex)):
             years = year_frac(column.index[0], column.index[-1])
         else:
-            if nperiods is None or nperiods <= 0:
-                raise ValueError("nperiods must be positive for prices without a datetime or timedelta index")
+            if nperiods is None:
+                raise ValueError("nperiods must be positive and finite for prices without a datetime or timedelta index")
+            _validate_period_count(nperiods, "nperiods")
             years = (len(column) - 1) / nperiods
         if years == 0:
             return np.nan
@@ -4285,8 +4350,10 @@ def calc_downside_risk(returns, threshold=0.0, nperiods=None, annualize=True):
             nperiods = infer_nperiods(returns)
         if nperiods is None:
             raise ValueError("Cannot infer return frequency. Pass nperiods or set annualize=False.")
-        if not np.isfinite(nperiods) or nperiods <= 0:
-            raise ValueError("nperiods must be finite and positive.")
+        try:
+            _validate_period_count(nperiods, "nperiods")
+        except ValueError:
+            raise ValueError("nperiods must be finite and positive.") from None
 
     def downside(values):
         if len(values) == 0:
@@ -4729,16 +4796,19 @@ def calc_alpha(returns, benchmark_returns, rf=0.0, nperiods=None, annualize=True
             for a DataFrame or 2-d ndarray (even with a single column)
     """
     returns, benchmark_returns = _as_benchmark_pair(returns, benchmark_returns)
-    if nperiods is None:
+    needs_rf_conversion = _needs_scalar_rf_deannualization(rf)
+    if nperiods is None and (annualize or needs_rf_conversion):
         nperiods = infer_nperiods(returns)
     if annualize and nperiods is None:
         raise ValueError("Cannot infer return frequency. Pass nperiods or set annualize=False.")
 
-    rf = _scalar_rate(rf)
-    if (annualize or (isinstance(rf, _FLOATING_SCALAR_TYPES) and rf != 0)) and (nperiods is None or not np.isfinite(nperiods) or nperiods <= 0):
-        raise ValueError("nperiods must be finite and positive.")
-    returns = to_excess_returns(returns, rf, nperiods=nperiods)
-    benchmark_returns = to_excess_returns(benchmark_returns, rf, nperiods=nperiods)
+    if annualize or needs_rf_conversion:
+        if nperiods is None:
+            raise ValueError("nperiods must be finite and positive.")
+        _validate_period_count(nperiods, "nperiods")
+    excess_nperiods = nperiods if needs_rf_conversion else None
+    returns = to_excess_returns(returns, rf, nperiods=excess_nperiods)
+    benchmark_returns = to_excess_returns(benchmark_returns, rf, nperiods=excess_nperiods)
 
     alpha = _reduce_with_benchmark(returns, benchmark_returns, lambda values, market: _regress_on_benchmark(values, market)[0])
     if annualize:
@@ -4754,8 +4824,12 @@ def _calc_capture(returns, benchmark_returns, nperiods, annualize, in_market):
     else:
         if nperiods is None:
             nperiods = infer_nperiods(returns)
-        if nperiods is None or not np.isfinite(nperiods) or nperiods <= 0:
+        if nperiods is None:
             raise ValueError("nperiods must be finite and positive. Pass nperiods or set annualize=False.")
+        try:
+            _validate_period_count(nperiods, "nperiods")
+        except ValueError:
+            raise ValueError("nperiods must be finite and positive. Pass nperiods or set annualize=False.") from None
 
     def capture(values, market):
         selected = in_market(market)
@@ -5019,14 +5093,19 @@ def calc_deflated_sharpe_ratio(returns, trial_sharpe_ratios, rf=0.0, nperiods=No
             with annualized_trials=False and no scalar risk-free rate.
 
     """
-    if nperiods is None:
+    needs_rf_conversion = _needs_scalar_rf_deannualization(rf)
+    if nperiods is None and (annualized_trials or needs_rf_conversion):
         nperiods = infer_nperiods(returns)
 
-    if annualized_trials and nperiods is not None and (not np.isfinite(nperiods) or nperiods <= 0):
-        raise ValueError("nperiods must be finite and positive for annualized trial Sharpe ratios. Set annualized_trials=False for per-period trial Sharpe ratios.")
+    if annualized_trials and nperiods is not None:
+        try:
+            _validate_period_count(nperiods, "nperiods")
+        except ValueError:
+            raise ValueError("nperiods must be finite and positive for annualized trial Sharpe ratios. Set annualized_trials=False for per-period trial Sharpe ratios.") from None
 
     # Work in per-period terms; annualization cancels in the ratio below
-    sr = calc_sharpe(returns, rf=rf, nperiods=nperiods, annualize=False)
+    excess_nperiods = nperiods if needs_rf_conversion else None
+    sr = calc_sharpe(returns, rf=rf, nperiods=excess_nperiods, annualize=False)
     # Like a scalar rf, annualized trials need the frequency. Check before the NaN
     # returns below so that missing trials don't hide the configuration error.
     if annualized_trials and nperiods is None:
@@ -5045,7 +5124,7 @@ def calc_deflated_sharpe_ratio(returns, trial_sharpe_ratios, rf=0.0, nperiods=No
     if annualized_trials:
         trials = trials / np.sqrt(nperiods)
 
-    excess_returns = returns.to_excess_returns(rf, nperiods=nperiods)
+    excess_returns = returns.to_excess_returns(rf, nperiods=excess_nperiods)
 
     # Every moment below is taken over the excess returns, so the sample size
     # must be too. A Series risk-free rate can align away observations that the
