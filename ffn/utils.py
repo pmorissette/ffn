@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from copy import deepcopy
 
 import decorator
+import numpy as np
 import pandas as pd
 from packaging.version import Version
 
@@ -132,6 +133,9 @@ def fmtpn(number: float) -> str:
     """
     if pd.isna(number):
         return "-"
+    # Scaling in a narrow NumPy dtype can overflow or round before formatting.
+    if isinstance(number, np.generic) and number.dtype.kind in "iuf":
+        number = number.item()
     return format(number * 100, ".2f")
 
 
