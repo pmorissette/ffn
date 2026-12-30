@@ -2353,8 +2353,8 @@ def calc_inv_vol_weights(returns):
     Returns:
         Series {col_name: weight}
     """
-    # Small, varying float16 returns can have a variance that rounds to zero.
-    sample = _widen_float_returns(returns, _volatility_dtype)
+    # Widen before std: the mean can round to an observation or the variance can underflow.
+    sample = _widen_float_returns(returns, _wide_return_dtype)
     vol = (1.0 / pd.to_numeric(sample.std(ddof=1))).astype(float)
     # Detect exact constants independently of std's dtype-dependent rounding residue.
     vol[returns.max() == returns.min()] = np.nan
