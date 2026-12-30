@@ -134,7 +134,7 @@ def fmtpn(number: float) -> str:
     if pd.isna(number):
         return "-"
     # Scaling in a narrow NumPy dtype can overflow or round before formatting.
-    if isinstance(number, np.generic) and number.dtype.kind in "iuf":
+    if isinstance(number, np.generic) and (number.dtype.kind in "iu" or (number.dtype.kind == "f" and number.dtype.itemsize < 8)):
         number = number.item()
     return format(number * 100, ".2f")
 

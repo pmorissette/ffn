@@ -34,6 +34,11 @@ def test_fmtpn_rejects_nonnumeric_values():
         fmtpn("bad")
 
 
+def test_fmtpn_preserves_float64_overflow_policy():
+    with np.errstate(over="raise"), pytest.raises(FloatingPointError):
+        fmtpn(np.float64(np.finfo("float64").max))
+
+
 def test_display_monthly_returns_rounds_float32_percentages_once(capsys):
     index = pd.date_range("2023-01-31", periods=12, freq=pd.offsets.MonthEnd()).insert(0, pd.Timestamp("2023-01-01"))
     prices = pd.Series([200, 200, 180.17, *range(200, 210)], index=index, dtype="float32")
