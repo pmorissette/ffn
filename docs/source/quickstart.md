@@ -383,6 +383,8 @@ dbc     0.00%
 dtype: object
 ```
 
+For allocations without expected returns, use `returns.calc_inv_vol_weights()`, `returns.calc_erc_weights()` (equal risk contribution), or `returns.calc_hrp_weights()` (hierarchical risk parity).
+
 Some other interesting functions are the clustering routines, such as a Python implementation of David Varadi's Fast Threshold Clustering Algorithm (FTCA)
 
 ```python
