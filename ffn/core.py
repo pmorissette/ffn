@@ -1703,10 +1703,10 @@ def _lookback_prices(prices, months):
     Calendar month-ends follow the same rule; intervening weekend dates retain
     their day-number anchor.
 
-    With consecutive monthly observations, a holiday or weekend can put the
-    starting month's price just after the anchor. Use it if it is closer and no
-    more than four calendar days later. An intervening weekend at the end of the
-    series keeps its day-number anchor, except on the first day of the month.
+    For consecutive observations near the start or end of each month, a holiday
+    or weekend can put the starting month's price just after the anchor. Use it
+    if it is closer and no more than four calendar days later. Recognize a
+    holiday-shortened month end one business day before the usual close.
     """
     end = prices.index[-1]
     last_business_day = pd.offsets.BMonthEnd().rollback(end + pd.offsets.MonthEnd(0))
@@ -1715,14 +1715,17 @@ def _lookback_prices(prices, months):
         return prices[months_elapsed <= end.year * 12 + end.month - months]
     start = end - pd.DateOffset(months=months)
     anchor = prices[:start]
-    if len(prices) - len(anchor) != months + 1 or (end.day_of_week >= 5 and end.day != 1):
+    if len(prices) - len(anchor) != months + 1:
         return anchor
     following = prices.index[len(anchor)]
     closer = anchor.empty or following - start < start - anchor.index[-1]
     if (following.year, following.month) == (start.year, start.month) and closer and following.day - start.day <= 4:
         # Four days cover a long weekend. A later price would shorten the period instead.
-        dates = prices.index[max(len(anchor) - 1, 0) :]
-        if (dates.year * 12 + dates.month).is_unique:
+        dates = prices.index[len(anchor) :]
+        at_month_start = (dates.day <= 5).all()
+        at_month_end = end.normalize() == last_business_day.normalize() - pd.offsets.BDay() and (dates.days_in_month - dates.day <= 3).all()
+        dates_with_prior = prices.index[max(len(anchor) - 1, 0) :]
+        if (at_month_start or at_month_end) and (dates_with_prior.year * 12 + dates_with_prior.month).is_unique:
             return prices.iloc[: len(anchor) + 1]
     return anchor
 
