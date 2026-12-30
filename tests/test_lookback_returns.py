@@ -38,6 +38,68 @@ def test_quarterly_lookbacks_span_whole_quarters():
     assert np.isclose(stats.one_year, 1.01**4 - 1)
 
 
+@pytest.mark.parametrize("tz", [None, "America/New_York"])
+@pytest.mark.parametrize(
+    "freq,end",
+    [
+        # First business days: Apr 1 less three months is Jan 1, but January's price is from Jan 2.
+        (pd.offsets.CustomBusinessMonthBegin(holidays=["2024-01-01"]), "2024-04-01"),
+        # The last NYSE close of March 2024 is on Thu 28th, before Good Friday. December's is on Fri 29th.
+        (pd.offsets.CustomBusinessMonthEnd(holidays=["2024-03-29"]), "2024-03-28"),
+    ],
+)
+def test_monthly_lookbacks_span_whole_months_after_a_weekend_or_holiday(freq, end, tz):
+    prices = _compounding(freq, end).tz_localize(tz)
+    stats = ffn.PerformanceStats(prices)
+
+    assert np.isclose(stats.three_month, 1.01**3 - 1)
+    assert np.isclose(stats.six_month, 1.01**6 - 1)
+    assert np.isclose(stats.one_year, 1.01**12 - 1)
+    # The three-year window starts at the price 36 months back too.
+    years = ffn.year_frac(prices.index[-37], prices.index[-1])
+    assert np.isclose(stats.three_year, 1.01 ** (36 / years) - 1)
+
+
+@pytest.mark.parametrize(
+    "dates,anchor",
+    [
+        # Month-end prices followed by a mid-month one: Jan 31 is too late for Jan 26, and Dec 29 is used.
+        (["2023-11-30", "2023-12-29", "2024-01-31", "2024-02-29", "2024-03-29", "2024-04-26"], "2023-12-29"),
+        # A Saturday before month-end still uses the same-day anchor.
+        (["2023-12-29", "2024-01-31", "2024-02-29", "2024-03-28", "2024-04-27"], "2023-12-29"),
+        # Wednesday Apr 27 is too early to treat as the last business day of April.
+        (["2021-12-31", "2022-01-31", "2022-02-28", "2022-03-31", "2022-04-27"], "2021-12-31"),
+        # A weekend after the first calendar day keeps its day-number anchor.
+        (["2021-01-04", "2021-02-03", "2021-03-02", "2021-04-02", "2021-05-02"], "2021-01-04"),
+        # A sparse history: Dec 31 is closer to the start on Jan 1 than Jan 4 is.
+        (["2023-12-31", "2024-01-04", "2024-04-01"], "2023-12-31"),
+        # January's price is on the start date itself, and the next one belongs to February.
+        (["2023-12-29", "2024-01-29", "2024-02-01", "2024-03-29", "2024-04-29"], "2024-01-29"),
+        # December has two prices, so these are not monthly: Dec 18 is the last one before the start on Dec 25.
+        (["2023-12-18", "2023-12-26", "2024-01-02", "2024-02-05", "2024-03-25"], "2023-12-18"),
+    ],
+)
+def test_lookbacks_otherwise_start_on_or_before_the_same_day(dates, anchor):
+    prices = pd.Series(1.0, index=pd.DatetimeIndex(dates))
+
+    assert ffn.core._lookback_prices(prices, 3).index[-1] == pd.Timestamp(anchor)
+
+
+def test_monthly_lookbacks_count_calendar_days_when_the_clocks_change():
+    # Nov 5 is four days after Nov 1, and 97 hours: the clocks go back on Nov 3.
+    dates = pd.DatetimeIndex(["2024-10-01", "2024-11-05", "2024-12-02", "2025-01-02", "2025-02-01"])
+    prices = pd.Series(1.0, index=dates.tz_localize("America/New_York"))
+
+    assert ffn.core._lookback_prices(prices, 3).index[-1].day == 5
+
+
+def test_quarterly_lookback_keeps_the_last_price_before_the_start():
+    dates = pd.to_datetime(["2023-08-01", "2023-11-04", "2024-02-01"])
+    prices = pd.Series([100.0, 110.0, 120.0], index=dates)
+
+    assert ffn.PerformanceStats(prices).three_month == pytest.approx(0.20)
+
+
 def test_daily_lookbacks_ending_mid_month_keep_the_same_day():
     prices = pd.Series(np.linspace(100.0, 130.0, 900), index=pd.bdate_range("2021-01-04", periods=900))
     end = prices.index[-1]
