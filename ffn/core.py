@@ -2393,7 +2393,7 @@ def calc_inv_vol_weights(returns):
 
 def _calc_ledoit_wolf_covariance(returns):
     # Scikit-learn rejects mixed feature names. Only the optimizer output needs the asset IDs.
-    if any(isinstance(name, str) for name in returns.columns) and any(isinstance(name, (int, np.integer)) for name in returns.columns):
+    if any(isinstance(name, str) for name in returns.columns) and len({type(name) for name in returns.columns}) > 1:
         # Construct without attrs, then isolate the axes before renaming on older pandas.
         returns = pd.DataFrame(returns, copy=False).copy(deep=False)
         returns.columns = pd.RangeIndex(len(returns.columns))
@@ -2507,6 +2507,12 @@ def calc_mean_var_weights(returns, weight_bounds=(0.0, 1.0), rf=0.0, covar_metho
             [label if isinstance(label, (int, np.integer)) and int(label) != int(inferred) else inferred for label, inferred in zip(allocations, result.index)],
             dtype=object,
         )
+    # String inference can replace an addressable missing label with a different object.
+    string_index_loses_marker = isinstance(result.index.dtype, pd.StringDtype) and any(
+        original is not inferred and pd.isna(original) for original, inferred in zip(allocations, result.index)
+    )
+    if not result.index.is_unique or string_index_loses_marker:
+        result.index = pd.Index(list(allocations), dtype=object, tupleize_cols=False)
     return result
 
 
@@ -2953,7 +2959,7 @@ def calc_clusters(returns, n=None, plot=False):
     else:
         mds = sklearn.manifold.MDS(dissimilarity="precomputed")
     # MDS needs distances, not feature names.
-    if any(isinstance(name, str) for name in diss.columns) and any(isinstance(name, (int, np.integer)) for name in diss.columns):
+    if any(isinstance(name, str) for name in diss.columns) and len({type(name) for name in diss.columns}) > 1:
         diss = diss.to_numpy()
     xy = mds.fit_transform(diss)
 
