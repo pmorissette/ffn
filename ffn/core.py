@@ -467,8 +467,9 @@ class PerformanceStats:
         # Will calculate daily figures only if the input data has at least daily frequency or higher (e.g hourly)
         # Rather < 2 days than <= 1 days in case of data taken at different hours of the days
         if typical_period < pd.Timedelta("2 days"):
-            self.daily_mean = r.mean() * self.annualization_factor
-            self.daily_vol = r.std(ddof=1) * np.sqrt(self.annualization_factor)
+            with np.errstate(invalid="ignore"):
+                self.daily_mean = r.mean() * self.annualization_factor
+                self.daily_vol = r.std(ddof=1) * np.sqrt(self.annualization_factor)
 
             if isinstance(self.rf, _FLOATING_SCALAR_TYPES):
                 rf = self.rf
@@ -499,11 +500,12 @@ class PerformanceStats:
         # Daily skew and kurtosis need four daily rows; shorter series still reach
         # the monthly and yearly statistics, which apply their own length gates.
         if typical_period < pd.Timedelta("2 days") and len(r) >= 4:
-            self.daily_skew = r.skew()
+            with np.errstate(invalid="ignore"):
+                self.daily_skew = r.skew()
 
-            # if all zero/nan kurt fails division by zero
-            if len(r[(~pd.isna(r)) & (r != 0)]) > 0:
-                self.daily_kurt = r.kurt()
+                # if all zero/nan kurt fails division by zero
+                if len(r[(~pd.isna(r)) & (r != 0)]) > 0:
+                    self.daily_kurt = r.kurt()
 
         # stats using monthly data
         self.monthly_returns = self.monthly_prices.to_returns()
@@ -525,8 +527,9 @@ class PerformanceStats:
         # Will calculate monthly figures only if the input data has at least monthly frequency or higher (e.g daily)
         # Rather < 32 days than <= 31 days in case of data taken at different hours of the days
         if typical_period < pd.Timedelta("32 days"):
-            self.monthly_mean = mr.mean() * 12
-            self.monthly_vol = mr.std(ddof=1) * np.sqrt(12)
+            with np.errstate(invalid="ignore"):
+                self.monthly_mean = mr.mean() * 12
+                self.monthly_vol = mr.std(ddof=1) * np.sqrt(12)
 
             if isinstance(self.rf, _FLOATING_SCALAR_TYPES):
                 rf = self.rf
@@ -575,11 +578,12 @@ class PerformanceStats:
                 self.three_month = _endpoint_price_ratio(dp, denom.iloc[-1], dp.iloc[-1]) - 1
 
         if typical_period < pd.Timedelta("32 days") and len(mr) >= 4:
-            self.monthly_skew = mr.skew()
+            with np.errstate(invalid="ignore"):
+                self.monthly_skew = mr.skew()
 
-            # if all zero/nan kurt fails division by zero
-            if len(mr[(~pd.isna(mr)) & (mr != 0)]) > 0:
-                self.monthly_kurt = mr.kurt()
+                # if all zero/nan kurt fails division by zero
+                if len(mr[(~pd.isna(mr)) & (mr != 0)]) > 0:
+                    self.monthly_kurt = mr.kurt()
 
         if typical_period < pd.Timedelta("185 days"):
             denom = _lookback_prices(dp, 6)
@@ -599,8 +603,9 @@ class PerformanceStats:
             if len(denom) > 0:
                 self.one_year = _endpoint_price_ratio(dp, denom.iloc[-1], dp.iloc[-1]) - 1
 
-            self.yearly_mean = yr.mean()
-            self.yearly_vol = yr.std(ddof=1)
+            with np.errstate(invalid="ignore"):
+                self.yearly_mean = yr.mean()
+                self.yearly_vol = yr.std(ddof=1)
 
             if isinstance(self.rf, _FLOATING_SCALAR_TYPES):
                 rf = self.rf
@@ -637,11 +642,12 @@ class PerformanceStats:
             if len(yr) < 4:
                 return
 
-            self.yearly_skew = yr.skew()
+            with np.errstate(invalid="ignore"):
+                self.yearly_skew = yr.skew()
 
-            # if all zero/nan kurt fails division by zero
-            if len(yr[(~pd.isna(yr)) & (yr != 0)]) > 0:
-                self.yearly_kurt = yr.kurt()
+                # if all zero/nan kurt fails division by zero
+                if len(yr[(~pd.isna(yr)) & (yr != 0)]) > 0:
+                    self.yearly_kurt = yr.kurt()
 
         if typical_period < pd.Timedelta("1828 days"):
             if len(yr) < 5:
@@ -1375,8 +1381,12 @@ def _adjacent_price_returns(prices, *, log):
 
     def finish(ratio):
         if log is None:
-            return ratio - 1, np.log(ratio)
-        return np.log(ratio) if log else ratio - 1
+            with np.errstate(divide="ignore", invalid="ignore"):
+                return ratio - 1, np.log(ratio)
+        if log:
+            with np.errstate(divide="ignore", invalid="ignore"):
+                return np.log(ratio)
+        return ratio - 1
 
     def is_half(dtype):
         return isinstance(dtype, np.dtype) and dtype.type is np.float16
@@ -1675,7 +1685,8 @@ def _calc_current_period_return(daily_prices, period_prices):
                 observed = daily_prices.iloc[:-1].dropna()
                 if not observed.empty:
                     first_price = observed.iloc[0]
-        return last_price / first_price - 1
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return last_price / first_price - 1
 
     previous_price = _widen_float_returns(period_prices.iloc[-2], _volatility_dtype)
     if isinstance(previous_price, pd.Series):
@@ -1692,7 +1703,8 @@ def _calc_current_period_return(daily_prices, period_prices):
         if len(current_prices) > 1:
             previous_price = current_prices.iloc[0]
 
-    return last_price / previous_price - 1
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return last_price / previous_price - 1
 
 
 def _lookback_prices(prices, months):
@@ -1915,7 +1927,8 @@ def _endpoint_price_ratio(prices, first, last):
     elif is_half(first.dtype) and prices.dtypes.map(is_half).all():
         # A mixed frame can still produce a float16 endpoint row.
         first, last = first.astype("float64"), last.astype("float64")
-    return last / first
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return last / first
 
 
 def calc_cagr(prices):
@@ -1942,7 +1955,8 @@ def calc_cagr(prices):
                 # A ratio of one raised to NaN would still give one.
                 first = first.mask(zero_duration)
                 years[zero_duration] = np.nan
-            return _endpoint_price_ratio(prices, first, last) ** (1 / years) - 1
+            with np.errstate(invalid="ignore"):
+                return _endpoint_price_ratio(prices, first, last) ** (1 / years) - 1
         observed = prices.dropna()
         # Preserve the established insufficient-data behavior outside this fix.
         if len(observed) >= 2:
@@ -1951,7 +1965,8 @@ def calc_cagr(prices):
     years = year_frac(prices.index[0], prices.index[-1]) if len(prices) > 1 and not prices.empty else 0.0
     if years == 0:
         return np.nan if isinstance(prices, pd.Series) else pd.Series(np.nan, index=prices.columns, dtype=float)
-    return _endpoint_price_ratio(prices, prices.iloc[0], prices.iloc[-1]) ** (1 / years) - 1
+    with np.errstate(invalid="ignore"):
+        return _endpoint_price_ratio(prices, prices.iloc[0], prices.iloc[-1]) ** (1 / years) - 1
 
 
 def calc_risk_return_ratio(returns, nperiods=None, annualize=True):
@@ -2010,15 +2025,16 @@ def _calc_sharpe(er, nperiods, annualize=True):
     if annualize and nperiods is None:
         raise ValueError("Cannot infer return frequency. Pass nperiods or set annualize=False.")
 
-    std = er.std(ddof=1)
+    with np.errstate(invalid="ignore"):
+        std = er.std(ddof=1)
 
-    # Match the bounded range test established by calc_deflated_sharpe_ratio.
-    # Range identifies identical observations even when std retains rounding residue;
-    # the scale-aware, sample-count-independent floor preserves real quiet variation.
-    # Promote integer extrema before subtraction or abs can overflow.
-    maximum = er.max() * 1.0
-    minimum = er.min() * 1.0
-    spread = maximum - minimum
+        # Match the bounded range test established by calc_deflated_sharpe_ratio.
+        # Range identifies identical observations even when std retains rounding residue;
+        # the scale-aware, sample-count-independent floor preserves real quiet variation.
+        # Promote integer extrema before subtraction or abs can overflow.
+        maximum = er.max() * 1.0
+        minimum = er.min() * 1.0
+        spread = maximum - minimum
     tolerance = 4 * np.finfo(float).eps
     no_dispersion = (spread <= tolerance * abs(maximum)) | (spread <= tolerance * abs(minimum))
 
