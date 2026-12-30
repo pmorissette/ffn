@@ -7,6 +7,7 @@ import random
 import sys
 import matplotlib
 from decimal import Decimal, FloatOperation, localcontext
+from fractions import Fraction
 from io import BytesIO, StringIO
 from threading import Lock
 from zoneinfo import ZoneInfo
@@ -5417,10 +5418,29 @@ def test_calc_sharpe(df):
     assert np.allclose(res, ar.mean() / ar.std() * np.sqrt(252))
 
 
+@mark.parametrize("scale", [1e300, 1.3e308])
+def test_calc_deflated_sharpe_with_large_finite_trial_dispersion(scale):
+    returns = pd.Series([0.1, -0.2, 0.3, 0.005])
+
+    assert ffn.calc_deflated_sharpe_ratio(returns, [scale, -scale], annualized_trials=False) == 0.0
+
+
 def test_calc_expected_max_sharpe():
     # No dispersion, or a single trial, means no selection to correct for
     assert ffn.calc_expected_max_sharpe(1, 0.5) == 0.0
+    # The sample std of a single trial is NaN; that path must stay usable
+    assert ffn.calc_expected_max_sharpe(1, np.nan) == 0.0
     assert ffn.calc_expected_max_sharpe(50, 0.0) == 0.0
+    assert ffn.calc_expected_max_sharpe(10**20, 0.0) == 0.0
+    assert ffn.calc_expected_max_sharpe(5, Fraction(1, 2)) == ffn.calc_expected_max_sharpe(5, 0.5)
+
+    # An impossible dispersion must not silently drop the hurdle to zero
+    for sr_std in (-0.5, np.nan, np.inf):
+        with raises(ValueError, match="sr_std must be finite and non-negative"):
+            ffn.calc_expected_max_sharpe(10, sr_std)
+    for n_trials in (np.nan, np.inf):
+        with raises(ValueError, match="n_trials must be finite and at least 1"):
+            ffn.calc_expected_max_sharpe(n_trials, 0.5)
 
     # The hurdle grows with the number of trials and scales with their dispersion
     assert ffn.calc_expected_max_sharpe(100, 0.5) > ffn.calc_expected_max_sharpe(10, 0.5)

@@ -8,6 +8,7 @@ from collections import defaultdict as _defaultdict
 from datetime import timedelta
 from decimal import Decimal
 from math import comb as _comb
+from math import isfinite
 from zoneinfo import ZoneInfo
 
 import matplotlib
@@ -4880,10 +4881,22 @@ def calc_expected_max_sharpe(n_trials, sr_std):
     Returns:
         * float -- expected maximum Sharpe ratio under the null of no skill.
 
+    Raises:
+        * ValueError: If ``n_trials`` is not finite or below 1, or if
+            ``sr_std`` is negative or non-finite for more than one trial.
+            A negative or missing dispersion must not silently drop the
+            multiple-testing hurdle to zero.
+
     """
-    if n_trials < 1:
-        raise ValueError("n_trials must be at least 1")
-    if n_trials == 1 or not sr_std > 0:
+    if n_trials < 1 or (not isinstance(n_trials, (int, np.integer)) and not isfinite(n_trials)):
+        raise ValueError("n_trials must be finite and at least 1")
+    if n_trials == 1:
+        # No selection to correct for; sr_std is undefined for a single
+        # trial (e.g. the NaN sample std calc_deflated_sharpe_ratio passes).
+        return 0.0
+    if not isfinite(sr_std) or sr_std < 0:
+        raise ValueError("sr_std must be finite and non-negative")
+    if sr_std == 0:
         return 0.0
     return sr_std * ((1 - np.euler_gamma) * scipy.stats.norm.ppf(1 - 1 / n_trials) + np.euler_gamma * scipy.stats.norm.ppf(1 - 1 / (n_trials * np.e)))
 
@@ -4988,7 +5001,16 @@ def calc_deflated_sharpe_ratio(returns, trial_sharpe_ratios, rf=0.0, nperiods=No
     if not spread > 4 * np.finfo(float).eps * scale:
         return np.nan
 
-    sr0 = calc_expected_max_sharpe(len(trials), trials.std(ddof=1))
+    with np.errstate(over="ignore", invalid="ignore"):
+        trial_std = trials.std(ddof=1)
+        trial_scale = 1.0
+        if len(trials) > 1 and not np.isfinite(trial_std):
+            # Compute the hurdle in scaled units if the dispersion overflowed.
+            trial_scale = trials.abs().max()
+            if not np.isfinite(trial_scale):
+                return np.nan
+            trial_std = (trials / trial_scale).std(ddof=1)
+        sr0 = calc_expected_max_sharpe(len(trials), trial_std) * trial_scale
 
     # Probabilistic Sharpe ratio of the winner against that hurdle,
     # adjusted for the skew and kurtosis of the same excess returns
