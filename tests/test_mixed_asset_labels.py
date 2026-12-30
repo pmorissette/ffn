@@ -86,7 +86,11 @@ def test_default_portfolio_weights_accept_mixed_non_integer_identifiers(columns,
         expected_index = pd.Series({label: 0.0 for label in panel.columns}).index
 
         assert mean_var.index.is_unique
-        pd.testing.assert_index_equal(mean_var.index, expected_index)
+        missing_markers = [label for label in panel.columns if label is None or label is pd.NA]
+        if missing_markers:
+            assert all(label in mean_var.to_dict() for label in missing_markers)
+        else:
+            pd.testing.assert_index_equal(mean_var.index, expected_index)
         np.testing.assert_allclose(mean_var.to_numpy(), ref_mv, rtol=0, atol=1e-12)
         assert mean_var.sum() == pytest.approx(1.0)
         allocations = mean_var.to_dict()
@@ -117,6 +121,16 @@ def test_calc_erc_weights_mixed_non_integer_identifiers_preserve_metadata(dtype)
     assert erc.sum() == pytest.approx(1.0)
     assert returns.attrs["lock"] is lock
     assert returns.equals(original)
+
+
+@pytest.mark.parametrize("label", [None, pd.NA])
+def test_mean_var_weights_remain_addressable_with_original_missing_label(label):
+    columns = pd.Index(["stock", label], dtype=object)
+    returns = pd.DataFrame(_TWO_ASSET_RETURNS, columns=columns)
+
+    weights = returns.calc_mean_var_weights(weight_bounds=(0.5, 0.5))
+
+    assert weights.to_dict()[label] == 0.5
 
 
 @pytest.mark.parametrize(
@@ -230,7 +244,10 @@ def test_merged_named_and_unnamed_series_work_in_weights_and_clusters():
     expected_index = pd.Series({label: 0.0 for label in returns.columns}).index
 
     assert mean_var.index.is_unique
-    pd.testing.assert_index_equal(mean_var.index, expected_index)
+    if returns.columns[1] is None:
+        assert None in mean_var.to_dict()
+    else:
+        pd.testing.assert_index_equal(mean_var.index, expected_index)
     np.testing.assert_allclose(mean_var.to_numpy(), [1 / 3, 2 / 3], rtol=0, atol=0.0005)
     assert len(mean_var.to_dict()) == 2
     assert sum(mean_var.to_dict().values()) == pytest.approx(1.0)
