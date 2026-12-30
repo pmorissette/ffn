@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 import pickle
 import re
 from collections.abc import Sequence
@@ -144,8 +145,10 @@ def fmtn(number: float) -> str:
     return format(number, ".2f")
 
 
-def get_freq_name(period: str | pd.offsets.BaseOffset) -> str | None:
+def get_freq_name(period: str | datetime.timedelta | pd.offsets.BaseOffset) -> str | None:
     """Return a unit name or retain the alias for a positive nonunit frequency."""
+    if isinstance(period, datetime.timedelta):
+        period = pd.tseries.frequencies.to_offset(period)
     if isinstance(period, pd.offsets.BaseOffset):
         period = period.freqstr
     match = re.fullmatch(r"(-?\d+)?([A-Za-z]+)(?:-([A-Za-z]+))?", period)
