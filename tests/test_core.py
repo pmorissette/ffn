@@ -5400,7 +5400,17 @@ def test_calc_sharpe(df):
 def test_calc_expected_max_sharpe():
     # No dispersion, or a single trial, means no selection to correct for
     assert ffn.calc_expected_max_sharpe(1, 0.5) == 0.0
+    # The sample std of a single trial is NaN; that path must stay usable
+    assert ffn.calc_expected_max_sharpe(1, np.nan) == 0.0
     assert ffn.calc_expected_max_sharpe(50, 0.0) == 0.0
+
+    # An impossible dispersion must not silently drop the hurdle to zero
+    for sr_std in (-0.5, np.nan, np.inf):
+        with raises(ValueError, match="sr_std must be finite and non-negative"):
+            ffn.calc_expected_max_sharpe(10, sr_std)
+    for n_trials in (np.nan, np.inf):
+        with raises(ValueError, match="n_trials must be finite and at least 1"):
+            ffn.calc_expected_max_sharpe(n_trials, 0.5)
 
     # The hurdle grows with the number of trials and scales with their dispersion
     assert ffn.calc_expected_max_sharpe(100, 0.5) > ffn.calc_expected_max_sharpe(10, 0.5)

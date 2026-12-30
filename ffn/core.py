@@ -4850,10 +4850,22 @@ def calc_expected_max_sharpe(n_trials, sr_std):
     Returns:
         * float -- expected maximum Sharpe ratio under the null of no skill.
 
+    Raises:
+        * ValueError: If ``n_trials`` is not finite or below 1, or if
+            ``sr_std`` is negative or non-finite for more than one trial.
+            A negative or missing dispersion must not silently drop the
+            multiple-testing hurdle to zero.
+
     """
-    if n_trials < 1:
-        raise ValueError("n_trials must be at least 1")
-    if n_trials == 1 or not sr_std > 0:
+    if not np.isfinite(n_trials) or n_trials < 1:
+        raise ValueError("n_trials must be finite and at least 1")
+    if n_trials == 1:
+        # No selection to correct for; sr_std is undefined for a single
+        # trial (e.g. the NaN sample std calc_deflated_sharpe_ratio passes).
+        return 0.0
+    if not np.isfinite(sr_std) or sr_std < 0:
+        raise ValueError("sr_std must be finite and non-negative")
+    if sr_std == 0:
         return 0.0
     return sr_std * ((1 - np.euler_gamma) * scipy.stats.norm.ppf(1 - 1 / n_trials) + np.euler_gamma * scipy.stats.norm.ppf(1 - 1 / (n_trials * np.e)))
 
