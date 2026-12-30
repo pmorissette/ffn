@@ -188,8 +188,12 @@ def get(
 
 def web(ticker: str, field=None, start=None, end=None, mrefresh=False, source="yahoo"):
     """
-    Data provider wrapper around pandas.io.data provider. Provides
-    memoization.
+    Deprecated wrapper for :func:`ffn.data.yf`. Only ``source="yahoo"`` is
+    supported. Other sources raise ValueError.
+
+    Use :func:`ffn.data.yf` to keep the cached Yahoo results and original
+    return shape, or ``ffn.get(ticker, provider="yahoo")`` for a DataFrame
+    with one column per requested ticker or field.
     """
     if source == "yahoo":
         warnings.warn("web function is deprecated, as , use yf() instead")
