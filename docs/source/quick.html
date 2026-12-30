@@ -383,6 +383,7 @@ to provide added functionality to pandas objects, including DataFrames.</p>
 <span class="n">dtype</span><span class="p">:</span> <span class="nb">object</span>
 </pre></div>
 </div>
+<p>For allocations without expected returns, use <code class="docutils literal notranslate"><span class="pre">returns.calc_inv_vol_weights()</span></code>, <code class="docutils literal notranslate"><span class="pre">returns.calc_erc_weights()</span></code> (equal risk contribution), or <code class="docutils literal notranslate"><span class="pre">returns.calc_hrp_weights()</span></code> (hierarchical risk parity).</p>
 <p>Some other interesting functions are the clustering routines, such as a Python implementation of David Varadi’s Fast Threshold Clustering Algorithm (FTCA)</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">returns</span><span class="o">.</span><span class="n">calc_ftca</span><span class="p">(</span><span class="n">threshold</span><span class="o">=</span><span class="mf">0.8</span><span class="p">)</span>
 </pre></div>

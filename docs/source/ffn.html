@@ -1085,6 +1085,58 @@ with an infinite return gives NaN throughout.</p>
 </dd></dl>
 
 <dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_hrp_weights">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_hrp_weights</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">covar_method</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'ledoit-wolf'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">linkage_method</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'single'</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_hrp_weights"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_hrp_weights" title="Link to this definition">¶</a></dt>
+<dd><p>Calculates the hierarchical risk parity (HRP) weights given a DataFrame of
+returns.</p>
+<p>Assets are clustered by the correlation of their returns and ordered so that
+similar assets are next to each other. The ordered list is then halved again
+and again, and each time the capital is split between the two halves in
+inverse proportion to their variance. The weights are nonnegative and sum to
+one. Unlike <a class="reference internal" href="#ffn.core.calc_mean_var_weights" title="ffn.core.calc_mean_var_weights"><code class="xref py py-func docutils literal notranslate"><span class="pre">calc_mean_var_weights()</span></code></a>, this uses no expected returns and
+does not invert the covariance matrix, so it also works when the matrix is
+singular, for example with more assets than observations.</p>
+<p>Assets with no non-missing returns or only one distinct non-missing return
+are excluded from the portfolio (their weight is set to NaN), as in
+<a class="reference internal" href="#ffn.core.calc_inv_vol_weights" title="ffn.core.calc_inv_vol_weights"><code class="xref py py-func docutils literal notranslate"><span class="pre">calc_inv_vol_weights()</span></code></a>. If only one asset remains, it receives all the
+weight. If none remain, all weights are NaN.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>returns</strong> (<em>*</em>) – Returns for multiple securities with unique column labels.</p></li>
+<li><p><strong>covar_method</strong> (<em>*</em>) – <p>Covariance matrix estimation method:
+<a class="reference external" href="http://www.ledoit.net/honey.pdf">ledoit-wolf</a> (default) or <code class="docutils literal notranslate"><span class="pre">standard</span></code>,
+the sample covariance used in the paper. With two or more eligible
+assets, <code class="docutils literal notranslate"><span class="pre">ledoit-wolf</span></code> requires complete returns for those assets.
+<code class="docutils literal notranslate"><span class="pre">standard</span></code> uses pairwise complete observations and rejects an
+indefinite covariance matrix.</p>
+</p></li>
+<li><p><strong>linkage_method</strong> (<em>*</em>) – A <code class="docutils literal notranslate"><span class="pre">scipy.cluster.hierarchy.linkage</span></code> method applied to
+the Euclidean distances between the assets’ correlation-distance profiles
+[default <code class="docutils literal notranslate"><span class="pre">single</span></code>, as in the reference implementation].</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>weight}</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Series {col_name</p>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><p><strong>* ValueError</strong> – If return columns are duplicated, returns are complex or infinite, or the
+    covariance matrix is not finite, has a zero variance or, with <code class="docutils literal notranslate"><span class="pre">standard</span></code>,
+    is not positive semidefinite.</p>
+</dd>
+</dl>
+<dl class="simple">
+<dt>Reference:</dt><dd><p>Lopez de Prado, Marcos, Building Diversified Portfolios that Outperform
+Out-of-Sample (2016), Journal of Portfolio Management 42 (4), 59-69.
+Available at SSRN: <a class="reference external" href="https://ssrn.com/abstract=2708678">https://ssrn.com/abstract=2708678</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
 <dt class="sig sig-object py" id="ffn.core.calc_information_ratio">
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_information_ratio</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">benchmark_returns</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_information_ratio"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_information_ratio" title="Link to this definition">¶</a></dt>
 <dd><p>Calculates the <a class="reference external" href="https://www.investopedia.com/terms/i/informationratio.asp">Information ratio</a> (or <a class="reference external" href="http://en.wikipedia.org/wiki/Information_ratio">from Wikipedia</a>).</p>

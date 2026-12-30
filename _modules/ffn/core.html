@@ -457,7 +457,9 @@ window.runMermaid = runMermaid;</script>
 <span class="kn">import</span><span class="w"> </span><span class="nn">matplotlib</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">scipy.cluster.hierarchy</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">scipy.optimize</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">scipy.spatial.distance</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">scipy.stats</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">sklearn.cluster</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">sklearn.covariance</span>
@@ -2921,19 +2923,23 @@ window.runMermaid = runMermaid;</script>
 <span class="k">def</span><span class="w"> </span><span class="nf">_calc_standard_covariance</span><span class="p">(</span><span class="n">returns</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Reject material indefiniteness without changing existing non-finite failures."""</span>
     <span class="n">covariance</span> <span class="o">=</span> <span class="n">returns</span><span class="o">.</span><span class="n">cov</span><span class="p">()</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()</span>
+    <span class="n">_validate_covariance_psd</span><span class="p">(</span><span class="n">covariance</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">covariance</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_validate_covariance_psd</span><span class="p">(</span><span class="n">covariance</span><span class="p">):</span>
     <span class="k">if</span> <span class="n">covariance</span><span class="o">.</span><span class="n">size</span> <span class="o">==</span> <span class="mi">0</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">covariance</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
-        <span class="k">return</span> <span class="n">covariance</span>
+        <span class="k">return</span>
 
     <span class="n">scale</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">covariance</span><span class="p">))</span>
     <span class="k">if</span> <span class="n">scale</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
-        <span class="k">return</span> <span class="n">covariance</span>
+        <span class="k">return</span>
     <span class="c1"># Scale only the validation copy so finite matrices cannot overflow the spectrum.</span>
     <span class="n">eigenvalues</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">eigvalsh</span><span class="p">(</span><span class="n">covariance</span> <span class="o">/</span> <span class="n">scale</span><span class="p">)</span>
     <span class="c1"># Bound eigensolver roundoff relative to both matrix size and spectral scale.</span>
     <span class="n">tolerance</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="n">eigenvalues</span><span class="o">.</span><span class="n">dtype</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span> <span class="o">*</span> <span class="nb">len</span><span class="p">(</span><span class="n">eigenvalues</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">eigenvalues</span><span class="p">))</span>
     <span class="k">if</span> <span class="n">eigenvalues</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">&lt;</span> <span class="o">-</span><span class="n">tolerance</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"standard covariance matrix must be positive semidefinite"</span><span class="p">)</span>
-    <span class="k">return</span> <span class="n">covariance</span>
 
 
 <div class="viewcode-block" id="calc_mean_var_weights">
@@ -3266,6 +3272,129 @@ window.runMermaid = runMermaid;</script>
 
     <span class="c1"># return erc weights vector</span>
     <span class="k">return</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">erc_weights</span><span class="p">,</span> <span class="n">index</span><span class="o">=</span><span class="n">returns</span><span class="o">.</span><span class="n">columns</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">"erc"</span><span class="p">)</span></div>
+
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_bisect_hrp_weights</span><span class="p">(</span><span class="n">covariance</span><span class="p">,</span> <span class="n">order</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Split the capital of ever smaller halves of ``order`` by inverse cluster variance."""</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">cluster_variance</span><span class="p">(</span><span class="n">items</span><span class="p">):</span>
+        <span class="c1"># Variance of the cluster's inverse-variance portfolio.</span>
+        <span class="n">block</span> <span class="o">=</span> <span class="n">covariance</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">ix_</span><span class="p">(</span><span class="n">items</span><span class="p">,</span> <span class="n">items</span><span class="p">)]</span>
+        <span class="n">diagonal</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">diagonal</span><span class="p">(</span><span class="n">block</span><span class="p">)</span>
+        <span class="n">weights</span> <span class="o">=</span> <span class="n">diagonal</span><span class="o">.</span><span class="n">min</span><span class="p">()</span> <span class="o">/</span> <span class="n">diagonal</span>
+        <span class="n">weights</span> <span class="o">=</span> <span class="n">weights</span> <span class="o">/</span> <span class="n">weights</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+        <span class="c1"># A perfectly hedged cluster can round to a tiny negative variance.</span>
+        <span class="k">return</span> <span class="nb">max</span><span class="p">(</span><span class="n">weights</span> <span class="o">@</span> <span class="n">block</span> <span class="o">@</span> <span class="n">weights</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">)</span>
+
+    <span class="n">weights</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">order</span><span class="p">))</span>
+    <span class="n">clusters</span> <span class="o">=</span> <span class="p">[</span><span class="n">order</span><span class="p">]</span>
+    <span class="k">while</span> <span class="n">clusters</span><span class="p">:</span>
+        <span class="n">items</span> <span class="o">=</span> <span class="n">clusters</span><span class="o">.</span><span class="n">pop</span><span class="p">()</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">items</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">2</span><span class="p">:</span>
+            <span class="k">continue</span>
+        <span class="n">left</span><span class="p">,</span> <span class="n">right</span> <span class="o">=</span> <span class="n">items</span><span class="p">[:</span> <span class="nb">len</span><span class="p">(</span><span class="n">items</span><span class="p">)</span> <span class="o">//</span> <span class="mi">2</span><span class="p">],</span> <span class="n">items</span><span class="p">[</span><span class="nb">len</span><span class="p">(</span><span class="n">items</span><span class="p">)</span> <span class="o">//</span> <span class="mi">2</span> <span class="p">:]</span>
+        <span class="n">left_variance</span><span class="p">,</span> <span class="n">right_variance</span> <span class="o">=</span> <span class="n">cluster_variance</span><span class="p">(</span><span class="n">left</span><span class="p">),</span> <span class="n">cluster_variance</span><span class="p">(</span><span class="n">right</span><span class="p">)</span>
+        <span class="n">total</span> <span class="o">=</span> <span class="n">left_variance</span> <span class="o">+</span> <span class="n">right_variance</span>
+        <span class="c1"># Two riskless clusters give no reason to prefer either.</span>
+        <span class="n">weights</span><span class="p">[</span><span class="n">left</span><span class="p">]</span> <span class="o">*=</span> <span class="n">right_variance</span> <span class="o">/</span> <span class="n">total</span> <span class="k">if</span> <span class="n">total</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="k">else</span> <span class="mf">0.5</span>
+        <span class="n">weights</span><span class="p">[</span><span class="n">right</span><span class="p">]</span> <span class="o">*=</span> <span class="n">left_variance</span> <span class="o">/</span> <span class="n">total</span> <span class="k">if</span> <span class="n">total</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="k">else</span> <span class="mf">0.5</span>
+        <span class="n">clusters</span> <span class="o">+=</span> <span class="p">[</span><span class="n">left</span><span class="p">,</span> <span class="n">right</span><span class="p">]</span>
+    <span class="k">return</span> <span class="n">weights</span>
+
+
+<div class="viewcode-block" id="calc_hrp_weights">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_hrp_weights">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_hrp_weights</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">covar_method</span><span class="o">=</span><span class="s2">"ledoit-wolf"</span><span class="p">,</span> <span class="n">linkage_method</span><span class="o">=</span><span class="s2">"single"</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Calculates the hierarchical risk parity (HRP) weights given a DataFrame of</span>
+<span class="sd">    returns.</span>
+
+<span class="sd">    Assets are clustered by the correlation of their returns and ordered so that</span>
+<span class="sd">    similar assets are next to each other. The ordered list is then halved again</span>
+<span class="sd">    and again, and each time the capital is split between the two halves in</span>
+<span class="sd">    inverse proportion to their variance. The weights are nonnegative and sum to</span>
+<span class="sd">    one. Unlike :func:`calc_mean_var_weights`, this uses no expected returns and</span>
+<span class="sd">    does not invert the covariance matrix, so it also works when the matrix is</span>
+<span class="sd">    singular, for example with more assets than observations.</span>
+
+<span class="sd">    Assets with no non-missing returns or only one distinct non-missing return</span>
+<span class="sd">    are excluded from the portfolio (their weight is set to NaN), as in</span>
+<span class="sd">    :func:`calc_inv_vol_weights`. If only one asset remains, it receives all the</span>
+<span class="sd">    weight. If none remain, all weights are NaN.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * returns (DataFrame): Returns for multiple securities with unique column labels.</span>
+<span class="sd">        * covar_method (str): Covariance matrix estimation method:</span>
+<span class="sd">          `ledoit-wolf &lt;http://www.ledoit.net/honey.pdf&gt;`_ (default) or ``standard``,</span>
+<span class="sd">          the sample covariance used in the paper. With two or more eligible</span>
+<span class="sd">          assets, ``ledoit-wolf`` requires complete returns for those assets.</span>
+<span class="sd">          ``standard`` uses pairwise complete observations and rejects an</span>
+<span class="sd">          indefinite covariance matrix.</span>
+<span class="sd">        * linkage_method (str): A ``scipy.cluster.hierarchy.linkage`` method applied to</span>
+<span class="sd">          the Euclidean distances between the assets' correlation-distance profiles</span>
+<span class="sd">          [default ``single``, as in the reference implementation].</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        Series {col_name: weight}</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        * ValueError: If return columns are duplicated, returns are complex or infinite, or the</span>
+<span class="sd">          covariance matrix is not finite, has a zero variance or, with ``standard``,</span>
+<span class="sd">          is not positive semidefinite.</span>
+
+<span class="sd">    Reference:</span>
+<span class="sd">        Lopez de Prado, Marcos, Building Diversified Portfolios that Outperform</span>
+<span class="sd">        Out-of-Sample (2016), Journal of Portfolio Management 42 (4), 59-69.</span>
+<span class="sd">        Available at SSRN: https://ssrn.com/abstract=2708678</span>
+
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="n">covar_method</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"ledoit-wolf"</span><span class="p">,</span> <span class="s2">"standard"</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span><span class="s2">"covar_method not implemented"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">returns</span><span class="o">.</span><span class="n">columns</span><span class="o">.</span><span class="n">is_unique</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"returns columns must be unique"</span><span class="p">)</span>
+
+    <span class="n">result</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span> <span class="n">index</span><span class="o">=</span><span class="n">returns</span><span class="o">.</span><span class="n">columns</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">"hrp"</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+    <span class="c1"># Positional labels keep the estimators independent of the asset identifiers.</span>
+    <span class="n">sample_columns</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">result</span><span class="p">)):</span>
+        <span class="n">column</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">to_numeric</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">iloc</span><span class="p">[:,</span> <span class="n">i</span><span class="p">])</span>
+        <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">iscomplexobj</span><span class="p">(</span><span class="n">column</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"returns must be real"</span><span class="p">)</span>
+        <span class="n">sample_columns</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">=</span> <span class="n">column</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">,</span> <span class="n">na_value</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span>
+    <span class="n">sample</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">(</span><span class="n">sample_columns</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">isinf</span><span class="p">(</span><span class="n">sample</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">())</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"returns must not be infinite"</span><span class="p">)</span>
+
+    <span class="n">active</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">flatnonzero</span><span class="p">(</span><span class="n">sample</span><span class="o">.</span><span class="n">max</span><span class="p">()</span> <span class="o">&gt;</span> <span class="n">sample</span><span class="o">.</span><span class="n">min</span><span class="p">())</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">active</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">2</span><span class="p">:</span>
+        <span class="n">result</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="n">active</span><span class="p">]</span> <span class="o">=</span> <span class="mf">1.0</span>
+        <span class="k">return</span> <span class="n">result</span>
+
+    <span class="c1"># The weights do not depend on the unit of the returns, but tiny or huge variances would underflow or overflow.</span>
+    <span class="n">sample</span> <span class="o">=</span> <span class="n">sample</span><span class="p">[</span><span class="n">active</span><span class="p">]</span>
+    <span class="n">sample</span> <span class="o">=</span> <span class="n">sample</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">nanmax</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">sample</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()))</span>
+    <span class="n">covariance</span> <span class="o">=</span> <span class="n">_calc_ledoit_wolf_covariance</span><span class="p">(</span><span class="n">sample</span><span class="p">)</span> <span class="k">if</span> <span class="n">covar_method</span> <span class="o">==</span> <span class="s2">"ledoit-wolf"</span> <span class="k">else</span> <span class="n">sample</span><span class="o">.</span><span class="n">cov</span><span class="p">()</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()</span>
+    <span class="n">variance</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">diagonal</span><span class="p">(</span><span class="n">covariance</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">covariance</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()</span> <span class="ow">or</span> <span class="p">(</span><span class="n">variance</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"covariance matrix must be finite with positive variances"</span><span class="p">)</span>
+
+    <span class="n">volatility</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">variance</span><span class="p">)</span>
+    <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">over</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+        <span class="n">correlation</span> <span class="o">=</span> <span class="n">covariance</span> <span class="o">/</span> <span class="n">volatility</span> <span class="o">/</span> <span class="n">volatility</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">correlation</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"correlation matrix must be finite"</span><span class="p">)</span>
+    <span class="n">np</span><span class="o">.</span><span class="n">fill_diagonal</span><span class="p">(</span><span class="n">correlation</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">covar_method</span> <span class="o">==</span> <span class="s2">"standard"</span><span class="p">:</span>
+        <span class="c1"># Validate in correlation units so a high-variance asset cannot mask an invalid block.</span>
+        <span class="n">_validate_covariance_psd</span><span class="p">(</span><span class="n">correlation</span><span class="p">)</span>
+    <span class="n">correlation</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">correlation</span><span class="p">,</span> <span class="o">-</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">)</span>
+    <span class="c1"># Compare assets by their distances to every asset, not only to each other.</span>
+    <span class="n">distance</span> <span class="o">=</span> <span class="n">scipy</span><span class="o">.</span><span class="n">spatial</span><span class="o">.</span><span class="n">distance</span><span class="o">.</span><span class="n">pdist</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">((</span><span class="mf">1.0</span> <span class="o">-</span> <span class="n">correlation</span><span class="p">)</span> <span class="o">/</span> <span class="mf">2.0</span><span class="p">))</span>
+    <span class="n">order</span> <span class="o">=</span> <span class="n">scipy</span><span class="o">.</span><span class="n">cluster</span><span class="o">.</span><span class="n">hierarchy</span><span class="o">.</span><span class="n">leaves_list</span><span class="p">(</span><span class="n">scipy</span><span class="o">.</span><span class="n">cluster</span><span class="o">.</span><span class="n">hierarchy</span><span class="o">.</span><span class="n">linkage</span><span class="p">(</span><span class="n">distance</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">linkage_method</span><span class="p">))</span>
+
+    <span class="n">result</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="n">active</span><span class="p">]</span> <span class="o">=</span> <span class="n">_bisect_hrp_weights</span><span class="p">(</span><span class="n">covariance</span><span class="p">,</span> <span class="n">order</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">result</span></div>
 
 
 
@@ -5872,6 +6001,7 @@ window.runMermaid = runMermaid;</script>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_risk_return</span> <span class="o">=</span> <span class="n">calc_risk_return_ratio</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_risk_return_ratio</span> <span class="o">=</span> <span class="n">calc_risk_return_ratio</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_erc_weights</span> <span class="o">=</span> <span class="n">calc_erc_weights</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_hrp_weights</span> <span class="o">=</span> <span class="n">calc_hrp_weights</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_inv_vol_weights</span> <span class="o">=</span> <span class="n">calc_inv_vol_weights</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_mean_var_weights</span> <span class="o">=</span> <span class="n">calc_mean_var_weights</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_clusters</span> <span class="o">=</span> <span class="n">calc_clusters</span>
