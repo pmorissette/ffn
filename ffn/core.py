@@ -2476,8 +2476,10 @@ def calc_mean_var_weights(returns, weight_bounds=(0.0, 1.0), rf=0.0, covar_metho
             [label if isinstance(label, (int, np.integer)) and int(label) != int(inferred) else inferred for label, inferred in zip(allocations, result.index)],
             dtype=object,
         )
-    # String inference can replace an addressable None or pd.NA label with NaN.
-    string_index_loses_marker = isinstance(result.index.dtype, pd.StringDtype) and any(label is None or label is pd.NA for label in allocations)
+    # String inference can replace an addressable missing label with a different object.
+    string_index_loses_marker = isinstance(result.index.dtype, pd.StringDtype) and any(
+        original is not inferred and pd.isna(original) for original, inferred in zip(allocations, result.index)
+    )
     if not result.index.is_unique or string_index_loses_marker:
         result.index = pd.Index(list(allocations), dtype=object, tupleize_cols=False)
     return result

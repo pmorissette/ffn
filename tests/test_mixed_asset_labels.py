@@ -123,7 +123,7 @@ def test_calc_erc_weights_mixed_non_integer_identifiers_preserve_metadata(dtype)
     assert returns.equals(original)
 
 
-@pytest.mark.parametrize("label", [None, pd.NA])
+@pytest.mark.parametrize("label", [None, pd.NA, float("nan"), np.float64("nan")])
 def test_mean_var_weights_remain_addressable_with_original_missing_label(label):
     columns = pd.Index(["stock", label], dtype=object)
     returns = pd.DataFrame(_TWO_ASSET_RETURNS, columns=columns)
