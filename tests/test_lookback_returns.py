@@ -65,6 +65,8 @@ def test_monthly_lookbacks_span_whole_months_after_a_weekend_or_holiday(freq, en
     [
         # Month-end prices followed by a mid-month one: Jan 31 is too late for Jan 26, and Dec 29 is used.
         (["2023-11-30", "2023-12-29", "2024-01-31", "2024-02-29", "2024-03-29", "2024-04-26"], "2023-12-29"),
+        # A Saturday before month-end still uses the same-day anchor.
+        (["2023-12-29", "2024-01-31", "2024-02-29", "2024-03-28", "2024-04-27"], "2023-12-29"),
         # A sparse history: Dec 31 is closer to the start on Jan 1 than Jan 4 is.
         (["2023-12-31", "2024-01-04", "2024-04-01"], "2023-12-31"),
         # January's price is on the start date itself, and the next one belongs to February.
@@ -85,6 +87,13 @@ def test_monthly_lookbacks_count_calendar_days_when_the_clocks_change():
     prices = pd.Series(1.0, index=dates.tz_localize("America/New_York"))
 
     assert ffn.core._lookback_prices(prices, 3).index[-1].day == 5
+
+
+def test_quarterly_lookback_keeps_the_last_price_before_the_start():
+    dates = pd.to_datetime(["2023-08-01", "2023-11-04", "2024-02-01"])
+    prices = pd.Series([100.0, 110.0, 120.0], index=dates)
+
+    assert ffn.PerformanceStats(prices).three_month == pytest.approx(0.20)
 
 
 def test_daily_lookbacks_ending_mid_month_keep_the_same_day():

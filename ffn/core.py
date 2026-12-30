@@ -1703,9 +1703,10 @@ def _lookback_prices(prices, months):
     Calendar month-ends follow the same rule; intervening weekend dates retain
     their day-number anchor.
 
-    With one price a month, a weekend or holiday can put the price of the starting
-    month just after that anchor: Apr 1 less three months is Jan 1, but January's
-    first business day is Jan 2. That price is used, not the one a month earlier.
+    With consecutive monthly observations, a holiday or weekend can put the
+    starting month's price just after the anchor. Use it if it is closer and no
+    more than four calendar days later. An intervening weekend at the end of the
+    series keeps its day-number anchor, except on the first day of the month.
     """
     end = prices.index[-1]
     last_business_day = pd.offsets.BMonthEnd().rollback(end + pd.offsets.MonthEnd(0))
@@ -1714,6 +1715,8 @@ def _lookback_prices(prices, months):
         return prices[months_elapsed <= end.year * 12 + end.month - months]
     start = end - pd.DateOffset(months=months)
     anchor = prices[:start]
+    if len(prices) - len(anchor) != months + 1 or (end.day_of_week >= 5 and end.day != 1):
+        return anchor
     following = prices.index[len(anchor)]
     closer = anchor.empty or following - start < start - anchor.index[-1]
     if (following.year, following.month) == (start.year, start.month) and closer and following.day - start.day <= 4:
@@ -1728,8 +1731,8 @@ def _lookback_cagr(prices, years, typical_period):
     """
     CAGR over a lookback of ``years`` ending at the last price, or NaN without enough history.
 
-    With at least yearly prices the window starts at the same anchor as the 3m, 6m and
-    1y lookbacks: the last price on or before its start (see :func:`_lookback_prices`).
+    With at least yearly prices the window uses the same anchor as the 3m, 6m and
+    1y lookbacks (see :func:`_lookback_prices`).
     Sparser prices keep the first price on or after the start.
     """
     if typical_period < pd.Timedelta("367 days"):
