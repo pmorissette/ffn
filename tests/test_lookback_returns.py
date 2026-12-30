@@ -69,6 +69,8 @@ def test_monthly_lookbacks_span_whole_months_after_a_weekend_or_holiday(freq, en
         (["2023-12-29", "2024-01-31", "2024-02-29", "2024-03-28", "2024-04-27"], "2023-12-29"),
         # Wednesday Apr 27 is too early to treat as the last business day of April.
         (["2021-12-31", "2022-01-31", "2022-02-28", "2022-03-31", "2022-04-27"], "2021-12-31"),
+        # A weekend after the first calendar day keeps its day-number anchor.
+        (["2021-01-04", "2021-02-03", "2021-03-02", "2021-04-02", "2021-05-02"], "2021-01-04"),
         # A sparse history: Dec 31 is closer to the start on Jan 1 than Jan 4 is.
         (["2023-12-31", "2024-01-04", "2024-04-01"], "2023-12-31"),
         # January's price is on the start date itself, and the next one belongs to February.

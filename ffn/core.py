@@ -1715,7 +1715,7 @@ def _lookback_prices(prices, months):
         return prices[months_elapsed <= end.year * 12 + end.month - months]
     start = end - pd.DateOffset(months=months)
     anchor = prices[:start]
-    if len(prices) - len(anchor) != months + 1:
+    if len(prices) - len(anchor) != months + 1 or (end.day_of_week >= 5 and end.day != 1):
         return anchor
     following = prices.index[len(anchor)]
     closer = anchor.empty or following - start < start - anchor.index[-1]
