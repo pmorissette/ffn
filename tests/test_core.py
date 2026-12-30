@@ -6961,6 +6961,71 @@ def test_performance_stats_log_returns_distinguish_actual_zero():
     pd.testing.assert_series_equal(stats.log_returns, expected)
 
 
+@mark.filterwarnings("error::RuntimeWarning")
+@mark.parametrize(
+    ("values", "expected_cagr", "expected_total_return"),
+    [
+        ([100.0, 0.0, 100.0, 110.0, 120.0], None, 0.2),
+        ([0.0, 100.0, 105.0, 110.0, 120.0], np.inf, np.inf),
+        ([100.0, 105.0, 110.0, 120.0, 0.0], -1.0, -1.0),
+        ([0.0, 0.0, 0.0, 0.0, 0.0], np.nan, np.nan),
+        ([100.0, 102.0, -5.0, 95.0, -10.0], np.nan, -1.1),
+        ([0.01, -0.02, 0.0, 0.03, -0.01], np.nan, -2.0),
+    ],
+    ids=["zero-middle", "zero-start", "zero-end", "all-zero", "negative-end", "returns-as-prices"],
+)
+def test_calc_stats_nonpositive_prices_emit_no_runtime_warnings(values, expected_cagr, expected_total_return):
+    """Zero and negative prices produce defined IEEE results without RuntimeWarnings."""
+    dates = pd.date_range("2020-01-01", periods=400, freq="B")
+    series = pd.Series([values[i % len(values)] for i in range(len(dates))], index=dates, name="asset")
+    # Preserve exact start/end values from the parametrized pattern.
+    series.iloc[: len(values)] = values
+    series.iloc[-1] = values[-1]
+    original = series.copy()
+
+    stats = series.calc_stats()
+    group = series.to_frame().calc_stats()
+
+    for result in (stats, group["asset"]):
+        if expected_cagr is None:
+            assert np.isfinite(result.cagr)
+        elif np.isnan(expected_cagr):
+            assert np.isnan(result.cagr)
+        else:
+            assert result.cagr == expected_cagr
+        if np.isnan(expected_total_return):
+            assert np.isnan(result.total_return)
+        else:
+            assert result.total_return == approx(expected_total_return)
+
+    pd.testing.assert_series_equal(series, original)
+
+
+@mark.filterwarnings("error::RuntimeWarning")
+def test_calc_cagr_and_to_log_returns_nonpositive_prices_emit_no_runtime_warnings():
+    """Direct calc_cagr and to_log_returns calls avoid RuntimeWarnings on nonpositive prices."""
+    dates = pd.date_range("2020-01-01", periods=5, freq=pd.offsets.YearEnd())
+    frame = pd.DataFrame(
+        {
+            "neg": [100.0, -5.0, 0.0, 10.0, -10.0],
+            "missing_outer": [np.nan, 100.0, 0.0, -10.0, np.nan],
+        },
+        index=dates,
+    )
+
+    cagr_df = ffn.calc_cagr(frame)
+    assert np.isnan(cagr_df["neg"])
+    assert np.isnan(cagr_df["missing_outer"])
+    assert np.isnan(ffn.calc_cagr(frame["neg"]))
+
+    log_ret = ffn.to_log_returns(frame)
+    assert np.isnan(log_ret["neg"].iloc[1])
+    assert log_ret["neg"].iloc[2] == -np.inf
+    assert np.isnan(log_ret["neg"].iloc[4])
+    assert log_ret["missing_outer"].iloc[2] == -np.inf
+    assert np.isnan(log_ret["missing_outer"].iloc[3])
+
+
 def test_statistics_specifications_preserve_rows_and_fresh_lists():
     expected = [
         ("start", "Start", "dt"),
