@@ -5279,6 +5279,8 @@ def resample_returns(returns, func, seed=0, num_trials=100):
             inferred = column.infer_objects()
             if inferred.dtype.kind not in "biufc":
                 continue
+            if any(value is None or value is pd.NA for value in column):
+                continue
             # A mixed integer/float column can lose large integers during inference.
             if inferred.dtype.kind in "fc" and any(
                 isinstance(value, (int, np.integer)) and int(value) != converted.item() for value, converted in zip(column, inferred.to_numpy())

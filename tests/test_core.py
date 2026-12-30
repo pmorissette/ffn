@@ -8505,7 +8505,7 @@ def test_resample_returns_callback_can_change_population(as_frame):
     assert returns.index.tolist() == ["b", "c"]
 
 
-@mark.parametrize("values", [[2**53 + 1, 0.5], [pd.Timestamp("2024-01-01"), None]])
+@mark.parametrize("values", [[2**53 + 1, 0.5], [pd.Timestamp("2024-01-01"), None], [0.5, None]])
 def test_resample_returns_dataframe_preserves_values_that_cannot_be_inferred(values):
     returns = pd.DataFrame({"asset": [0.01, -0.02]})
     trial_results = iter(values)
