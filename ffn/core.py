@@ -4858,7 +4858,7 @@ def calc_expected_max_sharpe(n_trials, sr_std):
             multiple-testing hurdle to zero.
 
     """
-    if not np.isfinite(n_trials) or n_trials < 1:
+    if n_trials < 1 or (not isinstance(n_trials, (int, np.integer)) and not isfinite(n_trials)):
         raise ValueError("n_trials must be finite and at least 1")
     if n_trials == 1:
         # No selection to correct for; sr_std is undefined for a single
@@ -4973,13 +4973,14 @@ def calc_deflated_sharpe_ratio(returns, trial_sharpe_ratios, rf=0.0, nperiods=No
 
     with np.errstate(over="ignore", invalid="ignore"):
         trial_std = trials.std(ddof=1)
+        trial_scale = 1.0
         if len(trials) > 1 and not np.isfinite(trial_std):
-            # The squared deviations can overflow even when the dispersion fits.
+            # Compute the hurdle in scaled units if the dispersion overflowed.
             trial_scale = trials.abs().max()
-            trial_std = (trials / trial_scale).std(ddof=1) * trial_scale
-            if not np.isfinite(trial_std):
+            if not np.isfinite(trial_scale):
                 return np.nan
-    sr0 = calc_expected_max_sharpe(len(trials), trial_std)
+            trial_std = (trials / trial_scale).std(ddof=1)
+        sr0 = calc_expected_max_sharpe(len(trials), trial_std) * trial_scale
 
     # Probabilistic Sharpe ratio of the winner against that hurdle,
     # adjusted for the skew and kurtosis of the same excess returns

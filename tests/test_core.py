@@ -5398,10 +5398,11 @@ def test_calc_sharpe(df):
     assert np.allclose(res, ar.mean() / ar.std() * np.sqrt(252))
 
 
-def test_calc_deflated_sharpe_with_large_finite_trial_dispersion():
+@mark.parametrize("scale", [1e300, 1.3e308])
+def test_calc_deflated_sharpe_with_large_finite_trial_dispersion(scale):
     returns = pd.Series([0.1, -0.2, 0.3, 0.005])
 
-    assert ffn.calc_deflated_sharpe_ratio(returns, [1e300, -1e300], annualized_trials=False) == 0.0
+    assert ffn.calc_deflated_sharpe_ratio(returns, [scale, -scale], annualized_trials=False) == 0.0
 
 
 def test_calc_expected_max_sharpe():
@@ -5410,6 +5411,7 @@ def test_calc_expected_max_sharpe():
     # The sample std of a single trial is NaN; that path must stay usable
     assert ffn.calc_expected_max_sharpe(1, np.nan) == 0.0
     assert ffn.calc_expected_max_sharpe(50, 0.0) == 0.0
+    assert ffn.calc_expected_max_sharpe(10**20, 0.0) == 0.0
     assert ffn.calc_expected_max_sharpe(5, Fraction(1, 2)) == ffn.calc_expected_max_sharpe(5, 0.5)
 
     # An impossible dispersion must not silently drop the hurdle to zero
