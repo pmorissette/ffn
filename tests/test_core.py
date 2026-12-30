@@ -8244,6 +8244,25 @@ def test_resample_returns(df):
     assert np.all(np.abs((sample_mean - resampled_mean) / std_resampled_means) < 3)
 
 
+def test_resample_returns_dataframe_matches_series_columns(df):
+    returns = df.to_returns().dropna()
+
+    actual = ffn.resample_returns(returns, lambda sample: sample.mean(), num_trials=20)
+
+    for column in returns:
+        expected = ffn.resample_returns(returns[column], lambda sample: sample.mean(), num_trials=20)
+        pd.testing.assert_series_equal(actual[column], expected, check_names=False)
+    assert "mean" in actual.describe().index
+
+
+def test_resample_returns_dataframe_keeps_boolean_statistics(df):
+    returns = df.to_returns().dropna()
+
+    actual = ffn.resample_returns(returns, lambda sample: sample.mean() > 0, num_trials=20)
+
+    assert (actual.dtypes == bool).all()
+
+
 def test_resample_returns_duplicate_labels():
     """Sample Series and DataFrame rows positionally when labels repeat."""
     returns = pd.Series([10.0, 20.0, 30.0], index=["a", "a", "b"])
@@ -8263,7 +8282,7 @@ def test_resample_returns_duplicate_labels():
     sample_sizes = ffn.resample_returns(returns, len, seed=0, num_trials=8)
     sample_stats = ffn.resample_returns(returns, pd.DataFrame.sum, seed=0, num_trials=8)
 
-    expected = pd.DataFrame({"first": expected, "second": expected / 10}, dtype=object)
+    expected = pd.DataFrame({"first": expected, "second": expected / 10})
     pd.testing.assert_frame_equal(sample_stats, expected)
     np.testing.assert_array_equal(sample_sizes.to_numpy(dtype=int), np.full((8, 2), 3))
     pd.testing.assert_frame_equal(returns, original)
@@ -8360,7 +8379,7 @@ def test_resample_returns_advances_numpy_integer_seeds(as_frame, as_array, seed_
     assert len(calls) == trials
     np.testing.assert_array_equal(seed, np.array(initial_seed, dtype=seed_type))
     if as_frame:
-        pd.testing.assert_frame_equal(actual, pd.DataFrame(calls, dtype=object))
+        pd.testing.assert_frame_equal(actual, pd.DataFrame(calls))
         pd.testing.assert_frame_equal(returns, original)
     else:
         pd.testing.assert_series_equal(actual, pd.Series(calls, dtype=float))
@@ -8426,7 +8445,7 @@ def test_resample_returns_preserves_seeded_callbacks(as_frame, dtype, seed):
     np.testing.assert_array_equal(after[1], random_state[1])
     assert after[0] == random_state[0] and after[2:] == random_state[2:]
     if as_frame:
-        expected = pd.DataFrame(expected_statistics, dtype=object)
+        expected = pd.DataFrame(expected_statistics)
         pd.testing.assert_frame_equal(actual, expected)
         pd.testing.assert_frame_equal(returns, original)
     else:
@@ -8585,10 +8604,21 @@ def test_resample_returns_callback_can_change_population(as_frame):
     # Seed 0 draws a,b,a; seed 1 draws c,c,b from the remaining population.
     assert calls == [3, 3]
     if as_frame:
-        pd.testing.assert_frame_equal(actual, pd.DataFrame({"return": [4.0, 8.0]}, dtype=object))
+        pd.testing.assert_frame_equal(actual, pd.DataFrame({"return": [4.0, 8.0]}))
     else:
         pd.testing.assert_series_equal(actual, pd.Series([4.0, 8.0]))
     assert returns.index.tolist() == ["b", "c"]
+
+
+@mark.parametrize("values", [[2**53 + 1, 0.5], [pd.Timestamp("2024-01-01"), None], [0.5, None]])
+def test_resample_returns_dataframe_preserves_values_that_cannot_be_inferred(values):
+    returns = pd.DataFrame({"asset": [0.01, -0.02]})
+    trial_results = iter(values)
+
+    result = ffn.resample_returns(returns, lambda _: next(trial_results), num_trials=2)
+
+    assert result["asset"].dtype == object
+    assert result["asset"].tolist() == values
 
 
 def test_monthly_returns():
