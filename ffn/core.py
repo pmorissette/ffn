@@ -8,6 +8,7 @@ from collections import defaultdict as _defaultdict
 from datetime import timedelta
 from decimal import Decimal
 from math import comb as _comb
+from math import isfinite
 from zoneinfo import ZoneInfo
 
 import matplotlib
@@ -4863,7 +4864,7 @@ def calc_expected_max_sharpe(n_trials, sr_std):
         # No selection to correct for; sr_std is undefined for a single
         # trial (e.g. the NaN sample std calc_deflated_sharpe_ratio passes).
         return 0.0
-    if not np.isfinite(sr_std) or sr_std < 0:
+    if not isfinite(sr_std) or sr_std < 0:
         raise ValueError("sr_std must be finite and non-negative")
     if sr_std == 0:
         return 0.0
@@ -4970,7 +4971,15 @@ def calc_deflated_sharpe_ratio(returns, trial_sharpe_ratios, rf=0.0, nperiods=No
     if not spread > 4 * np.finfo(float).eps * scale:
         return np.nan
 
-    sr0 = calc_expected_max_sharpe(len(trials), trials.std(ddof=1))
+    with np.errstate(over="ignore", invalid="ignore"):
+        trial_std = trials.std(ddof=1)
+        if len(trials) > 1 and not np.isfinite(trial_std):
+            # The squared deviations can overflow even when the dispersion fits.
+            trial_scale = trials.abs().max()
+            trial_std = (trials / trial_scale).std(ddof=1) * trial_scale
+            if not np.isfinite(trial_std):
+                return np.nan
+    sr0 = calc_expected_max_sharpe(len(trials), trial_std)
 
     # Probabilistic Sharpe ratio of the winner against that hurdle,
     # adjusted for the skew and kurtosis of the same excess returns
