@@ -5287,6 +5287,26 @@ def test_calc_prob_mom_dataframe_against_series_benchmark():
         assert np.isclose(result[col], frame[col].calc_prob_mom(benchmark))
 
 
+@mark.parametrize("other_dtype", [object, float], ids=["object", "mixed"])
+def test_calc_prob_mom_numeric_object_columns(other_dtype):
+    frame = pd.DataFrame(
+        {
+            "up": pd.Series([0.0, 0.02, np.nan], dtype=object),
+            "down": pd.Series([0.0, -0.01, -0.02], dtype=other_dtype),
+            "single": pd.Series([np.nan, 0.01, np.nan], dtype=other_dtype),
+        }
+    )
+    frame.columns = pd.Index(["asset", "asset", "single"], name="funds")
+    original = frame.copy()
+    benchmark = pd.Series(0.0, index=frame.index)
+
+    # t = 1 on one degree of freedom, t = -sqrt(3) on two, and one insufficient sample.
+    expected = pd.Series([0.75, 0.5 - 0.5 * np.sqrt(3 / 5), np.nan], index=frame.columns)
+    pd.testing.assert_series_equal(ffn.calc_prob_mom(frame, benchmark), expected)
+    pd.testing.assert_series_equal(benchmark.calc_prob_mom(frame), 1 - expected)
+    pd.testing.assert_frame_equal(frame, original)
+
+
 def test_calc_prob_mom_dataframe_ignores_unaligned_observations():
     """Test that the per-column sample size still excludes NaN and non-overlapping dates"""
     returns, benchmark = _diff_series(250)
