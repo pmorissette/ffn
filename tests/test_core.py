@@ -6984,7 +6984,7 @@ def test_calc_stats_nonpositive_prices_emit_no_runtime_warnings(values, expected
 @mark.filterwarnings("error::RuntimeWarning")
 def test_calc_cagr_and_to_log_returns_nonpositive_prices_emit_no_runtime_warnings():
     """Direct calc_cagr and to_log_returns calls avoid RuntimeWarnings on nonpositive prices."""
-    dates = pd.date_range("2020-01-01", periods=5, freq="YE")
+    dates = pd.date_range("2020-01-01", periods=5, freq=pd.offsets.YearEnd())
     frame = pd.DataFrame(
         {
             "neg": [100.0, -5.0, 0.0, 10.0, -10.0],
