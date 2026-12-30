@@ -5273,8 +5273,19 @@ def resample_returns(returns, func, seed=0, num_trials=100):
         sample.index = sample_index
         stats.loc[i] = func(sample)
 
-    # DataFrame results are collected in object columns; restore their numeric dtypes.
-    return stats.infer_objects()
+    if isinstance(stats, pd.DataFrame):
+        for i in range(stats.shape[1]):
+            column = stats.iloc[:, i]
+            inferred = column.infer_objects()
+            if inferred.dtype.kind not in "biufc":
+                continue
+            # A mixed integer/float column can lose large integers during inference.
+            if inferred.dtype.kind in "fc" and any(
+                isinstance(value, (int, np.integer)) and int(value) != converted.item() for value, converted in zip(column, inferred.to_numpy())
+            ):
+                continue
+            stats.isetitem(i, inferred)
+    return stats
 
 
 def extend_pandas():
