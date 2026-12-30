@@ -2185,6 +2185,9 @@ def calc_prob_mom(returns, other_returns):
     n = diff_rets.count()
     ir = _calc_information_ratio(diff_rets, returns, other_returns)
     t_stat = ir * np.sqrt(n)
+    # Numeric object columns can leave the entire Series object-typed, which SciPy rejects.
+    if isinstance(t_stat, pd.Series) and t_stat.dtype == object:
+        t_stat = t_stat.astype(float)
     prob = t.cdf(t_stat, n - 1)
 
     # t.cdf drops the labels, so put them back for column-wise input
