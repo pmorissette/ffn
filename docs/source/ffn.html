@@ -957,6 +957,12 @@ passing an annualized dispersion returns an annualized hurdle.</p>
 </ul>
 </p>
 </dd>
+<dt class="field-odd">Raises<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>* ValueError</strong> – If <code class="docutils literal notranslate"><span class="pre">n_trials</span></code> is not finite or below 1, or if
+    <code class="docutils literal notranslate"><span class="pre">sr_std</span></code> is negative or non-finite for more than one trial.
+    A negative or missing dispersion must not silently drop the
+    multiple-testing hurdle to zero.</p>
+</dd>
 </dl>
 </dd></dl>
 
