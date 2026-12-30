@@ -511,7 +511,21 @@ class PerformanceStats:
         self.monthly_returns = self.monthly_prices.to_returns()
         mr = self.monthly_returns
 
+        def first_month_return():
+            try:
+                return _endpoint_price_ratio(dp, dp.iloc[0], float(mp.iloc[0])) - 1
+            except ZeroDivisionError:
+                return 0
+
         if len(mr) < 2:
+            # There is no month-to-month return yet, but the daily prices
+            # already give the partial month's return and YTD.
+            if len(mr) == 1:
+                first = mr.index[0]
+                row = dict.fromkeys(range(1, 13), 0)
+                row[first.month] = first_month_return()
+                row[13] = self.ytd
+                self.return_table[first.year] = row
             return
 
         # Use the same annual endpoints for the return table and yearly statistics.
@@ -558,10 +572,7 @@ class PerformanceStats:
                 self.return_table[idx.year][idx.month] = np.nan if pd.isna(value) else value
             # add first month
             fidx = mr.index[0]
-            try:
-                self.return_table[fidx.year][fidx.month] = _endpoint_price_ratio(dp, dp.iloc[0], float(mp.iloc[0])) - 1
-            except ZeroDivisionError:
-                self.return_table[fidx.year][fidx.month] = 0
+            self.return_table[fidx.year][fidx.month] = first_month_return()
 
             # Compounding known months drops price changes across gaps. For the first
             # year and years after an empty year, use calc_ytd's daily baseline.

@@ -116,3 +116,30 @@ def test_win_percentages_skip_periods_without_data():
     # every observed period is a gain, so the missing ones must not count as losses
     assert stats.pos_month_perc == 1.0
     assert stats.win_year_perc == 1.0
+
+
+@pytest.mark.parametrize("dtype", ["float64", "Float64"])
+def test_return_table_includes_a_single_partial_month(dtype):
+    # SapCoin lost 99% of its value between 1 and 29 February.
+    dates = pd.to_datetime(["2024-01-31", "2024-02-01", "2024-02-15", "2024-02-29"])
+    prices = pd.Series([100, 100, np.nan, 1], index=dates, dtype=dtype, name="SapCoin")
+    selected = ffn.PerformanceStats(prices)
+    selected.set_date_range(start="2024-02")
+
+    for stats in (selected, ffn.PerformanceStats(prices.iloc[1:])):
+        assert isinstance(stats.return_table, pd.DataFrame)
+        assert stats.return_table.index.tolist() == [2024]
+        row = stats.return_table.loc[2024]
+        assert row["Feb"] == pytest.approx(-0.99)
+        assert row["YTD"] == pytest.approx(-0.99)
+        assert row.drop(["Feb", "YTD"]).eq(0).all()
+        assert pd.isna(stats.monthly_mean)
+
+
+def test_first_month_return_is_unchanged_by_missing_tail():
+    dates = pd.to_datetime(["2024-02-01", "2024-02-29", "2024-03-01"])
+    prices = pd.Series([100, 100.025, np.nan], index=dates, dtype="float32")
+
+    partial = ffn.PerformanceStats(prices.iloc[:2])
+    padded = ffn.PerformanceStats(prices)
+    assert partial.return_table.at[2024, "Feb"] == padded.return_table.at[2024, "Feb"]
