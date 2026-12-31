@@ -8,7 +8,9 @@ from collections import defaultdict as _defaultdict
 from datetime import timedelta
 from decimal import Decimal
 from math import comb as _comb
+from math import exp as _exp
 from math import isfinite
+from math import log as _log
 from zoneinfo import ZoneInfo
 
 import matplotlib
@@ -5109,6 +5111,21 @@ def calc_beta_fragility(returns, benchmark_returns):
     return _reduce_with_benchmark(returns, benchmark_returns, beta_fragility)
 
 
+def _inv_normal_survival(log_inv_p):
+    """Return Phi^{-1}(1 - p) accurately given log(1 / p) > 0 without right-tail cancellation."""
+    if log_inv_p < 690.0:
+        return float(scipy.stats.norm.isf(_exp(-log_inv_p)))
+    # For p <= 1e-300 (including float64 underflow and arbitrary-precision Python ints),
+    # solve -log(1 - Phi(z)) = log_inv_p via Newton steps on the asymptotic Mills expansion.
+    z = np.sqrt(2.0 * log_inv_p - _log(4.0 * np.pi * log_inv_p))
+    for _ in range(5):
+        inv_z2 = 1.0 / (z * z)
+        series = 1.0 - inv_z2 + 3.0 * inv_z2**2 - 15.0 * inv_z2**3 + 105.0 * inv_z2**4
+        f = 0.5 * z * z + _log(z) + 0.5 * _log(2.0 * np.pi) - _log(series) - log_inv_p
+        z -= f / (z + 1.0 / z)
+    return float(z)
+
+
 def calc_expected_max_sharpe(n_trials, sr_std):
     """
     Calculates the expected maximum `Sharpe ratio <https://www.investopedia.com/terms/s/sharperatio.asp>`_
@@ -5147,7 +5164,8 @@ def calc_expected_max_sharpe(n_trials, sr_std):
         raise ValueError("sr_std must be finite and non-negative")
     if sr_std == 0:
         return 0.0
-    return sr_std * ((1 - np.euler_gamma) * scipy.stats.norm.ppf(1 - 1 / n_trials) + np.euler_gamma * scipy.stats.norm.ppf(1 - 1 / (n_trials * np.e)))
+    log_n = float(_log(n_trials))
+    return sr_std * ((1 - np.euler_gamma) * _inv_normal_survival(log_n) + np.euler_gamma * _inv_normal_survival(log_n + 1.0))
 
 
 def calc_deflated_sharpe_ratio(returns, trial_sharpe_ratios, rf=0.0, nperiods=None, annualized_trials=True):
