@@ -212,3 +212,34 @@ def test_tracking_error_tolerance_preserves_each_columns_precision(metric):
     )
 
     pd.testing.assert_series_equal(function(returns, benchmarks), expected)
+
+
+@pytest.mark.parametrize("dtype", ["uint8", "uint64", "UInt16", "UInt64"])
+def test_unsigned_benchmark_differences_keep_their_sign(dtype):
+    returns = pd.Series([1, 2, 0], dtype=dtype)
+    benchmark = pd.Series([2, 2, 2], dtype=dtype)
+
+    # The differences are -1, 0, -2, with sample standard deviation 1.
+    assert ffn.calc_information_ratio(returns, benchmark) == pytest.approx(-1.0)
+    # Student t CDF at -sqrt(3) with two degrees of freedom.
+    assert ffn.calc_prob_mom(returns, benchmark) == pytest.approx((1 - np.sqrt(3 / 5)) / 2)
+
+
+@pytest.mark.parametrize("metric", [ffn.calc_information_ratio, ffn.calc_prob_mom])
+def test_unsigned_benchmark_uses_paired_observations(metric):
+    returns = pd.DataFrame({"asset": pd.Series([1, 2, 0, None], dtype="UInt32"), "other": [0.1, 0.2, 0.3, 0.4]})
+    benchmark = pd.Series([2, 2, 2, 3], dtype="UInt32")
+    expected = metric(returns.astype(float), benchmark.astype(float))
+
+    actual = metric(returns, benchmark)
+    pd.testing.assert_index_equal(actual.index, returns.columns)
+    np.testing.assert_allclose(actual.to_numpy(dtype=float), expected.to_numpy(dtype=float), rtol=1e-12, atol=1e-14)
+
+
+def test_unsigned_benchmark_subtracts_before_rounding_large_integers():
+    base = 2**60
+    returns = pd.Series([base + 1, base + 4096, base + 8193], dtype="uint64")
+    benchmark = pd.Series([base] * 3, dtype="uint64")
+    differences = np.array([1.0, 4096.0, 8193.0])
+
+    assert ffn.calc_information_ratio(returns, benchmark) == pytest.approx(differences.mean() / differences.std(ddof=1))
