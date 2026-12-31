@@ -2323,6 +2323,39 @@ def test_get_num_days_required():
     assert actual >= 3
 
 
+@mark.parametrize("perc_required", [-0.1, 1.1, np.nan, np.inf, pd.NA, np.complex128(0.9 + 0.1j)])
+def test_get_num_days_required_rejects_impossible_percentage(perc_required):
+    # A negative requirement would make any amount of data look sufficient,
+    # and a requirement above 100% can never be met.
+    with raises(ValueError, match="perc_required must be between 0 and 1"):
+        ffn.core.get_num_days_required(pd.DateOffset(days=30), perc_required=perc_required)
+
+
+@mark.parametrize("annualization_factor", [0, -252, np.nan, np.inf, pd.NA, np.complex128(252 + 1j)])
+def test_get_num_days_required_rejects_impossible_annualization_factor(annualization_factor):
+    with raises(ValueError, match="annualization_factor must be positive and finite"):
+        ffn.core.get_num_days_required(
+            pd.DateOffset(days=365), period="y", annualization_factor=annualization_factor
+        )
+
+
+@mark.parametrize("offset", [pd.DateOffset(days=-30), pd.offsets.MonthEnd(0)])
+def test_get_num_days_required_rejects_forward_lookback(offset):
+    with raises(ValueError, match="offset must not move the lookback start after the reference date"):
+        ffn.core.get_num_days_required(offset)
+
+
+def test_get_num_days_required_rejects_missing_offset():
+    with raises(ValueError, match="offset must not be missing"):
+        ffn.core.get_num_days_required(pd.NaT)
+
+
+def test_get_num_days_required_accepts_zero_and_ignores_unused_annualization():
+    assert ffn.core.get_num_days_required(pd.DateOffset(days=0)) == 0.0
+    assert ffn.core.get_num_days_required(pd.DateOffset(days=365), period="y", perc_required=0) == 0.0
+    assert ffn.core.get_num_days_required(pd.DateOffset(days=30), annualization_factor=np.nan) == ffn.core.get_num_days_required(pd.DateOffset(days=30))
+
+
 def test_asfreq_actual():
     a = pd.Series(
         {pd.to_datetime("2010-02-27"): 100, pd.to_datetime("2010-03-25"): 200}
