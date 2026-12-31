@@ -5277,6 +5277,507 @@ def calc_prob_backtest_overfitting(trial_returns, n_blocks=16, metric=None, full
     return pbo
 
 
+def _validate_unit_interval_param(value, name):
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.number)):
+        raise TypeError(f"{name} must be a real number strictly between 0 and 1")
+    value = float(value)
+    if not np.isfinite(value) or not (0.0 < value < 1.0):
+        raise ValueError(f"{name} must be strictly between 0 and 1")
+    return value
+
+
+def _validate_var_hits(hits):
+    if isinstance(hits, pd.DataFrame):
+        raise TypeError("hits must be a 1-d boolean or binary sequence")
+    arr = np.asarray(hits)
+    if arr.ndim != 1:
+        raise ValueError("hits must be 1-dimensional")
+    if arr.size == 0:
+        raise ValueError("hits must not be empty")
+    if arr.dtype == np.dtype(bool):
+        return arr.copy()
+    try:
+        vals = arr.astype(float)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("hits must contain only binary (0/1 or bool) values") from exc
+    if not np.isfinite(vals).all() or not np.isin(vals, (0.0, 1.0)).all():
+        raise ValueError("hits must contain only binary (0/1 or bool) values")
+    return vals == 1.0
+
+
+def _align_returns_and_var(returns, var):
+    if isinstance(returns, pd.DataFrame):
+        raise TypeError("returns must be a 1-d Series or array-like")
+    if isinstance(returns, pd.Series):
+        ret = returns.astype(float)
+    else:
+        ret_arr = np.asarray(returns, dtype=float)
+        if ret_arr.ndim != 1:
+            raise ValueError("returns must be 1-dimensional")
+        ret = pd.Series(ret_arr, dtype=float)
+
+    if isinstance(var, pd.DataFrame):
+        raise TypeError("var must be a scalar, 1-d Series, or 1-d array-like")
+    if isinstance(var, (bool, np.bool_)):
+        raise TypeError("var must be numeric, not bool")
+    if np.isscalar(var):
+        v = pd.Series(float(var), index=ret.index, dtype=float)
+    elif isinstance(var, pd.Series):
+        ret, v = ret.align(var.astype(float), join="inner")
+    else:
+        v_arr = np.asarray(var, dtype=float)
+        if v_arr.ndim != 1:
+            raise ValueError("var must be 1-dimensional")
+        if v_arr.size != ret.size:
+            raise ValueError("returns and var must have the same length")
+        v = pd.Series(v_arr, index=ret.index, dtype=float)
+
+    valid = ret.notna() & v.notna()
+    return ret.loc[valid], v.loc[valid]
+
+
+def _kupiec_pof_from_counts(exceptions, n_obs, prob):
+    n_non = n_obs - exceptions
+    l0 = exceptions * np.log(prob) + n_non * np.log1p(-prob)
+    if exceptions == 0 or exceptions == n_obs:
+        l1 = 0.0
+    else:
+        p_hat = exceptions / n_obs
+        l1 = exceptions * np.log(p_hat) + n_non * np.log1p(-p_hat)
+    lr_uc = max(0.0, float(2.0 * (l1 - l0)))
+    p_value = float(scipy.stats.chi2.sf(lr_uc, df=1))
+    return lr_uc, p_value
+
+
+def _christoffersen_ind_from_hits(hits_arr):
+    if hits_arr.size < 2:
+        raise ValueError("hits must contain at least 2 observations")
+    prev = hits_arr[:-1]
+    curr = hits_arr[1:]
+    n00 = int(np.count_nonzero(~prev & ~curr))
+    n01 = int(np.count_nonzero(~prev & curr))
+    n10 = int(np.count_nonzero(prev & ~curr))
+    n11 = int(np.count_nonzero(prev & curr))
+
+    n0 = n00 + n01
+    n1 = n10 + n11
+    n_to_0 = n00 + n10
+    n_to_1 = n01 + n11
+    n_trans = n0 + n1
+
+    if n_to_0 == 0 or n_to_1 == 0:
+        l0 = 0.0
+    else:
+        pi2 = n_to_1 / n_trans
+        l0 = n_to_0 * np.log1p(-pi2) + n_to_1 * np.log(pi2)
+
+    pi01 = n01 / n0 if n0 > 0 else np.nan
+    pi11 = n11 / n1 if n1 > 0 else np.nan
+    l1 = 0.0
+    if n00 > 0 and n01 > 0:
+        l1 += n00 * np.log1p(-pi01) + n01 * np.log(pi01)
+    if n10 > 0 and n11 > 0:
+        l1 += n10 * np.log1p(-pi11) + n11 * np.log(pi11)
+
+    lr_ind = max(0.0, float(2.0 * (l1 - l0)))
+    p_value = float(scipy.stats.chi2.sf(lr_ind, df=1))
+    transitions = {"n00": n00, "n01": n01, "n10": n10, "n11": n11}
+    return lr_ind, p_value, transitions, float(pi01), float(pi11)
+
+
+def _basel_zone_from_counts(exceptions, n_obs, prob):
+    cum_prob = float(scipy.stats.binom.cdf(exceptions, n_obs, prob))
+    if cum_prob < 0.95:
+        zone = "green"
+    elif cum_prob < 0.9999:
+        zone = "yellow"
+    else:
+        zone = "red"
+    return zone, cum_prob
+
+
+def calc_var_exceptions(returns, var):
+    """
+    Calculates the boolean Value-at-Risk (VaR) exception indicator ``-returns > var``.
+
+    Follows the VaR backtesting sign convention where ``var`` is reported as a
+    positive loss threshold (for example, ``0.02`` for a 2% VaR, i.e. the
+    negation of :func:`calc_value_at_risk`). Pairs where either ``returns`` or
+    ``var`` is missing (NaN) are dropped; Series inputs are inner-aligned on
+    their index.
+
+    Args:
+        * returns (Series, array-like): Realized return series.
+        * var (float, Series, array-like): Reported VaR expressed as positive
+            loss thresholds.
+
+    Returns:
+        * Series: Boolean Series of VaR exceptions indexed by aligned valid
+            observations.
+    """
+    ret, v = _align_returns_and_var(returns, var)
+    return pd.Series((-ret.to_numpy()) > v.to_numpy(), index=ret.index, dtype=bool)
+
+
+def calc_kupiec_pof(hits, prob=0.01, full_output=False):
+    """
+    Calculates Kupiec's (1995) Proportion of Failures (POF) unconditional
+    coverage likelihood ratio test for VaR exceptions.
+
+    Tests whether the observed exception rate equals the nominal VaR tail
+    probability ``prob``. Under the null hypothesis the likelihood ratio
+    statistic follows a chi-squared distribution with 1 degree of freedom.
+
+    Source: Kupiec, P. H. (1995), "Techniques for Verifying the Accuracy of
+    Risk Measurement Models", Journal of Derivatives, 3(2), 73-84.
+
+    Args:
+        * hits (Series, array-like): 1-d binary (bool or 0/1) VaR exception
+            indicator.
+        * prob (float): Nominal VaR exception probability in (0, 1). Defaults
+            to 0.01.
+        * full_output (bool): If True, return a dict with the statistic,
+            p-value, exception count, sample size, and rates.
+
+    Returns:
+        * float -- p-value of the test, or a dict when ``full_output`` is True.
+    """
+    hits_arr = _validate_var_hits(hits)
+    prob = _validate_unit_interval_param(prob, "prob")
+    n_obs = int(hits_arr.size)
+    exceptions = int(np.count_nonzero(hits_arr))
+    lr_uc, p_value = _kupiec_pof_from_counts(exceptions, n_obs, prob)
+    if full_output:
+        return {
+            "statistic": lr_uc,
+            "p_value": p_value,
+            "exceptions": exceptions,
+            "n_obs": n_obs,
+            "exception_rate": exceptions / n_obs,
+            "expected_rate": prob,
+        }
+    return p_value
+
+
+def calc_christoffersen_independence(hits, full_output=False):
+    """
+    Calculates Christoffersen's (1998) first-order Markov independence
+    likelihood ratio test for VaR exceptions.
+
+    Tests whether VaR exceptions are serially independent against a first-order
+    Markov alternative. Under the null hypothesis the likelihood ratio
+    statistic follows a chi-squared distribution with 1 degree of freedom.
+
+    Source: Christoffersen, P. F. (1998), "Evaluating Interval Forecasts",
+    International Economic Review, 39(4), 841-862.
+
+    Args:
+        * hits (Series, array-like): 1-d binary (bool or 0/1) VaR exception
+            indicator with at least 2 observations.
+        * full_output (bool): If True, return a dict with the statistic,
+            p-value, transition counts, and conditional probabilities.
+
+    Returns:
+        * float -- p-value of the test, or a dict when ``full_output`` is True.
+    """
+    hits_arr = _validate_var_hits(hits)
+    lr_ind, p_value, transitions, pi01, pi11 = _christoffersen_ind_from_hits(hits_arr)
+    if full_output:
+        return {
+            "statistic": lr_ind,
+            "p_value": p_value,
+            "transitions": transitions,
+            "pi01": pi01,
+            "pi11": pi11,
+        }
+    return p_value
+
+
+def calc_christoffersen_conditional_coverage(hits, prob=0.01, full_output=False):
+    """
+    Calculates Christoffersen's (1998) conditional coverage likelihood ratio
+    test for VaR exceptions.
+
+    Jointly tests unconditional coverage and serial independence via
+    ``LR_cc = LR_uc + LR_ind``, which follows a chi-squared distribution with
+    2 degrees of freedom under the null hypothesis.
+
+    Source: Christoffersen, P. F. (1998), "Evaluating Interval Forecasts",
+    International Economic Review, 39(4), 841-862.
+
+    Args:
+        * hits (Series, array-like): 1-d binary (bool or 0/1) VaR exception
+            indicator with at least 2 observations.
+        * prob (float): Nominal VaR exception probability in (0, 1). Defaults
+            to 0.01.
+        * full_output (bool): If True, return a dict with the combined
+            statistic, p-value, component statistics, and counts.
+
+    Returns:
+        * float -- p-value of the test, or a dict when ``full_output`` is True.
+    """
+    hits_arr = _validate_var_hits(hits)
+    prob = _validate_unit_interval_param(prob, "prob")
+    n_obs = int(hits_arr.size)
+    exceptions = int(np.count_nonzero(hits_arr))
+    lr_uc, p_uc = _kupiec_pof_from_counts(exceptions, n_obs, prob)
+    lr_ind, p_ind, _, _, _ = _christoffersen_ind_from_hits(hits_arr)
+    lr_cc = lr_uc + lr_ind
+    p_value = float(scipy.stats.chi2.sf(lr_cc, df=2))
+    if full_output:
+        return {
+            "statistic": lr_cc,
+            "p_value": p_value,
+            "lr_uc": lr_uc,
+            "lr_ind": lr_ind,
+            "p_value_uc": p_uc,
+            "p_value_ind": p_ind,
+            "exceptions": exceptions,
+            "n_obs": n_obs,
+        }
+    return p_value
+
+
+def calc_basel_traffic_light(hits, prob=0.01, window=250, full_output=False):
+    """
+    Classifies a VaR exception sequence into the Basel Committee (1996)
+    traffic-light zone (``"green"``, ``"yellow"``, or ``"red"``).
+
+    Evaluates the cumulative binomial probability ``P(X <= exceptions)`` over
+    the most recent ``window`` observations (or the full sample if ``window`` is
+    None or exceeds the sample length):
+
+    * ``"green"``: ``P(X <= exceptions) < 0.95`` (0-4 exceptions for 250 days at 1% VaR)
+    * ``"yellow"``: ``0.95 <= P(X <= exceptions) < 0.9999`` (5-9 exceptions)
+    * ``"red"``: ``P(X <= exceptions) >= 0.9999`` (10+ exceptions)
+
+    Source: Basel Committee on Banking Supervision (1996), "Supervisory
+    Framework for the Use of 'Backtesting' in Conjunction with the Internal
+    Models Approach to Market Risk Capital Requirements".
+
+    Args:
+        * hits (Series, array-like): 1-d binary (bool or 0/1) VaR exception
+            indicator.
+        * prob (float): Nominal VaR exception probability in (0, 1). Defaults
+            to 0.01.
+        * window (int or None): Number of trailing observations to evaluate.
+            Defaults to 250. Pass None to evaluate all observations.
+        * full_output (bool): If True, return a dict with the zone, exception
+            count, window length, and binomial cumulative probability.
+
+    Returns:
+        * str -- ``"green"``, ``"yellow"``, or ``"red"``, or a dict when
+            ``full_output`` is True.
+    """
+    hits_arr = _validate_var_hits(hits)
+    prob = _validate_unit_interval_param(prob, "prob")
+    if window is not None:
+        if isinstance(window, (bool, np.bool_)) or not isinstance(window, (int, np.integer)) or int(window) < 1:
+            raise ValueError("window must be a positive integer or None")
+        sample = hits_arr[-int(window) :]
+    else:
+        sample = hits_arr
+    n_obs = int(sample.size)
+    exceptions = int(np.count_nonzero(sample))
+    zone, cum_prob = _basel_zone_from_counts(exceptions, n_obs, prob)
+    if full_output:
+        return {
+            "zone": zone,
+            "exceptions": exceptions,
+            "n_obs": n_obs,
+            "cumulative_prob": cum_prob,
+            "prob": prob,
+        }
+    return zone
+
+
+_VAR_PANEL_TESTS = frozenset({"kupiec", "christoffersen_ind", "christoffersen_cc", "basel"})
+_BASEL_ZONES = frozenset({"green", "yellow", "red"})
+
+
+def calc_max_undetectable_var_understatement(
+    returns,
+    var,
+    prob=0.01,
+    alpha=0.05,
+    tests=("kupiec", "christoffersen_ind", "christoffersen_cc", "basel"),
+    basel_window=250,
+    basel_reject_zones=("red",),
+    full_output=False,
+):
+    """
+    Calculates the maximum uniform VaR understatement fraction ``u`` in
+    ``[0, 1)`` that remains undetected by a panel of VaR backtests.
+
+    Answers the constructive power question: by what uniform fraction ``u``
+    could the reported VaR series have been scaled down to ``(1 - u) * var``,
+    against the same realized ``returns``, and still not be rejected by any
+    test in ``tests``? This is the risk-side counterpart to
+    :func:`calc_deflated_sharpe_ratio` and :func:`calc_prob_backtest_overfitting`.
+
+    Because every test in the panel depends on the scaled VaR only through its
+    exception indicator ``-returns > (1 - u) * var``, the exception set is
+    piecewise constant between the exact breakpoints ``u_t = 1 + r_t / var_t``
+    for observations with ``0 < -r_t <= var_t``. The search evaluates the panel
+    once per breakpoint interval (exact, no grid approximation or optimizer).
+
+    Args:
+        * returns (Series, array-like): Realized return series.
+        * var (float, Series, array-like): Reported VaR expressed as strictly
+            positive loss thresholds.
+        * prob (float): Nominal VaR exception probability in (0, 1). Defaults
+            to 0.01.
+        * alpha (float): Significance level in (0, 1) for p-value tests
+            (a test rejects when ``p_value < alpha``). Defaults to 0.05.
+        * tests (iterable of str): Subset of ``{"kupiec", "christoffersen_ind",
+            "christoffersen_cc", "basel"}`` forming the backtest panel.
+        * basel_window (int or None): Trailing window for the Basel traffic
+            light test. Defaults to 250.
+        * basel_reject_zones (iterable of str): Basel zones treated as
+            rejection. Defaults to ``("red",)``.
+        * full_output (bool): If True, return a dict with the understatement
+            limit, minimum passing scale, exception counts, and panel results.
+
+    Returns:
+        * float -- supremum understatement fraction in ``[0.0, 1.0]`` (0.0 if
+            no ``u`` in ``[0, 1)`` passes the panel), or a dict when
+            ``full_output`` is True.
+    """
+    prob = _validate_unit_interval_param(prob, "prob")
+    alpha = _validate_unit_interval_param(alpha, "alpha")
+    if basel_window is not None:
+        if isinstance(basel_window, (bool, np.bool_)) or not isinstance(basel_window, (int, np.integer)) or int(basel_window) < 1:
+            raise ValueError("basel_window must be a positive integer or None")
+        basel_window = int(basel_window)
+
+    if isinstance(tests, str):
+        tests = (tests,)
+    test_tuple = tuple(dict.fromkeys(tests))
+    if not test_tuple or not set(test_tuple).issubset(_VAR_PANEL_TESTS):
+        raise ValueError(f"tests must be a non-empty subset of {sorted(_VAR_PANEL_TESTS)}")
+
+    if isinstance(basel_reject_zones, str):
+        basel_reject_zones = (basel_reject_zones,)
+    reject_zones = frozenset(basel_reject_zones)
+    if not reject_zones.issubset(_BASEL_ZONES):
+        raise ValueError(f"basel_reject_zones must be a subset of {sorted(_BASEL_ZONES)}")
+
+    ret, v = _align_returns_and_var(returns, var)
+    if ret.empty:
+        raise ValueError("no valid aligned observations between returns and var")
+    ret_arr = ret.to_numpy()
+    var_arr = v.to_numpy()
+    if not np.isfinite(ret_arr).all() or not np.isfinite(var_arr).all():
+        raise ValueError("returns and var must be finite")
+    if not (var_arr > 0.0).all():
+        raise ValueError("var must be strictly positive")
+
+    n_obs = int(ret_arr.size)
+    needs_ind = "christoffersen_ind" in test_tuple or "christoffersen_cc" in test_tuple
+    if needs_ind and n_obs < 2:
+        raise ValueError("at least 2 observations are required for Christoffersen tests")
+
+    use_kupiec = "kupiec" in test_tuple
+    use_ind = "christoffersen_ind" in test_tuple
+    use_cc = "christoffersen_cc" in test_tuple
+    use_basel = "basel" in test_tuple
+
+    # Monotone Basel rejection holds once we enter a zone where all worse zones also reject.
+    basel_monotone_reject = set()
+    if "red" in reject_zones:
+        basel_monotone_reject.add("red")
+        if "yellow" in reject_zones:
+            basel_monotone_reject.add("yellow")
+            if "green" in reject_zones:
+                basel_monotone_reject.add("green")
+
+    def evaluate_panel(hits_arr):
+        exceptions = int(np.count_nonzero(hits_arr))
+        lr_uc = None
+        p_uc = None
+        if use_kupiec or use_cc:
+            lr_uc, p_uc = _kupiec_pof_from_counts(exceptions, n_obs, prob)
+        if use_kupiec and p_uc < alpha:
+            can_stop = exceptions / n_obs > prob
+            return False, can_stop
+        if use_basel:
+            sample = hits_arr[-basel_window:] if basel_window is not None else hits_arr
+            zone, _ = _basel_zone_from_counts(int(np.count_nonzero(sample)), int(sample.size), prob)
+            if zone in reject_zones:
+                return False, zone in basel_monotone_reject
+        if needs_ind:
+            lr_ind, p_ind, _, _, _ = _christoffersen_ind_from_hits(hits_arr)
+            if use_ind and p_ind < alpha:
+                return False, False
+            if use_cc:
+                p_cc = float(scipy.stats.chi2.sf(lr_uc + lr_ind, df=2))
+                if p_cc < alpha:
+                    can_stop = exceptions / n_obs > prob and float(scipy.stats.chi2.sf(lr_uc, df=2)) < alpha
+                    return False, can_stop
+        return True, False
+
+    hits = (-ret_arr) > var_arr
+    hits_at_zero = hits.copy()
+    exceptions_at_zero = int(np.count_nonzero(hits))
+
+    # Observations with 0 < -r_t <= var_t flip from non-exception to exception at u_t = 1 + r_t / var_t.
+    candidate_idx = np.flatnonzero((ret_arr < 0.0) & (~hits))
+    if candidate_idx.size > 0:
+        u_vals = 1.0 + ret_arr[candidate_idx] / var_arr[candidate_idx]
+        order = np.argsort(u_vals, kind="mergesort")
+        sorted_u = u_vals[order]
+        sorted_idx = candidate_idx[order]
+        unique_b, group_starts = np.unique(sorted_u, return_index=True)
+        index_groups = np.split(sorted_idx, group_starts[1:])
+    else:
+        unique_b = np.empty(0, dtype=float)
+        index_groups = []
+
+    n_breakpoints = int(unique_b.size)
+    passes_at_zero, can_stop = evaluate_panel(hits)
+    any_passing = passes_at_zero
+    best_u = (float(unique_b[0]) if n_breakpoints > 0 else 1.0) if passes_at_zero else 0.0
+    best_hits = hits.copy() if passes_at_zero else hits_at_zero
+
+    if not can_stop:
+        for k in range(n_breakpoints):
+            hits[index_groups[k]] = True
+            u_hi = float(unique_b[k + 1]) if k + 1 < n_breakpoints else 1.0
+            passed, stop_now = evaluate_panel(hits)
+            if passed:
+                any_passing = True
+                best_u = u_hi
+                best_hits = hits.copy()
+            elif stop_now:
+                break
+
+    if not full_output:
+        return best_u
+
+    panel_results = {}
+    for name in test_tuple:
+        if name == "kupiec":
+            panel_results[name] = calc_kupiec_pof(best_hits, prob=prob, full_output=True)
+        elif name == "christoffersen_ind":
+            panel_results[name] = calc_christoffersen_independence(best_hits, full_output=True)
+        elif name == "christoffersen_cc":
+            panel_results[name] = calc_christoffersen_conditional_coverage(best_hits, prob=prob, full_output=True)
+        elif name == "basel":
+            panel_results[name] = calc_basel_traffic_light(best_hits, prob=prob, window=basel_window, full_output=True)
+
+    return {
+        "max_understatement": best_u,
+        "min_scale": 1.0 - best_u,
+        "exceptions_at_zero": exceptions_at_zero,
+        "exceptions_at_max": int(np.count_nonzero(best_hits)),
+        "passes_at_zero": passes_at_zero,
+        "any_passing": any_passing,
+        "n_obs": n_obs,
+        "n_breakpoints": n_breakpoints,
+        "panel_results": panel_results,
+    }
+
+
 def resample_returns(returns, func, seed=0, num_trials=100):
     """
     Resample the returns and calculate any statistic on every new sample.
@@ -5419,4 +5920,10 @@ def extend_pandas():
     PandasObject.calc_value_at_risk = calc_value_at_risk
     PandasObject.calc_conditional_value_at_risk = calc_conditional_value_at_risk
     PandasObject.calc_gpd_risk_estimates = calc_gpd_risk_estimates
+    PandasObject.calc_var_exceptions = calc_var_exceptions
+    PandasObject.calc_kupiec_pof = calc_kupiec_pof
+    PandasObject.calc_christoffersen_independence = calc_christoffersen_independence
+    PandasObject.calc_christoffersen_conditional_coverage = calc_christoffersen_conditional_coverage
+    PandasObject.calc_basel_traffic_light = calc_basel_traffic_light
+    PandasObject.calc_max_undetectable_var_understatement = calc_max_undetectable_var_understatement
     PandasObject.calc_stability = calc_stability
