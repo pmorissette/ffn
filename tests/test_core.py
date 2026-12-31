@@ -1632,7 +1632,8 @@ def test_calc_mean_var_weights_preserves_objective_summation(monkeypatch, dtype,
         return type("Result", (), {"success": True, "x": weights})()
 
     monkeypatch.setattr(ffn.core, "minimize", fake_minimize)
-    result = ffn.calc_mean_var_weights(returns, covar_method=covar_method)
+    # Keep the unit corner infeasible because float32 rounds columns 1 and 2 to constants.
+    result = ffn.calc_mean_var_weights(returns, weight_bounds=(0.0, 0.5), covar_method=covar_method)
 
     pd.testing.assert_series_equal(result, pd.Series([1.0 / 3] * 3, index=returns.columns))
     pd.testing.assert_frame_equal(returns, original)
