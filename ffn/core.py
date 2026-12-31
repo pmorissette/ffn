@@ -5,6 +5,7 @@ import os
 import random
 import warnings
 from collections import defaultdict as _defaultdict
+from collections.abc import Iterable, Mapping
 from datetime import timedelta
 from decimal import Decimal
 from math import comb as _comb
@@ -236,6 +237,92 @@ def _riskfree_interval_returns(rf_prices, dates, end):
     return endpoint_prices.to_returns()
 
 
+def _validate_short_flag(short):
+    if not isinstance(short, (bool, np.bool_)):
+        raise TypeError("short must be a boolean.")
+    return bool(short)
+
+
+def _is_scalar_na(value):
+    try:
+        result = pd.isna(value)
+    except (TypeError, ValueError):
+        return False
+    return isinstance(result, (bool, np.bool_)) and bool(result)
+
+
+def _name_matches(candidate, target):
+    if isinstance(candidate, (bool, np.bool_)) != isinstance(target, (bool, np.bool_)):
+        return False
+    if candidate is target:
+        return True
+    if _is_scalar_na(candidate) and _is_scalar_na(target):
+        return True
+    return bool(candidate == target)
+
+
+def _resolve_group_short_flags(names, short):
+    if short is None or isinstance(short, (bool, np.bool_)):
+        flag = False if short is None else bool(short)
+        return [flag] * len(names)
+
+    if isinstance(short, Mapping):
+        flags = [False] * len(names)
+        for key, value in short.items():
+            if not isinstance(value, (bool, np.bool_)):
+                raise TypeError(f"short flag for {key!r} must be a boolean.")
+            matched = [i for i, name in enumerate(names) if _name_matches(name, key)]
+            if not matched:
+                raise ValueError(f"Unknown series in short: {key!r}")
+            flags[matched[0]] = bool(value)
+        return flags
+
+    if isinstance(short, (str, bytes)):
+        matched = [i for i, name in enumerate(names) if _name_matches(name, short)]
+        if not matched:
+            raise ValueError(f"Unknown series in short: {short!r}")
+        return [i == matched[0] for i in range(len(names))]
+
+    if isinstance(short, Iterable):
+        flags = [False] * len(names)
+        for item in short:
+            matched = [i for i, name in enumerate(names) if _name_matches(name, item)]
+            if not matched:
+                if isinstance(item, (bool, np.bool_)):
+                    raise TypeError("short must contain series names, not boolean values.")
+                raise ValueError(f"Unknown series in short: {item!r}")
+            flags[matched[0]] = True
+        return flags
+
+    raise TypeError("short must be a bool, series name, iterable of series names, or mapping.")
+
+
+def _to_short_series(prices, start=100):
+    if prices.empty:
+        return prices.astype(float).copy()
+
+    valid_mask = prices.notna()
+    observed = prices.loc[valid_mask]
+    if observed.empty:
+        return prices.astype(float).copy()
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        long_returns = to_returns(observed)
+        short_returns = _widen_float_returns(-long_returns, _wide_return_dtype)
+        # First observation has no predecessor; missing returns (e.g. 0/0) leave equity flat.
+        growth = (1 + short_returns.fillna(0.0)).clip(lower=0.0)
+        equity = growth.cumprod() * start
+
+    if valid_mask.all():
+        equity.name = prices.name
+        return equity
+
+    fill_value = pd.NA if isinstance(equity.dtype, pd.api.extensions.ExtensionDtype) else np.nan
+    result = pd.Series(fill_value, index=prices.index, dtype=equity.dtype, name=prices.name)
+    result.iloc[np.flatnonzero(valid_mask.to_numpy(dtype=bool, na_value=False))] = equity.array
+    return result
+
+
 class PerformanceStats:
     """
     PerformanceStats is a convenience class used for the performance
@@ -272,6 +359,8 @@ class PerformanceStats:
         * annualization_factor (float, optional): Periods per year used to annualize
             daily statistics. Overrides frequency inference; it does not resample prices
             or enable daily statistics for weekly or monthly input.
+        * short (bool): If ``True``, evaluate a periodically rebalanced short (-1x)
+            position on ``prices`` instead of a long position. Default is ``False``.
 
     Raises:
         * ValueError: If the price series contains no usable value or
@@ -288,24 +377,26 @@ class PerformanceStats:
 
     """
 
-    def __init__(self, prices, rf=0.0, annualization_factor=None):
+    def __init__(self, prices, rf=0.0, annualization_factor=None, short=False):
         _validate_prices_index(prices)
         if annualization_factor is not None:
             _validate_period_count(annualization_factor, "annualization_factor")
         super().__init__()
-        self.prices = prices
-        self.name = self.prices.name
-        if self.prices.dropna().empty:
+        self.short = _validate_short_flag(short)
+        self._raw_prices = prices
+        self.name = prices.name
+        if self._raw_prices.dropna().empty:
             raise ValueError("Input prices must contain at least one usable value.")
-        self._start = self.prices.index[0]
-        self._end = self.prices.index[-1]
+        self.prices = _to_short_series(self._raw_prices) if self.short else self._raw_prices
+        self._start = self._raw_prices.index[0]
+        self._end = self._raw_prices.index[-1]
 
         self.rf = _scalar_rate(rf)
         # None means "infer from data"; a numeric value means "user-provided"
         self._annualization_factor_override = annualization_factor
         self.annualization_factor = TRADING_DAYS_PER_YEAR if annualization_factor is None else annualization_factor
 
-        self._update(self.prices)
+        self._update(self._raw_prices)
 
     def set_riskfree_rate(self, rf):
         """
@@ -329,7 +420,8 @@ class PerformanceStats:
 
     def _update(self, obj):
         # calc
-        self._calculate(obj)
+        calc_prices = _to_short_series(obj) if self.short else obj
+        self._calculate(calc_prices)
 
         # update derived structure
         # return table as dataframe for easier manipulation
@@ -725,9 +817,9 @@ class PerformanceStats:
             * ValueError: If the selected range has no usable price.
 
         """
-        start = _resolve_date_bound(start, self._start, self.prices.index)
-        end = _resolve_date_bound(end, self._end, self.prices.index, period_end=True)
-        prices = self.prices.loc[start:end]
+        start = _resolve_date_bound(start, self._start, self._raw_prices.index)
+        end = _resolve_date_bound(end, self._end, self._raw_prices.index, period_end=True)
+        prices = self._raw_prices.loc[start:end]
         if prices.dropna().empty:
             raise ValueError("The selected date range contains no usable data.")
         # Recalculate off-object: a later failure must not mix new fields with old reports.
@@ -742,7 +834,8 @@ class PerformanceStats:
         Displays an overview containing descriptive stats for the Series
         provided.
         """
-        print(f"Stats for {self.name} from {self.start} - {self.end}")
+        label = f"{self.name} (short)" if self.short else self.name
+        print(f"Stats for {label} from {self.start} - {self.end}")
         if isinstance(self.rf, _FLOATING_SCALAR_TYPES):
             print(f"Annual risk-free rate considered: {fmtp(self.rf)}")
         print("Summary:")
@@ -1035,6 +1128,9 @@ class GroupStats(dict):
         * prices (Series): Multiple price series to be compared. Each DatetimeIndex must be
             monotonic increasing.
         * annualization_factor (float): Annualization factor used for each series.
+        * short (bool, str, Iterable, Mapping): Short position configuration. Pass ``True``
+            to treat all series as short, a series name or iterable of names to short those
+            series, or a mapping of ``{name: bool}``. Default is ``False``.
 
     Raises:
         * ValueError: If any price series contains no usable value or
@@ -1052,7 +1148,7 @@ class GroupStats(dict):
 
     """
 
-    def __init__(self, *prices, annualization_factor=None):
+    def __init__(self, *prices, annualization_factor=None, short=False):
         # Validate before merge can normalize one input's row order.
         for price in prices:
             _validate_prices_index(price)
@@ -1085,6 +1181,8 @@ class GroupStats(dict):
                 "have same name! Please provide unique names",
             )
 
+        self._short_mask = _resolve_group_short_flags(self._names, short)
+
         # Keep the full available range so set_date_range() can restore
         # observations outside the shared cross-sectional calendar.
         self._start = self._prices_full.first_valid_index()
@@ -1116,7 +1214,12 @@ class GroupStats(dict):
         self._update_stats()
 
     def _calculate(self, data, full_data=None):
-        self.prices = data
+        if any(self._short_mask):
+            cols = [_to_short_series(data.iloc[:, pos]) if self._short_mask[pos] else data.iloc[:, pos] for pos in range(data.shape[1])]
+            self.prices = pd.concat(cols, axis=1)
+            self.prices.columns = data.columns
+        else:
+            self.prices = data
         # build each series' stats from its own observations so that rows
         # missing in one series are not silently dropped from the others
         if full_data is None:
@@ -1129,6 +1232,7 @@ class GroupStats(dict):
                 prc,
                 rf=self._riskfree_rate,
                 annualization_factor=self._annualization_factor_override,
+                short=self._short_mask[position],
             )
 
     def _stats(self):
@@ -1608,6 +1712,33 @@ def to_price_index(returns, start=100):
     return pd.concat([start_row, cp])
 
 
+def to_short_prices(prices, start=100):
+    """
+    Converts a price Series or DataFrame into the equity curve of a
+    periodically rebalanced short (-1x) position starting at ``start``.
+
+    Each period's return is the negative of the underlying arithmetic return,
+    compounded from ``start`` and floored at ``0`` if a single-period loss
+    reaches or exceeds 100%. Missing observations are preserved in place and
+    returns span across gaps.
+
+    Args:
+        * prices (Series, DataFrame): Series or DataFrame of prices.
+        * start (number): Starting equity level. Default is 100.
+
+    """
+    if isinstance(prices, pd.Series):
+        return _to_short_series(prices, start=start)
+    if isinstance(prices, pd.DataFrame):
+        if prices.empty:
+            return prices.astype(float).copy()
+        cols = [_to_short_series(prices.iloc[:, i], start=start) for i in range(prices.shape[1])]
+        result = pd.concat(cols, axis=1)
+        result.columns = prices.columns
+        return result
+    raise NotImplementedError("Unsupported type")
+
+
 def rebase(prices, value=100):
     """
     Rebase each price series to a given initial value.
@@ -1628,7 +1759,7 @@ def rebase(prices, value=100):
     return prices / prices.bfill().iloc[0] * value
 
 
-def calc_perf_stats(prices, risk_free_rate=0.0, annualization_factor=252):
+def calc_perf_stats(prices, risk_free_rate=0.0, annualization_factor=252, short=False):
     """
     Calculates the performance statistics given an object.
     The object should be a Series of prices.
@@ -1639,16 +1770,17 @@ def calc_perf_stats(prices, risk_free_rate=0.0, annualization_factor=252):
         * prices (Series): Series of prices. A DatetimeIndex must be monotonic increasing.
         * risk_free_rate (int, float, np.integer, np.floating, Series): Annual risk-free rate or risk-free rate price series
         * annualization_factor (int): Annualizing factor. Default is 252 (trading days)
+        * short (bool): If ``True``, evaluate a short (-1x) position on ``prices``.
 
     Raises:
         * ValueError: If the price series contains no usable value or
             ``annualization_factor`` is not positive and finite.
 
     """
-    return PerformanceStats(prices, rf=risk_free_rate, annualization_factor=annualization_factor)
+    return PerformanceStats(prices, rf=risk_free_rate, annualization_factor=annualization_factor, short=short)
 
 
-def calc_stats(prices, annualization_factor=None):
+def calc_stats(prices, annualization_factor=None, short=False):
     """
     Calculates performance stats of a given object.
 
@@ -1659,17 +1791,22 @@ def calc_stats(prices, annualization_factor=None):
     Args:
         * prices (Series, DataFrame): Set of prices. A DatetimeIndex must be monotonic increasing.
         * annualization_factor (float): Annualization factor used in calculations
+        * short (bool, str, Iterable, Mapping): Short position configuration.
+            For a Series, pass a boolean. For a DataFrame, pass ``True`` to short
+            all columns, a column name or iterable of column names, or a mapping
+            of ``{column: bool}``.
 
     Raises:
         * ValueError: If any input price series contains no usable value or
             ``annualization_factor`` is not positive and finite.
     """
     if isinstance(prices, pd.Series):
-        return PerformanceStats(prices, annualization_factor=annualization_factor)
+        return PerformanceStats(prices, annualization_factor=annualization_factor, short=short)
     elif isinstance(prices, pd.DataFrame):
         return GroupStats(
             *[prices[x] for x in prices.columns],
             annualization_factor=annualization_factor,
+            short=short,
         )
     else:
         raise NotImplementedError("Unsupported type")
@@ -6131,6 +6268,7 @@ def extend_pandas():
     PandasObject.to_returns = to_returns
     PandasObject.to_log_returns = to_log_returns
     PandasObject.to_price_index = to_price_index
+    PandasObject.to_short_prices = to_short_prices
     PandasObject.rebase = rebase
     PandasObject.calc_perf_stats = calc_perf_stats
     PandasObject.to_drawdown_series = to_drawdown_series
