@@ -256,9 +256,14 @@ def _name_matches(candidate, target):
         return False
     if candidate is target:
         return True
-    if _is_scalar_na(candidate) and _is_scalar_na(target):
-        return True
-    return bool(candidate == target)
+    if _is_scalar_na(candidate) or _is_scalar_na(target):
+        return isinstance(candidate, (float, np.floating)) and isinstance(target, (float, np.floating)) and np.isnan(candidate) and np.isnan(target)
+    if isinstance(candidate, np.generic) and candidate.dtype.kind in "iuf":
+        candidate = candidate.item()
+    if isinstance(target, np.generic) and target.dtype.kind in "iuf":
+        target = target.item()
+    match = candidate == target
+    return isinstance(match, (bool, np.bool_)) and bool(match)
 
 
 def _resolve_group_short_flags(names, short):
@@ -277,11 +282,11 @@ def _resolve_group_short_flags(names, short):
             flags[matched[0]] = bool(value)
         return flags
 
+    matched = next((i for i, name in enumerate(names) if _name_matches(name, short)), None)
+    if matched is not None:
+        return [i == matched for i in range(len(names))]
     if isinstance(short, (str, bytes)):
-        matched = [i for i, name in enumerate(names) if _name_matches(name, short)]
-        if not matched:
-            raise ValueError(f"Unknown series in short: {short!r}")
-        return [i == matched[0] for i in range(len(names))]
+        short = (short,)
 
     if isinstance(short, Iterable):
         flags = [False] * len(names)
@@ -305,10 +310,13 @@ def _to_short_series(prices, start=100):
     observed = prices.loc[valid_mask]
     if observed.empty:
         return prices.astype(float).copy()
+    observed = pd.to_numeric(observed)
+    if np.iscomplexobj(observed) or not np.isfinite(observed).all() or observed.iloc[0] <= 0 or (observed < 0).any() or (observed.eq(0).cummax() & observed.gt(0)).any():
+        raise ValueError("underlying prices must be finite and positive until a terminal zero")
+    observed = _widen_float_returns(observed, _wide_return_dtype)
 
     with np.errstate(divide="ignore", invalid="ignore"):
-        long_returns = to_returns(observed)
-        short_returns = _widen_float_returns(-long_returns, _wide_return_dtype)
+        short_returns = -to_returns(observed)
         # First observation has no predecessor; missing returns (e.g. 0/0) leave equity flat.
         growth = (1 + short_returns.fillna(0.0)).clip(lower=0.0)
         equity = growth.cumprod() * start
@@ -383,20 +391,21 @@ class PerformanceStats:
             _validate_period_count(annualization_factor, "annualization_factor")
         super().__init__()
         self.short = _validate_short_flag(short)
-        self._raw_prices = prices
+        if self.short:
+            self._raw_prices = prices
         self.name = prices.name
-        if self._raw_prices.dropna().empty:
+        if prices.dropna().empty:
             raise ValueError("Input prices must contain at least one usable value.")
-        self.prices = _to_short_series(self._raw_prices) if self.short else self._raw_prices
-        self._start = self._raw_prices.index[0]
-        self._end = self._raw_prices.index[-1]
+        self.prices = prices
+        self._start = prices.index[0]
+        self._end = prices.index[-1]
 
         self.rf = _scalar_rate(rf)
         # None means "infer from data"; a numeric value means "user-provided"
         self._annualization_factor_override = annualization_factor
         self.annualization_factor = TRADING_DAYS_PER_YEAR if annualization_factor is None else annualization_factor
 
-        self._update(self._raw_prices)
+        self._update(prices)
 
     def set_riskfree_rate(self, rf):
         """
@@ -422,6 +431,8 @@ class PerformanceStats:
         # calc
         calc_prices = _to_short_series(obj) if self.short else obj
         self._calculate(calc_prices)
+        if self.short:
+            self.prices = calc_prices
 
         # update derived structure
         # return table as dataframe for easier manipulation
@@ -462,7 +473,7 @@ class PerformanceStats:
 
         self.stats = self._create_stats_series()
         # Retain raw selected prices: daily samples lose intraday endpoints and empty reporting bins.
-        # self.prices remains the original input for date-range resets.
+        # The original input is needed to restart a short in a new date range.
         self._current_prices = obj
 
     def _calculate(self, obj):
@@ -556,8 +567,10 @@ class PerformanceStats:
         dp = self.daily_prices
         mp = self.monthly_prices
         yp = self.yearly_prices
+        report_prices = observed_prices if self.short else dp
+        opened_intraday = self.short and len(observed_prices) > 1 and observed_prices.index[1].normalize() == dp.index[0]
 
-        if len(dp) == 1:
+        if len(dp) == 1 and not opened_intraday:
             # Match a fresh one-price instance rather than retain an earlier window's returns.
             self.__dict__.pop("returns", None)
             self.__dict__.pop("log_returns", None)
@@ -566,14 +579,21 @@ class PerformanceStats:
         # Keep empty reporting bins, but end current-period lookups at the last observed day.
         month_end = dp.index[-1] + pd.offsets.MonthEnd(0)
         year_end = dp.index[-1] + pd.offsets.YearEnd(0)
-        self.mtd = calc_mtd(dp, mp.loc[:month_end])
-        self.ytd = calc_ytd(dp, yp.loc[:year_end])
+        self.mtd = calc_mtd(report_prices, mp.loc[:month_end])
+        self.ytd = calc_ytd(report_prices, yp.loc[:year_end])
 
         # stats using daily data
         # A small positive ratio can round to a total loss after subtracting one.
         self.returns, self.log_returns = _adjacent_price_returns(dp, log=None)
+        if opened_intraday:
+            opening_ratio = dp.iloc[0] / observed_prices.iloc[0]
+            self.returns.iloc[0] = opening_ratio - 1
+            with np.errstate(divide="ignore"):
+                self.log_returns.iloc[0] = np.log(opening_ratio)
         r = self.returns
 
+        self.drawdown = report_prices.to_drawdown_series()
+        self.max_drawdown = self.drawdown.min()
         if len(r) < 2:
             return
 
@@ -612,14 +632,12 @@ class PerformanceStats:
         self.cagr = calc_cagr(observed_prices)
         self.incep = self.cagr
 
-        self.drawdown = dp.to_drawdown_series()
-        self.max_drawdown = self.drawdown.min()
         self.drawdown_details = drawdown_details(self.drawdown)
         if self.drawdown_details is not None:
             self.avg_drawdown = self.drawdown_details["drawdown"].mean()
             self.avg_drawdown_days = self.drawdown_details["Length"].mean()
 
-        daily_cagr = calc_cagr(dp)
+        daily_cagr = self.cagr if self.short else calc_cagr(dp)
         with np.errstate(invalid="ignore", divide="ignore"):
             self.calmar = np.divide(daily_cagr, np.abs(self.max_drawdown))
 
@@ -639,7 +657,7 @@ class PerformanceStats:
 
         def first_month_return():
             try:
-                return _endpoint_price_ratio(dp, dp.iloc[0], float(mp.iloc[0])) - 1
+                return _endpoint_price_ratio(report_prices, report_prices.iloc[0], float(mp.iloc[0])) - 1
             except ZeroDivisionError:
                 return 0
 
@@ -817,9 +835,10 @@ class PerformanceStats:
             * ValueError: If the selected range has no usable price.
 
         """
-        start = _resolve_date_bound(start, self._start, self._raw_prices.index)
-        end = _resolve_date_bound(end, self._end, self._raw_prices.index, period_end=True)
-        prices = self._raw_prices.loc[start:end]
+        original = self._raw_prices if self.short else self.prices
+        start = _resolve_date_bound(start, self._start, original.index)
+        end = _resolve_date_bound(end, self._end, original.index, period_end=True)
+        prices = original.loc[start:end]
         if prices.dropna().empty:
             raise ValueError("The selected date range contains no usable data.")
         # Recalculate off-object: a later failure must not mix new fields with old reports.
@@ -1006,7 +1025,10 @@ class PerformanceStats:
         if title is None:
             title = self._get_default_plot_title(self.name, freq, "Return Histogram")
 
-        ser = self._get_series(freq).to_returns().dropna()
+        if self.short and freq is None and hasattr(self, "returns"):
+            ser = self.returns.dropna()
+        else:
+            ser = self._get_series(freq).to_returns().dropna()
 
         if kwargs.get("ax") is None:
             plt.figure(figsize=figsize)
@@ -1036,7 +1058,7 @@ class PerformanceStats:
 
     def _get_series(self, freq):
         if freq is None:
-            return self.daily_prices
+            return self.prices.dropna() if self.short else self.daily_prices
 
         if freq == "y":
             freq = _YearEnd
@@ -1214,12 +1236,7 @@ class GroupStats(dict):
         self._update_stats()
 
     def _calculate(self, data, full_data=None):
-        if any(self._short_mask):
-            cols = [_to_short_series(data.iloc[:, pos]) if self._short_mask[pos] else data.iloc[:, pos] for pos in range(data.shape[1])]
-            self.prices = pd.concat(cols, axis=1)
-            self.prices.columns = data.columns
-        else:
-            self.prices = data
+        self.prices = data
         # build each series' stats from its own observations so that rows
         # missing in one series are not silently dropped from the others
         if full_data is None:
@@ -1234,6 +1251,10 @@ class GroupStats(dict):
                 annualization_factor=self._annualization_factor_override,
                 short=self._short_mask[position],
             )
+        if any(self._short_mask):
+            cols = [self[name].prices.reindex(data.index) if short else data.iloc[:, pos] for pos, (name, short) in enumerate(zip(self._names, self._short_mask))]
+            self.prices = pd.concat(cols, axis=1)
+            self.prices.columns = data.columns
 
     def _stats(self):
         stats = list(_STATISTICS)
@@ -1723,10 +1744,13 @@ def to_short_prices(prices, start=100):
     returns span across gaps.
 
     Args:
-        * prices (Series, DataFrame): Series or DataFrame of prices.
-        * start (number): Starting equity level. Default is 100.
+        * prices (Series, DataFrame): Finite positive prices, with an optional
+            terminal zero that can repeat.
+        * start (number): Finite positive starting equity. Default is 100.
 
     """
+    if isinstance(start, (bool, np.bool_)) or not isinstance(start, (int, float, np.integer, np.floating)) or not (isfinite(start) and start > 0):
+        raise ValueError("start must be positive and finite")
     if isinstance(prices, pd.Series):
         return _to_short_series(prices, start=start)
     if isinstance(prices, pd.DataFrame):
@@ -5681,7 +5705,7 @@ def calc_prob_backtest_overfitting(trial_returns, n_blocks=16, metric=None, full
 
 
 def _validate_unit_interval_param(value, name):
-    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.number)):
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.number)) or np.iscomplexobj(value):
         raise TypeError(f"{name} must be a real number strictly between 0 and 1")
     value = float(value)
     if not np.isfinite(value) or not (0.0 < value < 1.0):
@@ -5692,6 +5716,8 @@ def _validate_unit_interval_param(value, name):
 def _validate_var_hits(hits):
     if isinstance(hits, pd.DataFrame):
         raise TypeError("hits must be a 1-d boolean or binary sequence")
+    if (np.ma.isMaskedArray(hits) and np.ma.is_masked(hits)) or np.iscomplexobj(hits):
+        raise ValueError("hits must contain only binary (0/1 or bool) values")
     arr = np.asarray(hits)
     if arr.ndim != 1:
         raise ValueError("hits must be 1-dimensional")
@@ -5709,26 +5735,28 @@ def _validate_var_hits(hits):
 
 
 def _align_returns_and_var(returns, var):
-    if isinstance(returns, pd.DataFrame):
-        raise TypeError("returns must be a 1-d Series or array-like")
+    if isinstance(returns, pd.DataFrame) or np.iscomplexobj(returns):
+        raise TypeError("returns must be a 1-d Series or array-like of real numbers")
     if isinstance(returns, pd.Series):
         ret = returns.astype(float)
     else:
-        ret_arr = np.asarray(returns, dtype=float)
+        ret_arr = np.ma.asarray(returns, dtype=float).filled(np.nan)
         if ret_arr.ndim != 1:
             raise ValueError("returns must be 1-dimensional")
         ret = pd.Series(ret_arr, dtype=float)
 
-    if isinstance(var, pd.DataFrame):
-        raise TypeError("var must be a scalar, 1-d Series, or 1-d array-like")
+    if isinstance(var, pd.DataFrame) or np.iscomplexobj(var):
+        raise TypeError("var must be a real scalar, 1-d Series, or 1-d array-like")
     if isinstance(var, (bool, np.bool_)):
         raise TypeError("var must be numeric, not bool")
     if np.isscalar(var):
         v = pd.Series(float(var), index=ret.index, dtype=float)
     elif isinstance(var, pd.Series):
+        if not ret.index.is_unique or not var.index.is_unique:
+            raise ValueError("returns and var must have unique indexes for label alignment")
         ret, v = ret.align(var.astype(float), join="inner")
     else:
-        v_arr = np.asarray(var, dtype=float)
+        v_arr = np.ma.asarray(var, dtype=float).filled(np.nan)
         if v_arr.ndim != 1:
             raise ValueError("var must be 1-dimensional")
         if v_arr.size != ret.size:
@@ -5736,7 +5764,10 @@ def _align_returns_and_var(returns, var):
         v = pd.Series(v_arr, index=ret.index, dtype=float)
 
     valid = ret.notna() & v.notna()
-    return ret.loc[valid], v.loc[valid]
+    ret, v = ret.loc[valid], v.loc[valid]
+    if not np.isfinite(ret.to_numpy()).all() or not np.isfinite(v.to_numpy()).all():
+        raise ValueError("returns and var must be finite")
+    return ret, v
 
 
 def _kupiec_pof_from_counts(exceptions, n_obs, prob):
@@ -5807,7 +5838,7 @@ def calc_var_exceptions(returns, var):
     positive loss threshold (for example, ``0.02`` for a 2% VaR, i.e. the
     negation of :func:`calc_value_at_risk`). Pairs where either ``returns`` or
     ``var`` is missing (NaN) are dropped; Series inputs are inner-aligned on
-    their index.
+    their unique indexes.
 
     Args:
         * returns (Series, array-like): Realized return series.
@@ -5829,7 +5860,7 @@ def calc_kupiec_pof(hits, prob=0.01, full_output=False):
 
     Tests whether the observed exception rate equals the nominal VaR tail
     probability ``prob``. Under the null hypothesis the likelihood ratio
-    statistic follows a chi-squared distribution with 1 degree of freedom.
+    statistic is asymptotically chi-squared with 1 degree of freedom.
 
     Source: Kupiec, P. H. (1995), "Techniques for Verifying the Accuracy of
     Risk Measurement Models", Journal of Derivatives, 3(2), 73-84.
@@ -5869,7 +5900,7 @@ def calc_christoffersen_independence(hits, full_output=False):
 
     Tests whether VaR exceptions are serially independent against a first-order
     Markov alternative. Under the null hypothesis the likelihood ratio
-    statistic follows a chi-squared distribution with 1 degree of freedom.
+    statistic is asymptotically chi-squared with 1 degree of freedom.
 
     Source: Christoffersen, P. F. (1998), "Evaluating Interval Forecasts",
     International Economic Review, 39(4), 841-862.
@@ -5902,8 +5933,9 @@ def calc_christoffersen_conditional_coverage(hits, prob=0.01, full_output=False)
     test for VaR exceptions.
 
     Jointly tests unconditional coverage and serial independence via
-    ``LR_cc = LR_uc + LR_ind``, which follows a chi-squared distribution with
-    2 degrees of freedom under the null hypothesis.
+    ``LR_cc = LR_uc + LR_ind``, which is asymptotically chi-squared with
+    2 degrees of freedom. Both terms condition on the first hit and use
+    the same transition destinations.
 
     Source: Christoffersen, P. F. (1998), "Evaluating Interval Forecasts",
     International Economic Review, 39(4), 841-862.
@@ -5923,8 +5955,8 @@ def calc_christoffersen_conditional_coverage(hits, prob=0.01, full_output=False)
     prob = _validate_unit_interval_param(prob, "prob")
     n_obs = int(hits_arr.size)
     exceptions = int(np.count_nonzero(hits_arr))
-    lr_uc, p_uc = _kupiec_pof_from_counts(exceptions, n_obs, prob)
     lr_ind, p_ind, _, _, _ = _christoffersen_ind_from_hits(hits_arr)
+    lr_uc, p_uc = _kupiec_pof_from_counts(exceptions - int(hits_arr[0]), n_obs - 1, prob)
     lr_cc = lr_uc + lr_ind
     p_value = float(scipy.stats.chi2.sf(lr_cc, df=2))
     if full_output:
@@ -5998,6 +6030,21 @@ _VAR_PANEL_TESTS = frozenset({"kupiec", "christoffersen_ind", "christoffersen_cc
 _BASEL_ZONES = frozenset({"green", "yellow", "red"})
 
 
+def _var_scale_thresholds(losses, var):
+    """Find the smallest float64 scale with a rounded threshold at least each loss."""
+    # Positive float64 bit patterns are ordered as unsigned integers. Searching
+    # those patterns handles rounded products and subnormal scales alike.
+    lower = np.zeros(len(losses), dtype=np.uint64)
+    upper = np.full(len(losses), np.float64(1).view(np.uint64), dtype=np.uint64)
+    with np.errstate(under="ignore"):
+        while np.any(upper - lower > 1):
+            middle = lower + (upper - lower) // 2
+            covers = middle.view(np.float64) * var >= losses
+            lower = np.where(covers, lower, middle)
+            upper = np.where(covers, middle, upper)
+    return upper.view(np.float64)
+
+
 def calc_max_undetectable_var_understatement(
     returns,
     var,
@@ -6018,11 +6065,12 @@ def calc_max_undetectable_var_understatement(
     test in ``tests``? This is the risk-side counterpart to
     :func:`calc_deflated_sharpe_ratio` and :func:`calc_prob_backtest_overfitting`.
 
-    Because every test in the panel depends on the scaled VaR only through its
-    exception indicator ``-returns > (1 - u) * var``, the exception set is
-    piecewise constant between the exact breakpoints ``u_t = 1 + r_t / var_t``
-    for observations with ``0 < -r_t <= var_t``. The search evaluates the panel
-    once per breakpoint interval (exact, no grid approximation or optimizer).
+    The search evaluates the panel at each change in its exception set as the
+    scale decreases. Thresholds are calculated in scale units using float64
+    multiplication so that rounding near an exception boundary is included.
+    This measures sensitivity on the observed sample. For exact reproduction,
+    use ``min_scale`` from ``full_output`` rather than subtracting the rounded
+    understatement fraction from one.
 
     Args:
         * returns (Series, array-like): Realized return series.
@@ -6042,9 +6090,8 @@ def calc_max_undetectable_var_understatement(
             limit, minimum passing scale, exception counts, and panel results.
 
     Returns:
-        * float -- supremum understatement fraction in ``[0.0, 1.0]`` (0.0 if
-            no ``u`` in ``[0, 1)`` passes the panel), or a dict when
-            ``full_output`` is True.
+        * float -- maximum understatement fraction, rounded to ``[0.0, 1.0]``
+            (0.0 if no scale passes), or a dict when ``full_output`` is True.
     """
     prob = _validate_unit_interval_param(prob, "prob")
     alpha = _validate_unit_interval_param(alpha, "alpha")
@@ -6070,8 +6117,6 @@ def calc_max_undetectable_var_understatement(
         raise ValueError("no valid aligned observations between returns and var")
     ret_arr = ret.to_numpy()
     var_arr = v.to_numpy()
-    if not np.isfinite(ret_arr).all() or not np.isfinite(var_arr).all():
-        raise ValueError("returns and var must be finite")
     if not (var_arr > 0.0).all():
         raise ValueError("var must be strictly positive")
 
@@ -6096,13 +6141,10 @@ def calc_max_undetectable_var_understatement(
 
     def evaluate_panel(hits_arr):
         exceptions = int(np.count_nonzero(hits_arr))
-        lr_uc = None
-        p_uc = None
-        if use_kupiec or use_cc:
-            lr_uc, p_uc = _kupiec_pof_from_counts(exceptions, n_obs, prob)
-        if use_kupiec and p_uc < alpha:
-            can_stop = exceptions / n_obs > prob
-            return False, can_stop
+        if use_kupiec:
+            _, p_uc = _kupiec_pof_from_counts(exceptions, n_obs, prob)
+            if p_uc < alpha:
+                return False, exceptions / n_obs > prob
         if use_basel:
             sample = hits_arr[-basel_window:] if basel_window is not None else hits_arr
             zone, _ = _basel_zone_from_counts(int(np.count_nonzero(sample)), int(sample.size), prob)
@@ -6113,9 +6155,12 @@ def calc_max_undetectable_var_understatement(
             if use_ind and p_ind < alpha:
                 return False, False
             if use_cc:
+                transitions = n_obs - 1
+                destination_hits = exceptions - int(hits_arr[0])
+                lr_uc, _ = _kupiec_pof_from_counts(destination_hits, transitions, prob)
                 p_cc = float(scipy.stats.chi2.sf(lr_uc + lr_ind, df=2))
                 if p_cc < alpha:
-                    can_stop = exceptions / n_obs > prob and float(scipy.stats.chi2.sf(lr_uc, df=2)) < alpha
+                    can_stop = destination_hits / transitions > prob and float(scipy.stats.chi2.sf(lr_uc, df=2)) < alpha
                     return False, can_stop
         return True, False
 
@@ -6123,37 +6168,36 @@ def calc_max_undetectable_var_understatement(
     hits_at_zero = hits.copy()
     exceptions_at_zero = int(np.count_nonzero(hits))
 
-    # Observations with 0 < -r_t <= var_t flip from non-exception to exception at u_t = 1 + r_t / var_t.
+    # A downward step past a threshold turns its entire group into exceptions.
     candidate_idx = np.flatnonzero((ret_arr < 0.0) & (~hits))
     if candidate_idx.size > 0:
-        u_vals = 1.0 + ret_arr[candidate_idx] / var_arr[candidate_idx]
-        order = np.argsort(u_vals, kind="mergesort")
-        sorted_u = u_vals[order]
-        sorted_idx = candidate_idx[order]
-        unique_b, group_starts = np.unique(sorted_u, return_index=True)
-        index_groups = np.split(sorted_idx, group_starts[1:])
+        boundaries = _var_scale_thresholds(-ret_arr[candidate_idx], var_arr[candidate_idx])
+        order = np.argsort(boundaries)
+        scales, group_starts = np.unique(boundaries[order], return_index=True)
+        index_groups = np.split(candidate_idx[order], group_starts[1:])
     else:
-        unique_b = np.empty(0, dtype=float)
+        scales = np.empty(0, dtype=float)
         index_groups = []
 
-    n_breakpoints = int(unique_b.size)
-    passes_at_zero, can_stop = evaluate_panel(hits)
-    any_passing = passes_at_zero
-    best_u = (float(unique_b[0]) if n_breakpoints > 0 else 1.0) if passes_at_zero else 0.0
-    best_hits = hits.copy() if passes_at_zero else hits_at_zero
+    n_breakpoints = len(scales)
+    passes_at_zero, stop = evaluate_panel(hits)
+    passed = passes_at_zero
+    any_passing = False
+    best_scale = 1.0
+    best_hits = hits_at_zero
+    smallest_scale = np.finfo(float).smallest_subnormal
+    for k in range(n_breakpoints - 1, -2, -1):
+        lower = float(scales[k]) if k >= 0 else smallest_scale
+        if passed:
+            any_passing = True
+            best_scale = lower
+            best_hits = hits.copy()
+        if stop or lower <= smallest_scale:
+            break
+        hits[index_groups[k]] = True
+        passed, stop = evaluate_panel(hits)
 
-    if not can_stop:
-        for k in range(n_breakpoints):
-            hits[index_groups[k]] = True
-            u_hi = float(unique_b[k + 1]) if k + 1 < n_breakpoints else 1.0
-            passed, stop_now = evaluate_panel(hits)
-            if passed:
-                any_passing = True
-                best_u = u_hi
-                best_hits = hits.copy()
-            elif stop_now:
-                break
-
+    best_u = 1.0 - best_scale
     if not full_output:
         return best_u
 
@@ -6170,7 +6214,7 @@ def calc_max_undetectable_var_understatement(
 
     return {
         "max_understatement": best_u,
-        "min_scale": 1.0 - best_u,
+        "min_scale": best_scale,
         "exceptions_at_zero": exceptions_at_zero,
         "exceptions_at_max": int(np.count_nonzero(best_hits)),
         "passes_at_zero": passes_at_zero,

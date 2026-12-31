@@ -9687,7 +9687,7 @@ def test_calc_christoffersen_independence_and_cc():
     assert ffn.calc_christoffersen_independence(hits) == approx(expected_p_ind)
 
     # Conditional coverage: LR_cc = LR_uc + LR_ind with 2 df.
-    uc = hits.calc_kupiec_pof(prob=0.1, full_output=True)
+    uc = hits.iloc[1:].calc_kupiec_pof(prob=0.1, full_output=True)
     cc = hits.calc_christoffersen_conditional_coverage(prob=0.1, full_output=True)
     assert cc["statistic"] == approx(uc["statistic"] + ind["statistic"])
     assert cc["p_value"] == approx(float(ffn.core.scipy.stats.chi2.sf(cc["statistic"], df=2)))
@@ -9746,6 +9746,36 @@ def test_var_backtest_input_validation():
         ffn.calc_basel_traffic_light([0, 1], window=0)
     with raises(ValueError, match="window"):
         ffn.calc_basel_traffic_light([0, 1], window=True)
+    with raises(ValueError, match="binary"):
+        ffn.calc_kupiec_pof(np.ma.array([0, 1], mask=[False, True]))
+    with raises(ValueError, match="binary"):
+        ffn.calc_kupiec_pof(np.array([0, 1 + 1j]))
+
+
+def test_var_exceptions_reject_duplicate_dates_before_alignment():
+    returns = pd.Series([-0.03, -0.01, 0.02], index=[1, 1, 2])
+    var = pd.Series([0.02, 0.04, 0.01], index=[1, 2, 1])
+
+    with raises(ValueError, match="unique"):
+        ffn.calc_var_exceptions(returns, var)
+
+
+def test_conditional_coverage_conditions_on_the_first_hit():
+    # The null likelihood for the nine destinations is 0.99**9 no matter how
+    # the sequence starts. The unrestricted transition likelihood is one.
+    for first in (0, 1):
+        assert ffn.calc_christoffersen_conditional_coverage([first] + [0] * 9) == approx(0.99**9)
+
+
+@mark.parametrize("losses", [[np.nextafter(0.005, np.inf)] * 6 + [0.005], [0.008] * 6 + [0.007]])
+def test_understatement_returns_a_scale_that_reproduces_its_panel(losses):
+    returns = [-loss for loss in losses] + [0.0] * 243
+    result = ffn.calc_max_undetectable_var_understatement(returns, 0.02, tests="kupiec", full_output=True)
+
+    assert result["any_passing"]
+    hits = ffn.calc_var_exceptions(returns, result["min_scale"] * 0.02)
+    assert hits.sum() == result["exceptions_at_max"] == 6
+    assert ffn.calc_kupiec_pof(hits) >= 0.05
 
 
 def test_calc_max_undetectable_var_understatement_matches_brute_force():

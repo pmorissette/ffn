@@ -1,3 +1,4 @@
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
@@ -214,3 +215,68 @@ def test_group_stats_short_with_tuple_and_none_names():
     assert gs[None].short is False
     assert gs[("tech", "msft")].short is True
     assert np.isclose(gs[("tech", "msft")].daily_mean, -ffn.PerformanceStats(tupled).daily_mean)
+
+
+def test_group_short_uses_each_assets_equity_before_aligning_calendars():
+    dates = pd.bdate_range("2024-01-01", periods=4)
+    short = pd.Series([100.0, 250.0, 100.0, 90.0], dates, name="short")
+    long = pd.Series([100.0, np.nan, 110.0, 120.0], dates, name="long")
+    group = ffn.GroupStats(short, long, short="short")
+
+    assert group["short"].total_return == -1
+    pd.testing.assert_series_equal(group.prices["short"], group["short"].prices.reindex(group.prices.index))
+    group.set_date_range(start=dates[1])
+    assert group["short"].total_return == pytest.approx(0.76)
+    pd.testing.assert_series_equal(group.prices["short"], group["short"].prices.reindex(group.prices.index))
+
+
+def test_group_short_selects_original_labels():
+    frame = _oscillating_prices()
+    integer = np.int64(2**53 + 1)
+    floating = float(2**53)
+    first, second = frame["aapl"].rename(integer), frame["msft"].rename(floating)
+    group = ffn.GroupStats(first, second, short={floating: True})
+    assert not group.get(integer).short
+    assert group.get(floating).short
+    assert ffn.GroupStats(first.rename(pd.NA), second.rename("hedge"), short="hedge")["hedge"].short
+
+
+def test_long_date_range_can_use_replacement_prices():
+    prices = _falling_prices()
+    stats = prices.calc_stats()
+    stats.prices = prices.iloc[::-1].set_axis(prices.index)
+
+    stats.set_date_range()
+
+    assert stats.total_return > 0
+
+
+def test_intraday_short_wipeout_reaches_daily_reporting():
+    dates = pd.to_datetime(["2024-01-01 09:30", "2024-01-01 16:00", "2024-01-02 16:00", "2024-01-03 16:00"])
+    stats = pd.Series([100.0, 250.0, 100.0, 90.0], dates).calc_stats(short=True)
+
+    assert stats.total_return == stats.max_drawdown == stats.mtd == -1
+    assert stats.returns.dropna().tolist() == [-1.0]
+    ax = stats.plot_histogram()
+    try:
+        assert ax.patches
+    finally:
+        plt.close(ax.figure)
+
+
+@pytest.mark.parametrize("values", [[0, 100], [100, 0, 1], [100, -1], [100, np.inf]])
+def test_short_equity_rejects_invalid_underlying_prices(values):
+    with pytest.raises(ValueError, match="underlying prices"):
+        ffn.to_short_prices(pd.Series(values))
+
+
+def test_short_equity_can_gain_when_the_underlying_goes_to_zero():
+    equity = ffn.to_short_prices(pd.Series([100, 0, 0]))
+
+    assert equity.tolist() == [100, 200, 200]
+
+
+@pytest.mark.parametrize("start", [0, -1, np.inf, True])
+def test_short_equity_requires_finite_positive_start(start):
+    with pytest.raises(ValueError, match="start"):
+        ffn.to_short_prices(pd.Series([100, 90]), start=start)
