@@ -9609,3 +9609,264 @@ def test_calc_hrp_weights_rejects_invalid_input(clustered_returns):
         clustered_returns.calc_hrp_weights(covar_method="other")
     with raises(ValueError, match="[Mm]ethod"):
         clustered_returns.calc_hrp_weights(linkage_method="other")
+
+
+def test_calc_var_exceptions():
+    idx = pd.date_range("2024-01-01", periods=5, freq="B")
+    returns = pd.Series([-0.03, -0.02, -0.01, 0.0, 0.02], index=idx)
+
+    # Strict inequality: -returns == var is not an exception.
+    hits = ffn.calc_var_exceptions(returns, 0.02)
+    expected = pd.Series([True, False, False, False, False], index=idx, dtype=bool)
+    pd.testing.assert_series_equal(hits, expected)
+    pd.testing.assert_series_equal(returns.calc_var_exceptions(0.02), expected)
+
+    # Series alignment and NaN dropping.
+    var = pd.Series([np.nan, 0.015, 0.02, 0.01, 0.01, 0.01], index=pd.date_range("2024-01-01", periods=6, freq="B"))
+    aligned = ffn.calc_var_exceptions(returns, var)
+    pd.testing.assert_series_equal(aligned, pd.Series([True, False, False, False], index=idx[1:], dtype=bool))
+
+    # 1-d array-like var.
+    arr_hits = ffn.calc_var_exceptions(returns, [0.02, 0.01, 0.01, 0.01, 0.01])
+    pd.testing.assert_series_equal(arr_hits, pd.Series([True, True, False, False, False], index=idx, dtype=bool))
+
+    with raises(TypeError):
+        ffn.calc_var_exceptions(pd.DataFrame({"a": returns}), 0.02)
+    with raises(TypeError):
+        ffn.calc_var_exceptions(returns, True)
+    with raises(ValueError, match="same length"):
+        ffn.calc_var_exceptions(returns, [0.02, 0.02])
+
+
+def test_calc_kupiec_pof_reference_regions():
+    # Kupiec (1995) Table 2 nonrejection regions at 5% significance.
+    for n_obs, prob, lo, hi in [(255, 0.01, 1, 6), (510, 0.01, 2, 10), (255, 0.05, 7, 20)]:
+        for x in (lo - 1, lo, hi, hi + 1):
+            hits = np.zeros(n_obs, dtype=bool)
+            hits[:x] = True
+            p_val = ffn.calc_kupiec_pof(hits, prob=prob)
+            if lo <= x <= hi:
+                assert p_val >= 0.05
+            else:
+                assert p_val < 0.05
+
+    # Exact match to nominal rate gives LR = 0 and p-value = 1.
+    hits = pd.Series([True] * 5 + [False] * 495)
+    full = hits.calc_kupiec_pof(prob=0.01, full_output=True)
+    assert full["statistic"] == approx(0.0, abs=1e-12)
+    assert full["p_value"] == approx(1.0, abs=1e-12)
+    assert full["exceptions"] == 5
+    assert full["n_obs"] == 500
+    assert full["exception_rate"] == approx(0.01)
+    assert full["expected_rate"] == approx(0.01)
+
+    # All-exceptions edge case.
+    all_hits = ffn.calc_kupiec_pof([1, 1, 1, 1], prob=0.5, full_output=True)
+    assert all_hits["statistic"] == approx(-2.0 * 4.0 * np.log(0.5))
+
+
+def test_calc_christoffersen_independence_and_cc():
+    # Hand-computed transition matrix: hits = [0, 0, 1, 1, 0, 0, 0, 1, 1, 0]
+    # Transitions: 0->0: 3, 0->1: 2, 1->0: 2, 1->1: 2 (total = 9).
+    hits = pd.Series([0, 0, 1, 1, 0, 0, 0, 1, 1, 0])
+    n00, n01, n10, n11 = 3, 2, 2, 2
+    pi2 = (n01 + n11) / 9
+    pi01 = n01 / (n00 + n01)
+    pi11 = n11 / (n10 + n11)
+    l0 = (n00 + n10) * np.log(1 - pi2) + (n01 + n11) * np.log(pi2)
+    l1 = n00 * np.log(1 - pi01) + n01 * np.log(pi01) + n10 * np.log(1 - pi11) + n11 * np.log(pi11)
+    expected_lr_ind = 2.0 * (l1 - l0)
+    expected_p_ind = float(ffn.core.scipy.stats.chi2.sf(expected_lr_ind, df=1))
+
+    ind = hits.calc_christoffersen_independence(full_output=True)
+    assert ind["transitions"] == {"n00": n00, "n01": n01, "n10": n10, "n11": n11}
+    assert ind["pi01"] == approx(pi01)
+    assert ind["pi11"] == approx(pi11)
+    assert ind["statistic"] == approx(expected_lr_ind)
+    assert ind["p_value"] == approx(expected_p_ind)
+    assert ffn.calc_christoffersen_independence(hits) == approx(expected_p_ind)
+
+    # Conditional coverage: LR_cc = LR_uc + LR_ind with 2 df.
+    uc = hits.iloc[1:].calc_kupiec_pof(prob=0.1, full_output=True)
+    cc = hits.calc_christoffersen_conditional_coverage(prob=0.1, full_output=True)
+    assert cc["statistic"] == approx(uc["statistic"] + ind["statistic"])
+    assert cc["p_value"] == approx(float(ffn.core.scipy.stats.chi2.sf(cc["statistic"], df=2)))
+    assert ffn.calc_christoffersen_conditional_coverage(hits, prob=0.1) == approx(cc["p_value"])
+
+    # Constant sequences have zero independence LR and p-value 1.
+    for const in ([False] * 20, [True] * 20):
+        res = ffn.calc_christoffersen_independence(const, full_output=True)
+        assert res["statistic"] == 0.0
+        assert res["p_value"] == 1.0
+
+
+def test_calc_basel_traffic_light_table2():
+    # Basel (1996) Table 2 for n = 250, prob = 0.01: 0-4 green, 5-9 yellow, 10+ red.
+    for x in range(13):
+        hits = np.zeros(250, dtype=bool)
+        hits[:x] = True
+        zone = ffn.calc_basel_traffic_light(hits, prob=0.01, window=250)
+        if x <= 4:
+            assert zone == "green"
+        elif x <= 9:
+            assert zone == "yellow"
+        else:
+            assert zone == "red"
+
+    full4 = ffn.calc_basel_traffic_light([True] * 4 + [False] * 246, prob=0.01, window=250, full_output=True)
+    assert full4["zone"] == "green"
+    assert full4["cumulative_prob"] == approx(0.8922, abs=1e-4)
+
+    full10 = ffn.calc_basel_traffic_light([True] * 10 + [False] * 240, prob=0.01, window=250, full_output=True)
+    assert full10["zone"] == "red"
+    assert full10["cumulative_prob"] == approx(0.99995, abs=1e-5)
+
+    # Trailing window only inspects the last `window` observations.
+    hits = pd.Series([True] * 20 + [False] * 250)
+    assert hits.calc_basel_traffic_light(prob=0.01, window=250) == "green"
+    assert hits.calc_basel_traffic_light(prob=0.01, window=None) == "red"
+
+
+def test_var_backtest_input_validation():
+    with raises(ValueError, match="empty"):
+        ffn.calc_kupiec_pof([])
+    with raises(ValueError, match="binary"):
+        ffn.calc_kupiec_pof([0, 1, 2])
+    with raises(ValueError, match="binary"):
+        ffn.calc_kupiec_pof([0.0, np.nan, 1.0])
+    with raises(ValueError, match="prob"):
+        ffn.calc_kupiec_pof([0, 1], prob=0.0)
+    with raises(ValueError, match="prob"):
+        ffn.calc_kupiec_pof([0, 1], prob=1.0)
+    with raises(TypeError, match="prob"):
+        ffn.calc_kupiec_pof([0, 1], prob=True)
+    with raises(ValueError, match="at least 2"):
+        ffn.calc_christoffersen_independence([0])
+    with raises(ValueError, match="window"):
+        ffn.calc_basel_traffic_light([0, 1], window=0)
+    with raises(ValueError, match="window"):
+        ffn.calc_basel_traffic_light([0, 1], window=True)
+    with raises(ValueError, match="binary"):
+        ffn.calc_kupiec_pof(np.ma.array([0, 1], mask=[False, True]))
+    with raises(ValueError, match="binary"):
+        ffn.calc_kupiec_pof(np.array([0, 1 + 1j]))
+
+
+def test_var_exceptions_reject_duplicate_dates_before_alignment():
+    returns = pd.Series([-0.03, -0.01, 0.02], index=[1, 1, 2])
+    var = pd.Series([0.02, 0.04, 0.01], index=[1, 2, 1])
+
+    with raises(ValueError, match="unique"):
+        ffn.calc_var_exceptions(returns, var)
+
+
+def test_var_exceptions_pair_mixed_inputs_by_position():
+    var = pd.Series([0.02, 0.04], index=pd.date_range("2024-01-01", periods=2))
+    pd.testing.assert_series_equal(ffn.calc_var_exceptions([-0.03, -0.01], var), pd.Series([True, False], index=var.index))
+
+
+def test_basel_uses_latest_dated_observations():
+    dates = pd.date_range("2024-01-01", periods=500)
+    returns = pd.Series([-0.01] * 10 + [0.0] * 490, index=dates)
+    hits = ffn.calc_var_exceptions(returns, 0.02 / 4)
+    assert ffn.calc_basel_traffic_light(hits.iloc[::-1]) == "green"
+    assert ffn.calc_max_undetectable_var_understatement(returns.iloc[::-1], 0.02, tests="basel") == 1.0
+
+
+def test_conditional_coverage_conditions_on_the_first_hit():
+    # The null likelihood for the nine destinations is 0.99**9 no matter how
+    # the sequence starts. The unrestricted transition likelihood is one.
+    for first in (0, 1):
+        assert ffn.calc_christoffersen_conditional_coverage([first] + [0] * 9) == approx(0.99**9)
+
+
+@mark.parametrize("losses", [[np.nextafter(0.005, np.inf)] * 6 + [0.005], [0.008] * 6 + [0.007]])
+def test_understatement_returns_a_scale_that_reproduces_its_panel(losses):
+    returns = [-loss for loss in losses] + [0.0] * 243
+    result = ffn.calc_max_undetectable_var_understatement(returns, 0.02, tests="kupiec", full_output=True)
+
+    assert result["any_passing"]
+    hits = ffn.calc_var_exceptions(returns, result["min_scale"] * 0.02)
+    assert hits.sum() == result["exceptions_at_max"] == 6
+    assert ffn.calc_kupiec_pof(hits) >= 0.05
+
+
+def test_calc_max_undetectable_var_understatement_matches_brute_force():
+    rng = np.random.default_rng(0)
+    idx = pd.date_range("2024-01-01", periods=250, freq="B")
+    returns = pd.Series(rng.normal(0.0, 0.01, size=250), index=idx)
+    var = pd.Series(np.full(250, 0.0233), index=idx)
+
+    tests = ("kupiec", "christoffersen_ind", "christoffersen_cc", "basel")
+    result = returns.calc_max_undetectable_var_understatement(var, prob=0.01, alpha=0.05, tests=tests, full_output=True)
+    u_star = result["max_understatement"]
+    assert u_star == ffn.calc_max_undetectable_var_understatement(returns, var, prob=0.01, alpha=0.05, tests=tests)
+    assert result["min_scale"] == approx(1.0 - u_star)
+    assert result["passes_at_zero"] is True
+    assert result["any_passing"] is True
+    assert 0.0 < u_star < 1.0
+
+    def panel_passes(u):
+        hits = ffn.calc_var_exceptions(returns, (1.0 - u) * var)
+        return (
+            ffn.calc_kupiec_pof(hits, prob=0.01) >= 0.05
+            and ffn.calc_christoffersen_independence(hits) >= 0.05
+            and ffn.calc_christoffersen_conditional_coverage(hits, prob=0.01) >= 0.05
+            and ffn.calc_basel_traffic_light(hits, prob=0.01, window=250) != "red"
+        )
+
+    # Exact boundary: passes just below u_star and fails just above u_star.
+    assert panel_passes(u_star - 1e-9)
+    assert not panel_passes(u_star + 1e-9)
+
+    # Brute-force grid verification on [0, 1).
+    grid = np.linspace(0.0, 0.999, 1000)
+    grid_max = max((float(u) for u in grid if panel_passes(u)), default=0.0)
+    assert u_star >= grid_max
+    assert u_star - grid_max <= 0.001 + 1e-12
+
+
+def test_calc_max_undetectable_var_understatement_edge_cases():
+    idx = pd.date_range("2024-01-01", periods=250, freq="B")
+
+    # Already rejected everywhere (20 exceptions at u=0 -> red zone & Kupiec reject).
+    bad_returns = pd.Series([-0.05] * 20 + [0.01] * 230, index=idx)
+    res_bad = ffn.calc_max_undetectable_var_understatement(bad_returns, 0.02, prob=0.01, full_output=True)
+    assert res_bad["max_understatement"] == 0.0
+    assert res_bad["passes_at_zero"] is False
+    assert res_bad["any_passing"] is False
+
+    # Too conservative at u=0 (0 exceptions -> Kupiec rejects), but passes after scaling down.
+    cons_returns = pd.Series([0.01] * 240 + [-0.018, -0.016, -0.014, -0.012, -0.010, -0.008, -0.006, -0.004, -0.002, -0.001], index=idx)
+    res_cons = ffn.calc_max_undetectable_var_understatement(cons_returns, 0.02, prob=0.01, tests=("kupiec",), full_output=True)
+    assert res_cons["passes_at_zero"] is False
+    assert res_cons["any_passing"] is True
+    # 6 exceptions pass Kupiec (n=250, p=0.01), 7th exception (-0.006) triggers at u = 1 - 0.006/0.02 = 0.7.
+    assert res_cons["exceptions_at_max"] == 6
+    assert res_cons["max_understatement"] == approx(1.0 - 0.006 / 0.02)
+
+    # Tied breakpoints flip together.
+    tied_returns = pd.Series([0.01] * 240 + [-0.01] * 10, index=idx)
+    # At u = 0.5, all 10 losses flip simultaneously from 0 to 10 exceptions (red zone).
+    assert ffn.calc_max_undetectable_var_understatement(tied_returns, 0.02, prob=0.01, tests=("basel",)) == approx(0.5)
+
+    # Stricter Basel rejection (reject yellow and red -> max 4 exceptions).
+    assert ffn.calc_max_undetectable_var_understatement(cons_returns, 0.02, prob=0.01, tests=("basel",), basel_reject_zones=("yellow", "red")) == approx(1.0 - 0.010 / 0.02)
+
+    # All-positive returns have zero breakpoints in [0, 1).
+    pos_returns = pd.Series([0.01] * 250, index=idx)
+    assert ffn.calc_max_undetectable_var_understatement(pos_returns, 0.02, prob=0.01, tests=("basel",)) == 1.0
+
+    # Input validation.
+    with raises(ValueError, match="strictly positive"):
+        ffn.calc_max_undetectable_var_understatement(pos_returns, 0.0)
+    with raises(ValueError, match="strictly positive"):
+        ffn.calc_max_undetectable_var_understatement(pos_returns, -0.02)
+    with raises(ValueError, match="finite"):
+        ffn.calc_max_undetectable_var_understatement(pd.Series([np.inf, 0.01]), 0.02)
+    with raises(ValueError, match="tests"):
+        ffn.calc_max_undetectable_var_understatement(pos_returns, 0.02, tests=("unknown",))
+    with raises(ValueError, match="basel_reject_zones"):
+        ffn.calc_max_undetectable_var_understatement(pos_returns, 0.02, basel_reject_zones=("purple",))
+    with raises(ValueError, match="alpha"):
+        ffn.calc_max_undetectable_var_understatement(pos_returns, 0.02, alpha=1.5)

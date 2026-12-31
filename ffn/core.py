@@ -5,6 +5,7 @@ import os
 import random
 import warnings
 from collections import defaultdict as _defaultdict
+from collections.abc import Iterable, Mapping
 from datetime import timedelta
 from decimal import Decimal
 from math import comb as _comb
@@ -236,6 +237,102 @@ def _riskfree_interval_returns(rf_prices, dates, end):
     return endpoint_prices.to_returns()
 
 
+def _validate_short_flag(short):
+    if not isinstance(short, (bool, np.bool_)):
+        raise TypeError("short must be a boolean.")
+    return bool(short)
+
+
+def _is_scalar_na(value):
+    try:
+        result = pd.isna(value)
+    except (TypeError, ValueError):
+        return False
+    return isinstance(result, (bool, np.bool_)) and bool(result)
+
+
+def _name_matches(candidate, target):
+    if isinstance(candidate, (bool, np.bool_)) != isinstance(target, (bool, np.bool_)):
+        return False
+    if candidate is target:
+        return True
+    if isinstance(candidate, tuple) and isinstance(target, tuple):
+        return len(candidate) == len(target) and all(_name_matches(left, right) for left, right in zip(candidate, target))
+    if _is_scalar_na(candidate) or _is_scalar_na(target):
+        return isinstance(candidate, (float, np.floating)) and isinstance(target, (float, np.floating)) and np.isnan(candidate) and np.isnan(target)
+    if isinstance(candidate, np.generic) and candidate.dtype.kind in "iuf":
+        candidate = candidate.item()
+    if isinstance(target, np.generic) and target.dtype.kind in "iuf":
+        target = target.item()
+    match = candidate == target
+    return isinstance(match, (bool, np.bool_)) and bool(match)
+
+
+def _resolve_group_short_flags(names, short):
+    if short is None or isinstance(short, (bool, np.bool_)):
+        flag = False if short is None else bool(short)
+        return [flag] * len(names)
+
+    if isinstance(short, Mapping):
+        flags = [False] * len(names)
+        for key, value in short.items():
+            if not isinstance(value, (bool, np.bool_)):
+                raise TypeError(f"short flag for {key!r} must be a boolean.")
+            matched = [i for i, name in enumerate(names) if _name_matches(name, key)]
+            if not matched:
+                raise ValueError(f"Unknown series in short: {key!r}")
+            flags[matched[0]] = bool(value)
+        return flags
+
+    matched = next((i for i, name in enumerate(names) if _name_matches(name, short)), None)
+    if matched is not None:
+        return [i == matched for i in range(len(names))]
+    if isinstance(short, (str, bytes)):
+        short = (short,)
+
+    if isinstance(short, Iterable):
+        flags = [False] * len(names)
+        for item in short:
+            matched = [i for i, name in enumerate(names) if _name_matches(name, item)]
+            if not matched:
+                if isinstance(item, (bool, np.bool_)):
+                    raise TypeError("short must contain series names, not boolean values.")
+                raise ValueError(f"Unknown series in short: {item!r}")
+            flags[matched[0]] = True
+        return flags
+
+    raise TypeError("short must be a bool, series name, iterable of series names, or mapping.")
+
+
+def _to_short_series(prices, start=100):
+    if prices.empty:
+        return prices.astype(float).copy()
+
+    valid_mask = prices.notna()
+    observed = prices.loc[valid_mask]
+    if observed.empty:
+        return prices.astype(float).copy()
+    observed = pd.to_numeric(observed)
+    if np.iscomplexobj(observed) or not np.isfinite(observed).all() or observed.iloc[0] <= 0 or (observed < 0).any() or (observed.eq(0).cummax() & observed.gt(0)).any():
+        raise ValueError("underlying prices must be finite and positive until a terminal zero")
+    observed = _widen_float_returns(observed, _wide_return_dtype)
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        short_returns = -to_returns(observed)
+        # First observation has no predecessor; missing returns (e.g. 0/0) leave equity flat.
+        growth = (1 + short_returns.fillna(0.0)).clip(lower=0.0)
+        equity = growth.cumprod() * start
+
+    if valid_mask.all():
+        equity.name = prices.name
+        return equity
+
+    fill_value = pd.NA if isinstance(equity.dtype, pd.api.extensions.ExtensionDtype) else np.nan
+    result = pd.Series(fill_value, index=prices.index, dtype=equity.dtype, name=prices.name)
+    result.iloc[np.flatnonzero(valid_mask.to_numpy(dtype=bool, na_value=False))] = equity.array
+    return result
+
+
 class PerformanceStats:
     """
     PerformanceStats is a convenience class used for the performance
@@ -272,6 +369,8 @@ class PerformanceStats:
         * annualization_factor (float, optional): Periods per year used to annualize
             daily statistics. Overrides frequency inference; it does not resample prices
             or enable daily statistics for weekly or monthly input.
+        * short (bool): If ``True``, evaluate a periodically rebalanced short (-1x)
+            position on ``prices`` instead of a long position. Default is ``False``.
 
     Raises:
         * ValueError: If the price series contains no usable value or
@@ -288,24 +387,27 @@ class PerformanceStats:
 
     """
 
-    def __init__(self, prices, rf=0.0, annualization_factor=None):
+    def __init__(self, prices, rf=0.0, annualization_factor=None, short=False):
         _validate_prices_index(prices)
         if annualization_factor is not None:
             _validate_period_count(annualization_factor, "annualization_factor")
         super().__init__()
-        self.prices = prices
-        self.name = self.prices.name
-        if self.prices.dropna().empty:
+        self.short = _validate_short_flag(short)
+        if self.short:
+            self._raw_prices = prices
+        self.name = prices.name
+        if prices.dropna().empty:
             raise ValueError("Input prices must contain at least one usable value.")
-        self._start = self.prices.index[0]
-        self._end = self.prices.index[-1]
+        self.prices = prices
+        self._start = prices.index[0]
+        self._end = prices.index[-1]
 
         self.rf = _scalar_rate(rf)
         # None means "infer from data"; a numeric value means "user-provided"
         self._annualization_factor_override = annualization_factor
         self.annualization_factor = TRADING_DAYS_PER_YEAR if annualization_factor is None else annualization_factor
 
-        self._update(self.prices)
+        self._update(prices)
 
     def set_riskfree_rate(self, rf):
         """
@@ -329,7 +431,10 @@ class PerformanceStats:
 
     def _update(self, obj):
         # calc
-        self._calculate(obj)
+        calc_prices = _to_short_series(obj) if self.short else obj
+        self._calculate(calc_prices)
+        if self.short:
+            self.prices = calc_prices
 
         # update derived structure
         # return table as dataframe for easier manipulation
@@ -370,7 +475,7 @@ class PerformanceStats:
 
         self.stats = self._create_stats_series()
         # Retain raw selected prices: daily samples lose intraday endpoints and empty reporting bins.
-        # self.prices remains the original input for date-range resets.
+        # The original input is needed to restart a short in a new date range.
         self._current_prices = obj
 
     def _calculate(self, obj):
@@ -464,8 +569,10 @@ class PerformanceStats:
         dp = self.daily_prices
         mp = self.monthly_prices
         yp = self.yearly_prices
+        report_prices = observed_prices if self.short else dp
+        opened_intraday = self.short and len(observed_prices) > 1 and observed_prices.index[1].normalize() == dp.index[0]
 
-        if len(dp) == 1:
+        if len(dp) == 1 and not opened_intraday:
             # Match a fresh one-price instance rather than retain an earlier window's returns.
             self.__dict__.pop("returns", None)
             self.__dict__.pop("log_returns", None)
@@ -474,15 +581,22 @@ class PerformanceStats:
         # Keep empty reporting bins, but end current-period lookups at the last observed day.
         month_end = dp.index[-1] + pd.offsets.MonthEnd(0)
         year_end = dp.index[-1] + pd.offsets.YearEnd(0)
-        self.mtd = calc_mtd(dp, mp.loc[:month_end])
-        self.ytd = calc_ytd(dp, yp.loc[:year_end])
+        self.mtd = calc_mtd(report_prices, mp.loc[:month_end])
+        self.ytd = calc_ytd(report_prices, yp.loc[:year_end])
 
         # stats using daily data
         # A small positive ratio can round to a total loss after subtracting one.
         self.returns, self.log_returns = _adjacent_price_returns(dp, log=None)
+        if opened_intraday:
+            opening_ratio = dp.iloc[0] / observed_prices.iloc[0]
+            self.returns.iloc[0] = opening_ratio - 1
+            with np.errstate(divide="ignore"):
+                self.log_returns.iloc[0] = np.log(opening_ratio)
         r = self.returns
 
-        if len(r) < 2:
+        self.drawdown = report_prices.to_drawdown_series()
+        self.max_drawdown = self.drawdown.min()
+        if len(r) < 2 and not opened_intraday:
             return
 
         # Gate each block on the typical spacing: one short gap, such as the row bt
@@ -520,14 +634,12 @@ class PerformanceStats:
         self.cagr = calc_cagr(observed_prices)
         self.incep = self.cagr
 
-        self.drawdown = dp.to_drawdown_series()
-        self.max_drawdown = self.drawdown.min()
         self.drawdown_details = drawdown_details(self.drawdown)
         if self.drawdown_details is not None:
             self.avg_drawdown = self.drawdown_details["drawdown"].mean()
             self.avg_drawdown_days = self.drawdown_details["Length"].mean()
 
-        daily_cagr = calc_cagr(dp)
+        daily_cagr = self.cagr if self.short else calc_cagr(dp)
         with np.errstate(invalid="ignore", divide="ignore"):
             self.calmar = np.divide(daily_cagr, np.abs(self.max_drawdown))
 
@@ -547,7 +659,7 @@ class PerformanceStats:
 
         def first_month_return():
             try:
-                return _endpoint_price_ratio(dp, dp.iloc[0], float(mp.iloc[0])) - 1
+                return _endpoint_price_ratio(report_prices, report_prices.iloc[0], float(mp.iloc[0])) - 1
             except ZeroDivisionError:
                 return 0
 
@@ -612,7 +724,7 @@ class PerformanceStats:
             # year and years after an empty year, use calc_ytd's daily baseline.
             for i, (idx, value) in enumerate(zip(yr.index, yr.array)):
                 if pd.isna(value) and pd.notna(yp.iloc[i]):
-                    value = calc_ytd(dp.loc[:idx], yp.iloc[: i + 1])
+                    value = calc_ytd(report_prices.loc[:idx], yp.iloc[: i + 1])
                 self.return_table[idx.year][13] = np.nan if pd.isna(value) else value
 
         # The 3m, 6m and monthly-moment gates guard only their own statistics; the
@@ -725,9 +837,10 @@ class PerformanceStats:
             * ValueError: If the selected range has no usable price.
 
         """
-        start = _resolve_date_bound(start, self._start, self.prices.index)
-        end = _resolve_date_bound(end, self._end, self.prices.index, period_end=True)
-        prices = self.prices.loc[start:end]
+        original = self._raw_prices if self.short else self.prices
+        start = _resolve_date_bound(start, self._start, original.index)
+        end = _resolve_date_bound(end, self._end, original.index, period_end=True)
+        prices = original.loc[start:end]
         if prices.dropna().empty:
             raise ValueError("The selected date range contains no usable data.")
         # Recalculate off-object: a later failure must not mix new fields with old reports.
@@ -742,7 +855,8 @@ class PerformanceStats:
         Displays an overview containing descriptive stats for the Series
         provided.
         """
-        print(f"Stats for {self.name} from {self.start} - {self.end}")
+        label = f"{self.name} (short)" if self.short else self.name
+        print(f"Stats for {label} from {self.start} - {self.end}")
         if isinstance(self.rf, _FLOATING_SCALAR_TYPES):
             print(f"Annual risk-free rate considered: {fmtp(self.rf)}")
         print("Summary:")
@@ -913,7 +1027,10 @@ class PerformanceStats:
         if title is None:
             title = self._get_default_plot_title(self.name, freq, "Return Histogram")
 
-        ser = self._get_series(freq).to_returns().dropna()
+        if self.short and hasattr(self, "returns") and (freq is None or pd.tseries.frequencies.to_offset(freq) == pd.offsets.Day()):
+            ser = self.returns.dropna()
+        else:
+            ser = self._get_series(freq).to_returns().dropna()
 
         if kwargs.get("ax") is None:
             plt.figure(figsize=figsize)
@@ -943,7 +1060,7 @@ class PerformanceStats:
 
     def _get_series(self, freq):
         if freq is None:
-            return self.daily_prices
+            return self.prices.dropna() if self.short else self.daily_prices
 
         if freq == "y":
             freq = _YearEnd
@@ -1035,6 +1152,9 @@ class GroupStats(dict):
         * prices (Series): Multiple price series to be compared. Each DatetimeIndex must be
             monotonic increasing.
         * annualization_factor (float): Annualization factor used for each series.
+        * short (bool, str, Iterable, Mapping): Short position configuration. Pass ``True``
+            to treat all series as short, a series name or iterable of names to short those
+            series, or a mapping of ``{name: bool}``. Default is ``False``.
 
     Raises:
         * ValueError: If any price series contains no usable value or
@@ -1052,7 +1172,7 @@ class GroupStats(dict):
 
     """
 
-    def __init__(self, *prices, annualization_factor=None):
+    def __init__(self, *prices, annualization_factor=None, short=False):
         # Validate before merge can normalize one input's row order.
         for price in prices:
             _validate_prices_index(price)
@@ -1084,6 +1204,8 @@ class GroupStats(dict):
                 "One or more data series provided",
                 "have same name! Please provide unique names",
             )
+
+        self._short_mask = _resolve_group_short_flags(self._names, short)
 
         # Keep the full available range so set_date_range() can restore
         # observations outside the shared cross-sectional calendar.
@@ -1129,7 +1251,12 @@ class GroupStats(dict):
                 prc,
                 rf=self._riskfree_rate,
                 annualization_factor=self._annualization_factor_override,
+                short=self._short_mask[position],
             )
+        if any(self._short_mask):
+            cols = [self[name].prices.reindex(data.index) if short else data.iloc[:, pos] for pos, (name, short) in enumerate(zip(self._names, self._short_mask))]
+            self.prices = pd.concat(cols, axis=1)
+            self.prices.columns = data.columns
 
     def _stats(self):
         stats = list(_STATISTICS)
@@ -1263,7 +1390,14 @@ class GroupStats(dict):
         if title is None:
             title = self._get_default_plot_title(freq, "Equity Progression")
 
-        ser = self._get_series(freq).rebase()
+        prices = self._get_series(freq)
+        ser = prices.rebase()
+        if any(self._short_mask) and not prices.empty:
+            # A short already wiped out at the start of the shared calendar
+            # has no nonzero baseline to rebase against.
+            for pos, short in enumerate(self._short_mask):
+                if short and prices.iloc[:, pos].eq(0).any() and not prices.iloc[:, pos].gt(0).any():
+                    ser.iloc[:, pos] = prices.iloc[:, pos]
         return ser.plot(figsize=figsize, logy=logy, title=title, **kwargs)
 
     def plot_scatter_matrix(self, freq=None, title=None, figsize=(10, 10), **kwargs):
@@ -1283,7 +1417,10 @@ class GroupStats(dict):
 
         if kwargs.get("ax") is None:
             plt.figure()
-        ser = self._get_series(freq).to_returns().dropna()
+        ser = self._get_series(freq).to_returns()
+        if any(self._short_mask):
+            ser = ser.dropna(axis=1, how="all")
+        ser = ser.dropna()
         if hasattr(pd, "scatter_matrix"):
             axes = pd.scatter_matrix(ser, figsize=figsize, **kwargs)
         else:
@@ -1608,6 +1745,36 @@ def to_price_index(returns, start=100):
     return pd.concat([start_row, cp])
 
 
+def to_short_prices(prices, start=100):
+    """
+    Converts a price Series or DataFrame into the equity curve of a
+    periodically rebalanced short (-1x) position starting at ``start``.
+
+    Each period's return is the negative of the underlying arithmetic return,
+    compounded from ``start`` and floored at ``0`` if a single-period loss
+    reaches or exceeds 100%. Missing observations are preserved in place and
+    returns span across gaps.
+
+    Args:
+        * prices (Series, DataFrame): Finite positive prices, with an optional
+            terminal zero that can repeat.
+        * start (number): Finite positive starting equity. Default is 100.
+
+    """
+    if isinstance(start, (bool, np.bool_)) or not isinstance(start, (int, float, np.integer, np.floating)) or not (isfinite(start) and start > 0):
+        raise ValueError("start must be positive and finite")
+    if isinstance(prices, pd.Series):
+        return _to_short_series(prices, start=start)
+    if isinstance(prices, pd.DataFrame):
+        if prices.empty:
+            return prices.astype(float).copy()
+        cols = [_to_short_series(prices.iloc[:, i], start=start) for i in range(prices.shape[1])]
+        result = pd.concat(cols, axis=1)
+        result.columns = prices.columns
+        return result
+    raise NotImplementedError("Unsupported type")
+
+
 def rebase(prices, value=100):
     """
     Rebase each price series to a given initial value.
@@ -1628,7 +1795,7 @@ def rebase(prices, value=100):
     return prices / prices.bfill().iloc[0] * value
 
 
-def calc_perf_stats(prices, risk_free_rate=0.0, annualization_factor=252):
+def calc_perf_stats(prices, risk_free_rate=0.0, annualization_factor=252, short=False):
     """
     Calculates the performance statistics given an object.
     The object should be a Series of prices.
@@ -1639,16 +1806,17 @@ def calc_perf_stats(prices, risk_free_rate=0.0, annualization_factor=252):
         * prices (Series): Series of prices. A DatetimeIndex must be monotonic increasing.
         * risk_free_rate (int, float, np.integer, np.floating, Series): Annual risk-free rate or risk-free rate price series
         * annualization_factor (int): Annualizing factor. Default is 252 (trading days)
+        * short (bool): If ``True``, evaluate a short (-1x) position on ``prices``.
 
     Raises:
         * ValueError: If the price series contains no usable value or
             ``annualization_factor`` is not positive and finite.
 
     """
-    return PerformanceStats(prices, rf=risk_free_rate, annualization_factor=annualization_factor)
+    return PerformanceStats(prices, rf=risk_free_rate, annualization_factor=annualization_factor, short=short)
 
 
-def calc_stats(prices, annualization_factor=None):
+def calc_stats(prices, annualization_factor=None, short=False):
     """
     Calculates performance stats of a given object.
 
@@ -1659,17 +1827,22 @@ def calc_stats(prices, annualization_factor=None):
     Args:
         * prices (Series, DataFrame): Set of prices. A DatetimeIndex must be monotonic increasing.
         * annualization_factor (float): Annualization factor used in calculations
+        * short (bool, str, Iterable, Mapping): Short position configuration.
+            For a Series, pass a boolean. For a DataFrame, pass ``True`` to short
+            all columns, a column name or iterable of column names, or a mapping
+            of ``{column: bool}``.
 
     Raises:
         * ValueError: If any input price series contains no usable value or
             ``annualization_factor`` is not positive and finite.
     """
     if isinstance(prices, pd.Series):
-        return PerformanceStats(prices, annualization_factor=annualization_factor)
+        return PerformanceStats(prices, annualization_factor=annualization_factor, short=short)
     elif isinstance(prices, pd.DataFrame):
         return GroupStats(
             *[prices[x] for x in prices.columns],
             annualization_factor=annualization_factor,
+            short=short,
         )
     else:
         raise NotImplementedError("Unsupported type")
@@ -5543,6 +5716,541 @@ def calc_prob_backtest_overfitting(trial_returns, n_blocks=16, metric=None, full
     return pbo
 
 
+def _validate_unit_interval_param(value, name):
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.number)) or np.iscomplexobj(value):
+        raise TypeError(f"{name} must be a real number strictly between 0 and 1")
+    value = float(value)
+    if not np.isfinite(value) or not (0.0 < value < 1.0):
+        raise ValueError(f"{name} must be strictly between 0 and 1")
+    return value
+
+
+def _sort_var_observations(series):
+    if isinstance(series, pd.Series) and isinstance(series.index, (pd.DatetimeIndex, pd.PeriodIndex, pd.TimedeltaIndex)):
+        return series.sort_index(kind="stable")
+    return series
+
+
+def _validate_var_hits(hits, *, chronological=False):
+    if isinstance(hits, pd.DataFrame):
+        raise TypeError("hits must be a 1-d boolean or binary sequence")
+    if (np.ma.isMaskedArray(hits) and np.ma.is_masked(hits)) or np.iscomplexobj(hits):
+        raise ValueError("hits must contain only binary (0/1 or bool) values")
+    arr = np.asarray(_sort_var_observations(hits) if chronological else hits)
+    if arr.ndim != 1:
+        raise ValueError("hits must be 1-dimensional")
+    if arr.size == 0:
+        raise ValueError("hits must not be empty")
+    if arr.dtype == np.dtype(bool):
+        return arr.copy()
+    try:
+        vals = arr.astype(float)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("hits must contain only binary (0/1 or bool) values") from exc
+    if not np.isfinite(vals).all() or not np.isin(vals, (0.0, 1.0)).all():
+        raise ValueError("hits must contain only binary (0/1 or bool) values")
+    return vals == 1.0
+
+
+def _align_returns_and_var(returns, var):
+    if isinstance(returns, pd.DataFrame) or np.iscomplexobj(returns):
+        raise TypeError("returns must be a 1-d Series or array-like of real numbers")
+    if isinstance(returns, pd.Series):
+        ret = returns.astype(float)
+    else:
+        ret_arr = np.ma.asarray(returns, dtype=float).filled(np.nan)
+        if ret_arr.ndim != 1:
+            raise ValueError("returns must be 1-dimensional")
+        ret = pd.Series(ret_arr, dtype=float)
+
+    if isinstance(var, pd.DataFrame) or np.iscomplexobj(var):
+        raise TypeError("var must be a real scalar, 1-d Series, or 1-d array-like")
+    if isinstance(var, (bool, np.bool_)):
+        raise TypeError("var must be numeric, not bool")
+    if np.isscalar(var):
+        v = pd.Series(float(var), index=ret.index, dtype=float)
+    elif isinstance(returns, pd.Series) and isinstance(var, pd.Series):
+        if not ret.index.is_unique or not var.index.is_unique:
+            raise ValueError("returns and var must have unique indexes for label alignment")
+        ret, v = ret.align(var.astype(float), join="inner")
+    else:
+        v_arr = np.ma.asarray(var, dtype=float).filled(np.nan)
+        if v_arr.ndim != 1:
+            raise ValueError("var must be 1-dimensional")
+        if v_arr.size != ret.size:
+            raise ValueError("returns and var must have the same length")
+        if isinstance(var, pd.Series):
+            ret.index = var.index
+        v = pd.Series(v_arr, index=ret.index, dtype=float)
+
+    valid = ret.notna() & v.notna()
+    ret, v = ret.loc[valid], v.loc[valid]
+    if not np.isfinite(ret.to_numpy()).all() or not np.isfinite(v.to_numpy()).all():
+        raise ValueError("returns and var must be finite")
+    return ret, v
+
+
+def _kupiec_pof_from_counts(exceptions, n_obs, prob):
+    n_non = n_obs - exceptions
+    l0 = exceptions * np.log(prob) + n_non * np.log1p(-prob)
+    if exceptions == 0 or exceptions == n_obs:
+        l1 = 0.0
+    else:
+        p_hat = exceptions / n_obs
+        l1 = exceptions * np.log(p_hat) + n_non * np.log1p(-p_hat)
+    lr_uc = max(0.0, float(2.0 * (l1 - l0)))
+    p_value = float(scipy.stats.chi2.sf(lr_uc, df=1))
+    return lr_uc, p_value
+
+
+def _christoffersen_ind_from_hits(hits_arr):
+    if hits_arr.size < 2:
+        raise ValueError("hits must contain at least 2 observations")
+    prev = hits_arr[:-1]
+    curr = hits_arr[1:]
+    n00 = int(np.count_nonzero(~prev & ~curr))
+    n01 = int(np.count_nonzero(~prev & curr))
+    n10 = int(np.count_nonzero(prev & ~curr))
+    n11 = int(np.count_nonzero(prev & curr))
+
+    n0 = n00 + n01
+    n1 = n10 + n11
+    n_to_0 = n00 + n10
+    n_to_1 = n01 + n11
+    n_trans = n0 + n1
+
+    if n_to_0 == 0 or n_to_1 == 0:
+        l0 = 0.0
+    else:
+        pi2 = n_to_1 / n_trans
+        l0 = n_to_0 * np.log1p(-pi2) + n_to_1 * np.log(pi2)
+
+    pi01 = n01 / n0 if n0 > 0 else np.nan
+    pi11 = n11 / n1 if n1 > 0 else np.nan
+    l1 = 0.0
+    if n00 > 0 and n01 > 0:
+        l1 += n00 * np.log1p(-pi01) + n01 * np.log(pi01)
+    if n10 > 0 and n11 > 0:
+        l1 += n10 * np.log1p(-pi11) + n11 * np.log(pi11)
+
+    lr_ind = max(0.0, float(2.0 * (l1 - l0)))
+    p_value = float(scipy.stats.chi2.sf(lr_ind, df=1))
+    transitions = {"n00": n00, "n01": n01, "n10": n10, "n11": n11}
+    return lr_ind, p_value, transitions, float(pi01), float(pi11)
+
+
+def _basel_zone_from_counts(exceptions, n_obs, prob):
+    cum_prob = float(scipy.stats.binom.cdf(exceptions, n_obs, prob))
+    if cum_prob < 0.95:
+        zone = "green"
+    elif cum_prob < 0.9999:
+        zone = "yellow"
+    else:
+        zone = "red"
+    return zone, cum_prob
+
+
+def calc_var_exceptions(returns, var):
+    """
+    Calculates the boolean Value-at-Risk (VaR) exception indicator ``-returns > var``.
+
+    Follows the VaR backtesting sign convention where ``var`` is reported as a
+    positive loss threshold (for example, ``0.02`` for a 2% VaR, i.e. the
+    negation of :func:`calc_value_at_risk`). Pairs where either ``returns`` or
+    ``var`` is missing (NaN) are dropped. Two Series are inner-aligned on their
+    unique indexes. Other pairs use row position and retain any Series index.
+
+    Args:
+        * returns (Series, array-like): Realized return series.
+        * var (float, Series, array-like): Reported VaR expressed as positive
+            loss thresholds.
+
+    Returns:
+        * Series: Boolean Series of VaR exceptions indexed by aligned valid
+            observations.
+    """
+    ret, v = _align_returns_and_var(returns, var)
+    return pd.Series((-ret.to_numpy()) > v.to_numpy(), index=ret.index, dtype=bool)
+
+
+def calc_kupiec_pof(hits, prob=0.01, full_output=False):
+    """
+    Calculates Kupiec's (1995) Proportion of Failures (POF) unconditional
+    coverage likelihood ratio test for VaR exceptions.
+
+    Tests whether the observed exception rate equals the nominal VaR tail
+    probability ``prob``. Under the null hypothesis the likelihood ratio
+    statistic is asymptotically chi-squared with 1 degree of freedom.
+
+    Source: Kupiec, P. H. (1995), "Techniques for Verifying the Accuracy of
+    Risk Measurement Models", Journal of Derivatives, 3(2), 73-84.
+
+    Args:
+        * hits (Series, array-like): 1-d binary (bool or 0/1) VaR exception
+            indicator.
+        * prob (float): Nominal VaR exception probability in (0, 1). Defaults
+            to 0.01.
+        * full_output (bool): If True, return a dict with the statistic,
+            p-value, exception count, sample size, and rates.
+
+    Returns:
+        * float -- p-value of the test, or a dict when ``full_output`` is True.
+    """
+    hits_arr = _validate_var_hits(hits)
+    prob = _validate_unit_interval_param(prob, "prob")
+    n_obs = int(hits_arr.size)
+    exceptions = int(np.count_nonzero(hits_arr))
+    lr_uc, p_value = _kupiec_pof_from_counts(exceptions, n_obs, prob)
+    if full_output:
+        return {
+            "statistic": lr_uc,
+            "p_value": p_value,
+            "exceptions": exceptions,
+            "n_obs": n_obs,
+            "exception_rate": exceptions / n_obs,
+            "expected_rate": prob,
+        }
+    return p_value
+
+
+def calc_christoffersen_independence(hits, full_output=False):
+    """
+    Calculates Christoffersen's (1998) first-order Markov independence
+    likelihood ratio test for VaR exceptions.
+
+    Tests whether VaR exceptions are serially independent against a first-order
+    Markov alternative. Under the null hypothesis the likelihood ratio
+    statistic is asymptotically chi-squared with 1 degree of freedom.
+    Series with time indexes are sorted chronologically; other inputs use row order.
+
+    Source: Christoffersen, P. F. (1998), "Evaluating Interval Forecasts",
+    International Economic Review, 39(4), 841-862.
+
+    Args:
+        * hits (Series, array-like): 1-d binary (bool or 0/1) VaR exception
+            indicator with at least 2 observations.
+        * full_output (bool): If True, return a dict with the statistic,
+            p-value, transition counts, and conditional probabilities.
+
+    Returns:
+        * float -- p-value of the test, or a dict when ``full_output`` is True.
+    """
+    hits_arr = _validate_var_hits(hits, chronological=True)
+    lr_ind, p_value, transitions, pi01, pi11 = _christoffersen_ind_from_hits(hits_arr)
+    if full_output:
+        return {
+            "statistic": lr_ind,
+            "p_value": p_value,
+            "transitions": transitions,
+            "pi01": pi01,
+            "pi11": pi11,
+        }
+    return p_value
+
+
+def calc_christoffersen_conditional_coverage(hits, prob=0.01, full_output=False):
+    """
+    Calculates Christoffersen's (1998) conditional coverage likelihood ratio
+    test for VaR exceptions.
+
+    Jointly tests unconditional coverage and serial independence via
+    ``LR_cc = LR_uc + LR_ind``, which is asymptotically chi-squared with
+    2 degrees of freedom. Both terms condition on the first hit and use
+    the same transition destinations. Series with time indexes are sorted
+    chronologically; other inputs use row order.
+
+    Source: Christoffersen, P. F. (1998), "Evaluating Interval Forecasts",
+    International Economic Review, 39(4), 841-862.
+
+    Args:
+        * hits (Series, array-like): 1-d binary (bool or 0/1) VaR exception
+            indicator with at least 2 observations.
+        * prob (float): Nominal VaR exception probability in (0, 1). Defaults
+            to 0.01.
+        * full_output (bool): If True, return a dict with the combined
+            statistic, p-value, component statistics, and counts.
+
+    Returns:
+        * float -- p-value of the test, or a dict when ``full_output`` is True.
+    """
+    hits_arr = _validate_var_hits(hits, chronological=True)
+    prob = _validate_unit_interval_param(prob, "prob")
+    n_obs = int(hits_arr.size)
+    exceptions = int(np.count_nonzero(hits_arr))
+    lr_ind, p_ind, _, _, _ = _christoffersen_ind_from_hits(hits_arr)
+    lr_uc, p_uc = _kupiec_pof_from_counts(exceptions - int(hits_arr[0]), n_obs - 1, prob)
+    lr_cc = lr_uc + lr_ind
+    p_value = float(scipy.stats.chi2.sf(lr_cc, df=2))
+    if full_output:
+        return {
+            "statistic": lr_cc,
+            "p_value": p_value,
+            "lr_uc": lr_uc,
+            "lr_ind": lr_ind,
+            "p_value_uc": p_uc,
+            "p_value_ind": p_ind,
+            "exceptions": exceptions,
+            "n_obs": n_obs,
+        }
+    return p_value
+
+
+def calc_basel_traffic_light(hits, prob=0.01, window=250, full_output=False):
+    """
+    Classifies a VaR exception sequence into the Basel Committee (1996)
+    traffic-light zone (``"green"``, ``"yellow"``, or ``"red"``).
+
+    Evaluates the cumulative binomial probability ``P(X <= exceptions)`` over
+    the most recent ``window`` observations (or the full sample if ``window`` is
+    None or exceeds the sample length):
+
+    * ``"green"``: ``P(X <= exceptions) < 0.95`` (0-4 exceptions for 250 days at 1% VaR)
+    * ``"yellow"``: ``0.95 <= P(X <= exceptions) < 0.9999`` (5-9 exceptions)
+    * ``"red"``: ``P(X <= exceptions) >= 0.9999`` (10+ exceptions)
+
+    Series with time indexes are sorted chronologically; other inputs use row order.
+
+    Source: Basel Committee on Banking Supervision (1996), "Supervisory
+    Framework for the Use of 'Backtesting' in Conjunction with the Internal
+    Models Approach to Market Risk Capital Requirements".
+
+    Args:
+        * hits (Series, array-like): 1-d binary (bool or 0/1) VaR exception
+            indicator.
+        * prob (float): Nominal VaR exception probability in (0, 1). Defaults
+            to 0.01.
+        * window (int or None): Number of trailing observations to evaluate.
+            Defaults to 250. Pass None to evaluate all observations.
+        * full_output (bool): If True, return a dict with the zone, exception
+            count, window length, and binomial cumulative probability.
+
+    Returns:
+        * str -- ``"green"``, ``"yellow"``, or ``"red"``, or a dict when
+            ``full_output`` is True.
+    """
+    hits_arr = _validate_var_hits(hits, chronological=True)
+    prob = _validate_unit_interval_param(prob, "prob")
+    if window is not None:
+        if isinstance(window, (bool, np.bool_)) or not isinstance(window, (int, np.integer)) or int(window) < 1:
+            raise ValueError("window must be a positive integer or None")
+        sample = hits_arr[-int(window) :]
+    else:
+        sample = hits_arr
+    n_obs = int(sample.size)
+    exceptions = int(np.count_nonzero(sample))
+    zone, cum_prob = _basel_zone_from_counts(exceptions, n_obs, prob)
+    if full_output:
+        return {
+            "zone": zone,
+            "exceptions": exceptions,
+            "n_obs": n_obs,
+            "cumulative_prob": cum_prob,
+            "prob": prob,
+        }
+    return zone
+
+
+_VAR_PANEL_TESTS = frozenset({"kupiec", "christoffersen_ind", "christoffersen_cc", "basel"})
+_BASEL_ZONES = frozenset({"green", "yellow", "red"})
+
+
+def _var_scale_thresholds(losses, var):
+    """Find the smallest float64 scale with a rounded threshold at least each loss."""
+    # Positive float64 bit patterns are ordered as unsigned integers. Searching
+    # those patterns handles rounded products and subnormal scales alike.
+    lower = np.zeros(len(losses), dtype=np.uint64)
+    upper = np.full(len(losses), np.float64(1).view(np.uint64), dtype=np.uint64)
+    with np.errstate(under="ignore"):
+        while np.any(upper - lower > 1):
+            middle = lower + (upper - lower) // 2
+            covers = middle.view(np.float64) * var >= losses
+            lower = np.where(covers, lower, middle)
+            upper = np.where(covers, middle, upper)
+    return upper.view(np.float64)
+
+
+def calc_max_undetectable_var_understatement(
+    returns,
+    var,
+    prob=0.01,
+    alpha=0.05,
+    tests=("kupiec", "christoffersen_ind", "christoffersen_cc", "basel"),
+    basel_window=250,
+    basel_reject_zones=("red",),
+    full_output=False,
+):
+    """
+    Calculates the maximum uniform VaR understatement fraction ``u`` in
+    ``[0, 1)`` that remains undetected by a panel of VaR backtests.
+
+    Answers the constructive power question: by what uniform fraction ``u``
+    could the reported VaR series have been scaled down to ``(1 - u) * var``,
+    against the same realized ``returns``, and still not be rejected by any
+    test in ``tests``? This is the risk-side counterpart to
+    :func:`calc_deflated_sharpe_ratio` and :func:`calc_prob_backtest_overfitting`.
+
+    The search evaluates the panel at each change in its exception set as the
+    scale decreases. Thresholds are calculated in scale units using float64
+    multiplication so that rounding near an exception boundary is included.
+    This measures sensitivity on the observed sample. For exact reproduction,
+    multiply the original VaR, converted to float64, by ``min_scale`` from
+    ``full_output``. Subtracting the rounded understatement fraction from one
+    or multiplying in a narrower dtype can produce a different threshold.
+    Time-indexed observations are sorted chronologically before testing.
+
+    Args:
+        * returns (Series, array-like): Realized return series.
+        * var (float, Series, array-like): Reported VaR expressed as strictly
+            positive loss thresholds.
+        * prob (float): Nominal VaR exception probability in (0, 1). Defaults
+            to 0.01.
+        * alpha (float): Significance level in (0, 1) for p-value tests
+            (a test rejects when ``p_value < alpha``). Defaults to 0.05.
+        * tests (iterable of str): Subset of ``{"kupiec", "christoffersen_ind",
+            "christoffersen_cc", "basel"}`` forming the backtest panel.
+        * basel_window (int or None): Trailing window for the Basel traffic
+            light test. Defaults to 250.
+        * basel_reject_zones (iterable of str): Basel zones treated as
+            rejection. Defaults to ``("red",)``.
+        * full_output (bool): If True, return a dict with the understatement
+            limit, minimum passing scale, exception counts, and panel results.
+
+    Returns:
+        * float -- maximum understatement fraction, rounded to ``[0.0, 1.0]``
+            (0.0 if no scale passes), or a dict when ``full_output`` is True.
+    """
+    prob = _validate_unit_interval_param(prob, "prob")
+    alpha = _validate_unit_interval_param(alpha, "alpha")
+    if basel_window is not None:
+        if isinstance(basel_window, (bool, np.bool_)) or not isinstance(basel_window, (int, np.integer)) or int(basel_window) < 1:
+            raise ValueError("basel_window must be a positive integer or None")
+        basel_window = int(basel_window)
+
+    if isinstance(tests, str):
+        tests = (tests,)
+    test_tuple = tuple(dict.fromkeys(tests))
+    if not test_tuple or not set(test_tuple).issubset(_VAR_PANEL_TESTS):
+        raise ValueError(f"tests must be a non-empty subset of {sorted(_VAR_PANEL_TESTS)}")
+
+    if isinstance(basel_reject_zones, str):
+        basel_reject_zones = (basel_reject_zones,)
+    reject_zones = frozenset(basel_reject_zones)
+    if not reject_zones.issubset(_BASEL_ZONES):
+        raise ValueError(f"basel_reject_zones must be a subset of {sorted(_BASEL_ZONES)}")
+
+    ret, v = _align_returns_and_var(returns, var)
+    if ret.empty:
+        raise ValueError("no valid aligned observations between returns and var")
+    ret_arr = _sort_var_observations(ret).to_numpy()
+    var_arr = _sort_var_observations(v).to_numpy()
+    if not (var_arr > 0.0).all():
+        raise ValueError("var must be strictly positive")
+
+    n_obs = int(ret_arr.size)
+    needs_ind = "christoffersen_ind" in test_tuple or "christoffersen_cc" in test_tuple
+    if needs_ind and n_obs < 2:
+        raise ValueError("at least 2 observations are required for Christoffersen tests")
+
+    use_kupiec = "kupiec" in test_tuple
+    use_ind = "christoffersen_ind" in test_tuple
+    use_cc = "christoffersen_cc" in test_tuple
+    use_basel = "basel" in test_tuple
+
+    # Monotone Basel rejection holds once we enter a zone where all worse zones also reject.
+    basel_monotone_reject = set()
+    if "red" in reject_zones:
+        basel_monotone_reject.add("red")
+        if "yellow" in reject_zones:
+            basel_monotone_reject.add("yellow")
+            if "green" in reject_zones:
+                basel_monotone_reject.add("green")
+
+    def evaluate_panel(hits_arr):
+        exceptions = int(np.count_nonzero(hits_arr))
+        if use_kupiec:
+            _, p_uc = _kupiec_pof_from_counts(exceptions, n_obs, prob)
+            if p_uc < alpha:
+                return False, exceptions / n_obs > prob
+        if use_basel:
+            sample = hits_arr[-basel_window:] if basel_window is not None else hits_arr
+            zone, _ = _basel_zone_from_counts(int(np.count_nonzero(sample)), int(sample.size), prob)
+            if zone in reject_zones:
+                return False, zone in basel_monotone_reject
+        if needs_ind:
+            lr_ind, p_ind, _, _, _ = _christoffersen_ind_from_hits(hits_arr)
+            if use_ind and p_ind < alpha:
+                return False, False
+            if use_cc:
+                transitions = n_obs - 1
+                destination_hits = exceptions - int(hits_arr[0])
+                lr_uc, _ = _kupiec_pof_from_counts(destination_hits, transitions, prob)
+                p_cc = float(scipy.stats.chi2.sf(lr_uc + lr_ind, df=2))
+                if p_cc < alpha:
+                    can_stop = destination_hits / transitions > prob and float(scipy.stats.chi2.sf(lr_uc, df=2)) < alpha
+                    return False, can_stop
+        return True, False
+
+    hits = (-ret_arr) > var_arr
+    hits_at_zero = hits.copy()
+    exceptions_at_zero = int(np.count_nonzero(hits))
+
+    # A downward step past a threshold turns its entire group into exceptions.
+    candidate_idx = np.flatnonzero((ret_arr < 0.0) & (~hits))
+    if candidate_idx.size > 0:
+        boundaries = _var_scale_thresholds(-ret_arr[candidate_idx], var_arr[candidate_idx])
+        order = np.argsort(boundaries)
+        scales, group_starts = np.unique(boundaries[order], return_index=True)
+        index_groups = np.split(candidate_idx[order], group_starts[1:])
+    else:
+        scales = np.empty(0, dtype=float)
+        index_groups = []
+
+    n_breakpoints = len(scales)
+    passes_at_zero, stop = evaluate_panel(hits)
+    passed = passes_at_zero
+    any_passing = False
+    best_scale = 1.0
+    best_hits = hits_at_zero
+    smallest_scale = np.finfo(float).smallest_subnormal
+    for k in range(n_breakpoints - 1, -2, -1):
+        lower = float(scales[k]) if k >= 0 else smallest_scale
+        if passed:
+            any_passing = True
+            best_scale = lower
+            best_hits = hits.copy()
+        if stop or lower <= smallest_scale:
+            break
+        hits[index_groups[k]] = True
+        passed, stop = evaluate_panel(hits)
+
+    best_u = 1.0 - best_scale
+    if not full_output:
+        return best_u
+
+    panel_results = {}
+    for name in test_tuple:
+        if name == "kupiec":
+            panel_results[name] = calc_kupiec_pof(best_hits, prob=prob, full_output=True)
+        elif name == "christoffersen_ind":
+            panel_results[name] = calc_christoffersen_independence(best_hits, full_output=True)
+        elif name == "christoffersen_cc":
+            panel_results[name] = calc_christoffersen_conditional_coverage(best_hits, prob=prob, full_output=True)
+        elif name == "basel":
+            panel_results[name] = calc_basel_traffic_light(best_hits, prob=prob, window=basel_window, full_output=True)
+
+    return {
+        "max_understatement": best_u,
+        "min_scale": best_scale,
+        "exceptions_at_zero": exceptions_at_zero,
+        "exceptions_at_max": int(np.count_nonzero(best_hits)),
+        "passes_at_zero": passes_at_zero,
+        "any_passing": any_passing,
+        "n_obs": n_obs,
+        "n_breakpoints": n_breakpoints,
+        "panel_results": panel_results,
+    }
+
+
 def resample_returns(returns, func, seed=0, num_trials=100):
     """
     Resample the returns and calculate any statistic on every new sample.
@@ -5630,6 +6338,7 @@ def extend_pandas():
     PandasObject.to_returns = to_returns
     PandasObject.to_log_returns = to_log_returns
     PandasObject.to_price_index = to_price_index
+    PandasObject.to_short_prices = to_short_prices
     PandasObject.rebase = rebase
     PandasObject.calc_perf_stats = calc_perf_stats
     PandasObject.to_drawdown_series = to_drawdown_series
@@ -5687,4 +6396,10 @@ def extend_pandas():
     PandasObject.calc_value_at_risk = calc_value_at_risk
     PandasObject.calc_conditional_value_at_risk = calc_conditional_value_at_risk
     PandasObject.calc_gpd_risk_estimates = calc_gpd_risk_estimates
+    PandasObject.calc_var_exceptions = calc_var_exceptions
+    PandasObject.calc_kupiec_pof = calc_kupiec_pof
+    PandasObject.calc_christoffersen_independence = calc_christoffersen_independence
+    PandasObject.calc_christoffersen_conditional_coverage = calc_christoffersen_conditional_coverage
+    PandasObject.calc_basel_traffic_light = calc_basel_traffic_light
+    PandasObject.calc_max_undetectable_var_understatement = calc_max_undetectable_var_understatement
     PandasObject.calc_stability = calc_stability
