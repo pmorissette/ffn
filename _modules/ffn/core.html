@@ -3471,9 +3471,23 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        * annualization_factor (int): Trading days per year, used when</span>
 <span class="sd">            period is 'y'.</span>
 
+<span class="sd">    Raises:</span>
+<span class="sd">        * ValueError: If ``perc_required`` is not a real number in [0, 1],</span>
+<span class="sd">            ``annualization_factor`` is not a positive, finite real number</span>
+<span class="sd">            when ``period`` is 'y', or the offset produces a missing or</span>
+<span class="sd">            negative lookback.</span>
+
 <span class="sd">    """</span>
+    <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">iscomplexobj</span><span class="p">(</span><span class="n">perc_required</span><span class="p">)</span> <span class="ow">or</span> <span class="n">pd</span><span class="o">.</span><span class="n">isna</span><span class="p">(</span><span class="n">perc_required</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="mi">0</span> <span class="o">&lt;=</span> <span class="n">perc_required</span> <span class="o">&lt;=</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"perc_required must be between 0 and 1"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">period</span> <span class="o">==</span> <span class="s2">"y"</span> <span class="ow">and</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">iscomplexobj</span><span class="p">(</span><span class="n">annualization_factor</span><span class="p">)</span> <span class="ow">or</span> <span class="n">pd</span><span class="o">.</span><span class="n">isna</span><span class="p">(</span><span class="n">annualization_factor</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="p">(</span><span class="n">annualization_factor</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">isfinite</span><span class="p">(</span><span class="n">annualization_factor</span><span class="p">))):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"annualization_factor must be positive and finite"</span><span class="p">)</span>
     <span class="n">x</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">to_datetime</span><span class="p">(</span><span class="s2">"2010-01-01"</span><span class="p">)</span>
     <span class="n">delta</span> <span class="o">=</span> <span class="n">x</span> <span class="o">-</span> <span class="p">(</span><span class="n">x</span> <span class="o">-</span> <span class="n">offset</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">pd</span><span class="o">.</span><span class="n">isna</span><span class="p">(</span><span class="n">delta</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"offset must not be missing"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">delta</span><span class="o">.</span><span class="n">days</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"offset must not move the lookback start after the reference date"</span><span class="p">)</span>
     <span class="c1"># convert to 'trading days' - rough guestimate</span>
     <span class="n">days</span> <span class="o">=</span> <span class="n">delta</span><span class="o">.</span><span class="n">days</span> <span class="o">*</span> <span class="mf">0.69</span>
 
