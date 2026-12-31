@@ -9760,6 +9760,19 @@ def test_var_exceptions_reject_duplicate_dates_before_alignment():
         ffn.calc_var_exceptions(returns, var)
 
 
+def test_var_exceptions_pair_mixed_inputs_by_position():
+    var = pd.Series([0.02, 0.04], index=pd.date_range("2024-01-01", periods=2))
+    pd.testing.assert_series_equal(ffn.calc_var_exceptions([-0.03, -0.01], var), pd.Series([True, False], index=var.index))
+
+
+def test_basel_uses_latest_dated_observations():
+    dates = pd.date_range("2024-01-01", periods=500)
+    returns = pd.Series([-0.01] * 10 + [0.0] * 490, index=dates)
+    hits = ffn.calc_var_exceptions(returns, 0.02 / 4)
+    assert ffn.calc_basel_traffic_light(hits.iloc[::-1]) == "green"
+    assert ffn.calc_max_undetectable_var_understatement(returns.iloc[::-1], 0.02, tests="basel") == 1.0
+
+
 def test_conditional_coverage_conditions_on_the_first_hit():
     # The null likelihood for the nine destinations is 0.99**9 no matter how
     # the sequence starts. The unrestricted transition likelihood is one.

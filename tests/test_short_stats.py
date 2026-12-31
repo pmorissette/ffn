@@ -257,11 +257,47 @@ def test_intraday_short_wipeout_reaches_daily_reporting():
 
     assert stats.total_return == stats.max_drawdown == stats.mtd == -1
     assert stats.returns.dropna().tolist() == [-1.0]
-    ax = stats.plot_histogram()
+    ax = stats.plot_histogram(freq="D")
     try:
-        assert ax.patches
+        assert any(bar.get_height() > 0 for bar in ax.patches)
     finally:
         plt.close(ax.figure)
+
+
+def test_intraday_short_wipeout_fills_same_day_return_table():
+    dates = pd.to_datetime(["2024-01-01 09:30", "2024-01-01 16:00"])
+    stats = pd.Series([100.0, 250.0], dates).calc_stats(short=True)
+
+    assert stats.cagr == stats.return_table.loc[2024, "Jan"] == stats.return_table.loc[2024, "YTD"] == -1
+
+
+def test_intraday_short_return_table_uses_opening_equity():
+    dates = pd.to_datetime(["2024-01-02 09:30", "2024-01-02 16:00", "2024-02-01 16:00"])
+    stats = pd.Series([100.0, 120.0, 96.0], dates).calc_stats(short=True)
+
+    assert stats.return_table.loc[2024, "YTD"] == pytest.approx(stats.ytd)
+
+
+def test_group_short_plot_keeps_equity_wiped_out_before_shared_calendar():
+    dates = pd.bdate_range("2024-01-01", periods=5)
+    short = pd.Series([100.0, 250.0, 100.0, 90.0, 80.0], dates, name="short")
+    long = pd.Series([100.0, 110.0, 115.0], dates[2:], name="long")
+    group = ffn.GroupStats(short, long, short="short")
+
+    ax = group.plot()
+    try:
+        assert ax.lines[0].get_ydata().tolist() == [0.0, 0.0, 0.0]
+        title = group.plot_scatter_matrix()
+        plt.close(title.figure)
+    finally:
+        plt.close(ax.figure)
+
+
+def test_group_short_matches_tuple_labels_with_missing_components():
+    frame = _oscillating_prices()
+    first = frame["aapl"].rename(("x", pd.NA))
+    second = frame["msft"].rename(("x", "y"))
+    assert ffn.GroupStats(first, second, short=("x", "y"))[("x", "y")].short
 
 
 @pytest.mark.parametrize("values", [[0, 100], [100, 0, 1], [100, -1], [100, np.inf]])

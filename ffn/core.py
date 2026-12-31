@@ -256,6 +256,8 @@ def _name_matches(candidate, target):
         return False
     if candidate is target:
         return True
+    if isinstance(candidate, tuple) and isinstance(target, tuple):
+        return len(candidate) == len(target) and all(_name_matches(left, right) for left, right in zip(candidate, target))
     if _is_scalar_na(candidate) or _is_scalar_na(target):
         return isinstance(candidate, (float, np.floating)) and isinstance(target, (float, np.floating)) and np.isnan(candidate) and np.isnan(target)
     if isinstance(candidate, np.generic) and candidate.dtype.kind in "iuf":
@@ -594,7 +596,7 @@ class PerformanceStats:
 
         self.drawdown = report_prices.to_drawdown_series()
         self.max_drawdown = self.drawdown.min()
-        if len(r) < 2:
+        if len(r) < 2 and not opened_intraday:
             return
 
         # Gate each block on the typical spacing: one short gap, such as the row bt
@@ -722,7 +724,7 @@ class PerformanceStats:
             # year and years after an empty year, use calc_ytd's daily baseline.
             for i, (idx, value) in enumerate(zip(yr.index, yr.array)):
                 if pd.isna(value) and pd.notna(yp.iloc[i]):
-                    value = calc_ytd(dp.loc[:idx], yp.iloc[: i + 1])
+                    value = calc_ytd(report_prices.loc[:idx], yp.iloc[: i + 1])
                 self.return_table[idx.year][13] = np.nan if pd.isna(value) else value
 
         # The 3m, 6m and monthly-moment gates guard only their own statistics; the
@@ -1025,7 +1027,7 @@ class PerformanceStats:
         if title is None:
             title = self._get_default_plot_title(self.name, freq, "Return Histogram")
 
-        if self.short and freq is None and hasattr(self, "returns"):
+        if self.short and hasattr(self, "returns") and (freq is None or pd.tseries.frequencies.to_offset(freq) == pd.offsets.Day()):
             ser = self.returns.dropna()
         else:
             ser = self._get_series(freq).to_returns().dropna()
@@ -1388,7 +1390,14 @@ class GroupStats(dict):
         if title is None:
             title = self._get_default_plot_title(freq, "Equity Progression")
 
-        ser = self._get_series(freq).rebase()
+        prices = self._get_series(freq)
+        ser = prices.rebase()
+        if any(self._short_mask) and not prices.empty:
+            # A short already wiped out at the start of the shared calendar
+            # has no nonzero baseline to rebase against.
+            for pos, short in enumerate(self._short_mask):
+                if short and prices.iloc[:, pos].eq(0).any() and not prices.iloc[:, pos].gt(0).any():
+                    ser.iloc[:, pos] = prices.iloc[:, pos]
         return ser.plot(figsize=figsize, logy=logy, title=title, **kwargs)
 
     def plot_scatter_matrix(self, freq=None, title=None, figsize=(10, 10), **kwargs):
@@ -1408,7 +1417,10 @@ class GroupStats(dict):
 
         if kwargs.get("ax") is None:
             plt.figure()
-        ser = self._get_series(freq).to_returns().dropna()
+        ser = self._get_series(freq).to_returns()
+        if any(self._short_mask):
+            ser = ser.dropna(axis=1, how="all")
+        ser = ser.dropna()
         if hasattr(pd, "scatter_matrix"):
             axes = pd.scatter_matrix(ser, figsize=figsize, **kwargs)
         else:
@@ -5713,12 +5725,18 @@ def _validate_unit_interval_param(value, name):
     return value
 
 
-def _validate_var_hits(hits):
+def _sort_var_observations(series):
+    if isinstance(series, pd.Series) and isinstance(series.index, (pd.DatetimeIndex, pd.PeriodIndex, pd.TimedeltaIndex)):
+        return series.sort_index(kind="stable")
+    return series
+
+
+def _validate_var_hits(hits, *, chronological=False):
     if isinstance(hits, pd.DataFrame):
         raise TypeError("hits must be a 1-d boolean or binary sequence")
     if (np.ma.isMaskedArray(hits) and np.ma.is_masked(hits)) or np.iscomplexobj(hits):
         raise ValueError("hits must contain only binary (0/1 or bool) values")
-    arr = np.asarray(hits)
+    arr = np.asarray(_sort_var_observations(hits) if chronological else hits)
     if arr.ndim != 1:
         raise ValueError("hits must be 1-dimensional")
     if arr.size == 0:
@@ -5751,7 +5769,7 @@ def _align_returns_and_var(returns, var):
         raise TypeError("var must be numeric, not bool")
     if np.isscalar(var):
         v = pd.Series(float(var), index=ret.index, dtype=float)
-    elif isinstance(var, pd.Series):
+    elif isinstance(returns, pd.Series) and isinstance(var, pd.Series):
         if not ret.index.is_unique or not var.index.is_unique:
             raise ValueError("returns and var must have unique indexes for label alignment")
         ret, v = ret.align(var.astype(float), join="inner")
@@ -5761,6 +5779,8 @@ def _align_returns_and_var(returns, var):
             raise ValueError("var must be 1-dimensional")
         if v_arr.size != ret.size:
             raise ValueError("returns and var must have the same length")
+        if isinstance(var, pd.Series):
+            ret.index = var.index
         v = pd.Series(v_arr, index=ret.index, dtype=float)
 
     valid = ret.notna() & v.notna()
@@ -5837,8 +5857,8 @@ def calc_var_exceptions(returns, var):
     Follows the VaR backtesting sign convention where ``var`` is reported as a
     positive loss threshold (for example, ``0.02`` for a 2% VaR, i.e. the
     negation of :func:`calc_value_at_risk`). Pairs where either ``returns`` or
-    ``var`` is missing (NaN) are dropped; Series inputs are inner-aligned on
-    their unique indexes.
+    ``var`` is missing (NaN) are dropped. Two Series are inner-aligned on their
+    unique indexes. Other pairs use row position and retain any Series index.
 
     Args:
         * returns (Series, array-like): Realized return series.
@@ -5901,6 +5921,7 @@ def calc_christoffersen_independence(hits, full_output=False):
     Tests whether VaR exceptions are serially independent against a first-order
     Markov alternative. Under the null hypothesis the likelihood ratio
     statistic is asymptotically chi-squared with 1 degree of freedom.
+    Series with time indexes are sorted chronologically; other inputs use row order.
 
     Source: Christoffersen, P. F. (1998), "Evaluating Interval Forecasts",
     International Economic Review, 39(4), 841-862.
@@ -5914,7 +5935,7 @@ def calc_christoffersen_independence(hits, full_output=False):
     Returns:
         * float -- p-value of the test, or a dict when ``full_output`` is True.
     """
-    hits_arr = _validate_var_hits(hits)
+    hits_arr = _validate_var_hits(hits, chronological=True)
     lr_ind, p_value, transitions, pi01, pi11 = _christoffersen_ind_from_hits(hits_arr)
     if full_output:
         return {
@@ -5935,7 +5956,8 @@ def calc_christoffersen_conditional_coverage(hits, prob=0.01, full_output=False)
     Jointly tests unconditional coverage and serial independence via
     ``LR_cc = LR_uc + LR_ind``, which is asymptotically chi-squared with
     2 degrees of freedom. Both terms condition on the first hit and use
-    the same transition destinations.
+    the same transition destinations. Series with time indexes are sorted
+    chronologically; other inputs use row order.
 
     Source: Christoffersen, P. F. (1998), "Evaluating Interval Forecasts",
     International Economic Review, 39(4), 841-862.
@@ -5951,7 +5973,7 @@ def calc_christoffersen_conditional_coverage(hits, prob=0.01, full_output=False)
     Returns:
         * float -- p-value of the test, or a dict when ``full_output`` is True.
     """
-    hits_arr = _validate_var_hits(hits)
+    hits_arr = _validate_var_hits(hits, chronological=True)
     prob = _validate_unit_interval_param(prob, "prob")
     n_obs = int(hits_arr.size)
     exceptions = int(np.count_nonzero(hits_arr))
@@ -5986,6 +6008,8 @@ def calc_basel_traffic_light(hits, prob=0.01, window=250, full_output=False):
     * ``"yellow"``: ``0.95 <= P(X <= exceptions) < 0.9999`` (5-9 exceptions)
     * ``"red"``: ``P(X <= exceptions) >= 0.9999`` (10+ exceptions)
 
+    Series with time indexes are sorted chronologically; other inputs use row order.
+
     Source: Basel Committee on Banking Supervision (1996), "Supervisory
     Framework for the Use of 'Backtesting' in Conjunction with the Internal
     Models Approach to Market Risk Capital Requirements".
@@ -6004,7 +6028,7 @@ def calc_basel_traffic_light(hits, prob=0.01, window=250, full_output=False):
         * str -- ``"green"``, ``"yellow"``, or ``"red"``, or a dict when
             ``full_output`` is True.
     """
-    hits_arr = _validate_var_hits(hits)
+    hits_arr = _validate_var_hits(hits, chronological=True)
     prob = _validate_unit_interval_param(prob, "prob")
     if window is not None:
         if isinstance(window, (bool, np.bool_)) or not isinstance(window, (int, np.integer)) or int(window) < 1:
@@ -6069,8 +6093,10 @@ def calc_max_undetectable_var_understatement(
     scale decreases. Thresholds are calculated in scale units using float64
     multiplication so that rounding near an exception boundary is included.
     This measures sensitivity on the observed sample. For exact reproduction,
-    use ``min_scale`` from ``full_output`` rather than subtracting the rounded
-    understatement fraction from one.
+    multiply the original VaR, converted to float64, by ``min_scale`` from
+    ``full_output``. Subtracting the rounded understatement fraction from one
+    or multiplying in a narrower dtype can produce a different threshold.
+    Time-indexed observations are sorted chronologically before testing.
 
     Args:
         * returns (Series, array-like): Realized return series.
@@ -6115,8 +6141,8 @@ def calc_max_undetectable_var_understatement(
     ret, v = _align_returns_and_var(returns, var)
     if ret.empty:
         raise ValueError("no valid aligned observations between returns and var")
-    ret_arr = ret.to_numpy()
-    var_arr = v.to_numpy()
+    ret_arr = _sort_var_observations(ret).to_numpy()
+    var_arr = _sort_var_observations(v).to_numpy()
     if not (var_arr > 0.0).all():
         raise ValueError("var must be strictly positive")
 
