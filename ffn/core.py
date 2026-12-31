@@ -4193,6 +4193,50 @@ def calc_tail_ratio(returns, cutoff=0.05):
     return _reduce_returns(returns, tail)
 
 
+def calc_annual_volatility(returns, nperiods=None):
+    """
+    Calculates the annualized volatility of a return series.
+
+    This is the sample standard deviation (``ddof=1``) of the returns times
+    ``sqrt(nperiods)``, as in the volatilities of :class:`PerformanceStats`.
+
+    Missing returns are ignored. Fewer than two returns, or an infinite one,
+    give NaN. If ``nperiods`` is omitted, the frequency must be inferable from
+    the index, as in :func:`calc_downside_risk`.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * nperiods (float): Positive real number of periods per year.
+            Inferred from the index when omitted.
+
+    Raises:
+        * ValueError: If nperiods is missing or is not a finite, positive real scalar.
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    if nperiods is None and isinstance(returns, PandasObject):
+        nperiods = infer_nperiods(returns)
+    if nperiods is None:
+        raise ValueError("Cannot infer return frequency. Pass nperiods.")
+    period_count = np.asarray(nperiods)
+    if period_count.ndim != 0 or period_count.dtype.kind not in "iuf" or np.ma.is_masked(nperiods) or not np.isfinite(period_count) or period_count <= 0:
+        raise ValueError("nperiods must be a finite, positive real scalar.")
+    annualization = np.sqrt(period_count, dtype=np.result_type(period_count.dtype, np.float64))
+
+    def volatility(values):
+        if len(values) < 2 or not np.isfinite(values).all():
+            return np.nan
+        # Scale by a power of two before centering and squaring to retain small differences.
+        _, exponent = np.frexp(np.abs(values).max())
+        scaled = np.ldexp(values, -exponent)
+        deviation = np.std(scaled - scaled[0], ddof=1)
+        return np.ldexp(deviation * annualization, exponent)
+
+    return _reduce_returns(returns, volatility)
+
+
 def calc_downside_risk(returns, threshold=0.0, nperiods=None, annualize=True):
     """
     Calculates the downside deviation of a return series.
@@ -5416,6 +5460,7 @@ def extend_pandas():
     PandasObject.to_pain_ratio = to_pain_ratio
     PandasObject.calc_omega_ratio = calc_omega_ratio
     PandasObject.calc_tail_ratio = calc_tail_ratio
+    PandasObject.calc_annual_volatility = calc_annual_volatility
     PandasObject.calc_downside_risk = calc_downside_risk
     PandasObject.calc_value_at_risk = calc_value_at_risk
     PandasObject.calc_conditional_value_at_risk = calc_conditional_value_at_risk

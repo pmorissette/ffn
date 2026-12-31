@@ -10,10 +10,20 @@ import ffn
 # Returns, losses and zero chosen so the statistics can be worked out by hand.
 RETURNS = pd.Series([0.02, -0.01, 0.03, -0.02, 0.0])
 
-FUNCTIONS = ["calc_omega_ratio", "calc_tail_ratio", "calc_downside_risk", "calc_value_at_risk", "calc_conditional_value_at_risk", "calc_stability"]
+FUNCTIONS = [
+    "calc_omega_ratio",
+    "calc_tail_ratio",
+    "calc_annual_volatility",
+    "calc_downside_risk",
+    "calc_value_at_risk",
+    "calc_conditional_value_at_risk",
+    "calc_stability",
+]
 
 
 def _call(name, use_pandas, returns, **kwargs):
+    if name == "calc_annual_volatility":
+        kwargs.setdefault("nperiods", 12)
     if name == "calc_downside_risk":
         kwargs.setdefault("annualize", False)
     if use_pandas:
@@ -102,6 +112,59 @@ def test_downside_risk_is_the_sortino_denominator():
     returns = pd.Series(RETURNS.to_numpy(), index=pd.date_range("2020-01-31", periods=5, freq=pd.offsets.MonthEnd()))
 
     assert returns.calc_sortino_ratio() == pytest.approx(returns.mean() * 12 / returns.calc_downside_risk())
+
+
+def test_annual_volatility_scales_the_sample_deviation(use_pandas):
+    # Mean 0.004, squared deviations summing to 0.00172 over 5 - 1.
+    assert _call("calc_annual_volatility", use_pandas, RETURNS, nperiods=12) == pytest.approx(np.sqrt(0.00043 * 12))
+
+
+def test_annual_volatility_infers_the_frequency():
+    returns = pd.Series(RETURNS.to_numpy(), index=pd.date_range("2020-01-31", periods=5, freq=pd.offsets.MonthEnd()))
+
+    assert returns.calc_annual_volatility() == pytest.approx(np.sqrt(0.00043 * 12))
+
+
+def test_annual_volatility_matches_performance_stats():
+    prices = pd.Series([100.0, 102.0, 101.0, 104.0, 102.0, 102.5], index=pd.bdate_range("2024-01-01", periods=6))
+
+    assert prices.to_returns().calc_annual_volatility(nperiods=252) == pytest.approx(prices.calc_stats().daily_vol)
+
+
+@pytest.mark.parametrize("returns", [RETURNS, RETURNS.to_numpy()], ids=["undated", "ndarray"])
+def test_annual_volatility_needs_a_frequency(returns):
+    with pytest.raises(ValueError, match="nperiods"):
+        ffn.calc_annual_volatility(returns)
+
+
+@pytest.mark.parametrize("nperiods", [0, -12, np.nan, np.inf, True, pd.NA, np.complex128(12 + 1j), np.ma.masked, np.array([12, 24])])
+def test_annual_volatility_rejects_invalid_nperiods(nperiods):
+    with pytest.raises(ValueError, match="nperiods"):
+        ffn.calc_annual_volatility(RETURNS, nperiods=nperiods)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("scale", [1e-200, 1e200])
+@pytest.mark.parametrize("nperiods", [2, np.float16(2)])
+def test_annual_volatility_preserves_representable_extreme_dispersion(scale, nperiods):
+    actual = ffn.calc_annual_volatility([-scale, scale], nperiods=nperiods)
+
+    assert actual / scale == pytest.approx(2)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_annual_volatility_preserves_adjacent_large_returns():
+    level = float(2**1023)
+    step = np.spacing(level)
+
+    assert ffn.calc_annual_volatility([level, level + step], nperiods=2) == pytest.approx(step)
+    assert ffn.calc_annual_volatility([level, level], nperiods=2) == 0
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("returns", [[0.01], [0.01, np.nan], [0.01, np.inf, 0.02]], ids=["one", "one-observed", "infinite"])
+def test_annual_volatility_is_undefined(use_pandas, returns):
+    assert np.isnan(_call("calc_annual_volatility", use_pandas, pd.Series(returns)))
 
 
 def test_value_at_risk_is_the_interpolated_quantile(use_pandas):
@@ -245,8 +308,8 @@ def test_nullable_and_ndarray_inputs_match_float(name):
 
 def test_values_match_empyrical_reloaded():
     # Computed once with empyrical-reloaded 0.7.3 on the 24-month Bacon (2008)
-    # portfolio: omega_ratio(annualization=1), tail_ratio, downside_risk
-    # (annualization=12), value_at_risk, conditional_value_at_risk and
+    # portfolio: omega_ratio(annualization=1), tail_ratio, annual_volatility and
+    # downside_risk (annualization=12), value_at_risk, conditional_value_at_risk and
     # stability_of_timeseries.
     data = json.loads((Path(__file__).parent / "data" / "reference_values.json").read_text())
     returns = pd.Series(data["fixtures"]["bacon_monthly"]["returns"], dtype=float)
@@ -254,6 +317,7 @@ def test_values_match_empyrical_reloaded():
     assert returns.calc_omega_ratio() == pytest.approx(1.7797833935018048)
     assert returns.calc_omega_ratio(threshold=0.005) == pytest.approx(1.2917933130699089)
     assert returns.calc_tail_ratio() == pytest.approx(1.1748310810810811)
+    assert returns.calc_annual_volatility(nperiods=12) == pytest.approx(0.1370001586796923)
     assert returns.calc_downside_risk(nperiods=12) == pytest.approx(0.07945753582889417)
     assert returns.calc_value_at_risk() == pytest.approx(-0.0592)
     assert returns.calc_value_at_risk(cutoff=0.1) == pytest.approx(-0.0454)
