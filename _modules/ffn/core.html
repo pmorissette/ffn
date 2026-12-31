@@ -5998,7 +5998,8 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    :param func: Given the resampled returns calculate a statistic</span>
 <span class="sd">    :param seed: Integer seed for random number generator; trial i adds i</span>
 <span class="sd">    :param num_trials: Number of times to resample and run the experiment</span>
-<span class="sd">    :return: Series of resampled statistics</span>
+<span class="sd">    :return: A Series for Series input or a DataFrame with the original columns</span>
+<span class="sd">        for DataFrame input. Each row contains the statistics for one trial.</span>
 <span class="sd">    """</span>
 
     <span class="c1"># stats = []</span>
