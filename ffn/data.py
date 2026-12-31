@@ -1,16 +1,19 @@
 from __future__ import annotations
 
 import inspect
+import os
 import warnings
 from collections.abc import Sequence
 from datetime import datetime
 from importlib import metadata
+from pathlib import PurePath
 from typing import Protocol
 
 import numpy as np
 import pandas as pd
 from packaging.version import Version
 from pandas.api.types import is_bool_dtype, is_complex_dtype, is_numeric_dtype
+from pandas.io.common import is_fsspec_url, is_url, stringify_path
 
 import ffn
 
@@ -244,17 +247,33 @@ def _csv_date_bound(value, index):
     return bound
 
 
-@utils.memoize
+def _csv_source(path):
+    source = stringify_path(path)
+    if not isinstance(source, str) or (":" in source and (is_url(source) or is_fsspec_url(source))):
+        return path
+    local = PurePath(source)
+    if local.is_absolute():
+        return path
+    # Windows paths such as C:prices.csv or \prices.csv inherit a directory or drive.
+    # Join without collapsing "..": it can follow a symbolic link.
+    return os.path.abspath(source) if local.anchor else os.path.join(os.getcwd(), source)
+
+
 def csv(ticker: str, path="data.csv", field="", mrefresh=False, start=None, end=None, **kwargs) -> pd.Series:
     """
     Data provider wrapper around pandas' read_csv. Provides memoization.
+    Relative local paths are cached per working directory.
     The date window includes start and excludes end. Duplicate dates keep
     the last observation, and the result is sorted by date. Naive bounds are
     interpreted in the price index timezone when the index is timezone-aware.
     Timestamps with mixed UTC offsets are indexed in UTC, since the CSV
     records offsets but not the original timezone name.
     """
-    # set defaults if not specified
+    return _csv(ticker, _csv_source(path), field, mrefresh, start, end, **kwargs)
+
+
+@utils.memoize
+def _csv(ticker, path, field, mrefresh, start, end, **kwargs):
     if "index_col" not in kwargs:
         kwargs["index_col"] = 0
     if "parse_dates" not in kwargs:
@@ -281,6 +300,10 @@ def csv(ticker: str, path="data.csv", field="", mrefresh=False, start=None, end=
     if end is not None:
         series = series.loc[series.index < _csv_date_bound(end, series.index)]
     return series
+
+
+# Keep the memoizer's cache controls on the public provider.
+csv.__dict__.update(mcache=_csv.mcache, mrefresh_keyword=_csv.mrefresh_keyword)
 
 
 DEFAULT_PROVIDER: DataProvider | str | None = None

@@ -92,8 +92,9 @@ def test_get_isolates_provider_data_from_caller_mutation(monkeypatch):
     assert calls == [("ABC", None)]
 
 
-def test_csv_isolates_cached_data_from_caller_mutation(monkeypatch):
+def test_csv_isolates_cached_data_from_caller_mutation(monkeypatch, tmp_path):
     expected = pd.Series([100.0, 101.0], index=pd.date_range("2024-01-01", periods=2), name="ABC")
+    path = str(tmp_path / "fixture.csv")
     calls = []
 
     def read_csv(path, **kwargs):
@@ -103,15 +104,15 @@ def test_csv_isolates_cached_data_from_caller_mutation(monkeypatch):
     monkeypatch.setattr(pd, "read_csv", read_csv)
     ffn.data.csv.mcache.clear()
     try:
-        first = ffn.data.csv("ABC", path="fixture.csv")
+        first = ffn.data.csv("ABC", path=path)
         first.iloc[0] = 999.0
         first.index.freq = None
-        second = ffn.data.csv("ABC", path="fixture.csv")
+        second = ffn.data.csv("ABC", path=path)
         pd.testing.assert_series_equal(second, expected)
         second.iloc[-1] = -1.0
         second.index.freq = None
-        pd.testing.assert_series_equal(ffn.data.csv("ABC", path="fixture.csv"), expected)
-        assert calls == ["fixture.csv"]
+        pd.testing.assert_series_equal(ffn.data.csv("ABC", path=path), expected)
+        assert calls == [path]
     finally:
         ffn.data.csv.mcache.clear()
 

@@ -2329,11 +2329,28 @@ def _diff_frame_columns(frame, subtract):
     return result.__finalize__(first)
 
 
+def _benchmark_differences(returns, benchmark_returns):
+    # Subtract in a signed type so underperformance cannot wrap to a large gain.
+    def signed_dtype(dtype):
+        if getattr(dtype, "kind", None) == "u":
+            # Use Python integers for uint64 so nearby values above 2**53 stay distinct.
+            return np.dtype(object) if dtype.itemsize == 8 else np.dtype("float64")
+        return dtype
+
+    signed = _widen_float_returns(returns, signed_dtype)
+    signed_benchmark = _widen_float_returns(benchmark_returns, signed_dtype)
+    diff = _diff_returns(signed, signed_benchmark)
+    if signed is not returns or signed_benchmark is not benchmark_returns:
+        # Convert Python integer differences only after subtraction, preserving missing values.
+        diff = _widen_float_returns(diff, lambda dtype: pd.Float64Dtype() if dtype == object else dtype)
+    return diff
+
+
 def calc_information_ratio(returns, benchmark_returns):
     """
     Calculates the `Information ratio <https://www.investopedia.com/terms/i/informationratio.asp>`_ (or `from Wikipedia <http://en.wikipedia.org/wiki/Information_ratio>`_).
     """
-    return _calc_information_ratio(_diff_returns(returns, benchmark_returns), returns, benchmark_returns)
+    return _calc_information_ratio(_benchmark_differences(returns, benchmark_returns), returns, benchmark_returns)
 
 
 def _return_roundoff(data):
@@ -2428,7 +2445,7 @@ def calc_prob_mom(returns, other_returns):
     # much evidence there is rather than just the per-period edge. n counts
     # the aligned, non-NaN differentials actually used in the information
     # ratio, not the raw series length.
-    diff_rets = _diff_returns(returns, other_returns)
+    diff_rets = _benchmark_differences(returns, other_returns)
     n = diff_rets.count()
     ir = _calc_information_ratio(diff_rets, returns, other_returns)
     t_stat = ir * np.sqrt(n)
