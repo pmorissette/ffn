@@ -247,15 +247,16 @@ def _csv_date_bound(value, index):
     return bound
 
 
-def _csv_cache_context(path):
+def _csv_source(path):
     source = stringify_path(path)
     if not isinstance(source, str) or (":" in source and (is_url(source) or is_fsspec_url(source))):
-        return None
+        return path
     local = PurePath(source)
     if local.is_absolute():
-        return None
+        return path
     # Windows paths such as C:prices.csv or \prices.csv inherit a directory or drive.
-    return os.path.abspath(source) if local.anchor else os.getcwd()
+    # Join without collapsing "..": it can follow a symbolic link.
+    return os.path.abspath(source) if local.anchor else os.path.join(os.getcwd(), source)
 
 
 def csv(ticker: str, path="data.csv", field="", mrefresh=False, start=None, end=None, **kwargs) -> pd.Series:
@@ -268,12 +269,11 @@ def csv(ticker: str, path="data.csv", field="", mrefresh=False, start=None, end=
     Timestamps with mixed UTC offsets are indexed in UTC, since the CSV
     records offsets but not the original timezone name.
     """
-    return _csv(_csv_cache_context(path), ticker, path, field, mrefresh, start, end, **kwargs)
+    return _csv(ticker, _csv_source(path), field, mrefresh, start, end, **kwargs)
 
 
 @utils.memoize
-def _csv(_context, /, ticker, path, field, mrefresh, start, end, **kwargs):
-    # The context only qualifies the cache key. Pass the original path to pandas.
+def _csv(ticker, path, field, mrefresh, start, end, **kwargs):
     if "index_col" not in kwargs:
         kwargs["index_col"] = 0
     if "parse_dates" not in kwargs:

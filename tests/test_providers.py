@@ -455,6 +455,25 @@ def test_csv_cache_follows_working_directory(tmp_path, monkeypatch, path):
         ffn.data.csv.mcache.clear()
 
 
+def test_csv_cache_reads_from_the_directory_used_in_its_key(tmp_path, monkeypatch):
+    a, b = tmp_path / "a", tmp_path / "b"
+    for directory, value in [(a, 10), (b, 90)]:
+        directory.mkdir()
+        (directory / "data.csv").write_text(f"date,ABC\n2024-01-02,{value}\n")
+    read_csv = pd.read_csv
+
+    def read_after_chdir(*args, **kwargs):
+        monkeypatch.chdir(b)
+        return read_csv(*args, **kwargs)
+
+    monkeypatch.chdir(a)
+    monkeypatch.setattr(pd, "read_csv", read_after_chdir)
+    try:
+        assert ffn.data.csv("ABC").item() == 10
+    finally:
+        ffn.data.csv.mcache.clear()
+
+
 def test_csv_provider_respects_date_window_and_refresh(tmp_path):
     path = tmp_path / "prices.csv"
     pd.DataFrame({"ABC": [0.0, 1.0, 2.0]}, index=pd.date_range("2024-01-01", periods=3)).to_csv(path)

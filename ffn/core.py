@@ -2338,8 +2338,9 @@ def _benchmark_differences(returns, benchmark_returns):
         return dtype
 
     signed = _widen_float_returns(returns, signed_dtype)
-    diff = _diff_returns(signed, benchmark_returns)
-    if signed is not returns:
+    signed_benchmark = _widen_float_returns(benchmark_returns, signed_dtype)
+    diff = _diff_returns(signed, signed_benchmark)
+    if signed is not returns or signed_benchmark is not benchmark_returns:
         # Convert Python integer differences only after subtraction, preserving missing values.
         diff = _widen_float_returns(diff, lambda dtype: pd.Float64Dtype() if dtype == object else dtype)
     return diff

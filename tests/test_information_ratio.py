@@ -236,9 +236,10 @@ def test_unsigned_benchmark_uses_paired_observations(metric):
     np.testing.assert_allclose(actual.to_numpy(dtype=float), expected.to_numpy(dtype=float), rtol=1e-12, atol=1e-14)
 
 
-def test_unsigned_benchmark_subtracts_before_rounding_large_integers():
+@pytest.mark.parametrize("dtype", ["int64", "uint64", "Int64", "UInt64"])
+def test_unsigned_benchmark_subtracts_before_rounding_large_integers(dtype):
     base = 2**60
-    returns = pd.Series([base + 1, base + 4096, base + 8193], dtype="uint64")
+    returns = pd.Series([base + 1, base + 4096, base + 8193], dtype=dtype)
     benchmark = pd.Series([base] * 3, dtype="uint64")
     differences = np.array([1.0, 4096.0, 8193.0])
 
