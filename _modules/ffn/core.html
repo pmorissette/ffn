@@ -452,7 +452,9 @@ window.runMermaid = runMermaid;</script>
 <span class="kn">from</span><span class="w"> </span><span class="nn">datetime</span><span class="w"> </span><span class="kn">import</span> <span class="n">timedelta</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">decimal</span><span class="w"> </span><span class="kn">import</span> <span class="n">Decimal</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">comb</span> <span class="k">as</span> <span class="n">_comb</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">exp</span> <span class="k">as</span> <span class="n">_exp</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">isfinite</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">log</span> <span class="k">as</span> <span class="n">_log</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">zoneinfo</span><span class="w"> </span><span class="kn">import</span> <span class="n">ZoneInfo</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">matplotlib</span>
@@ -581,6 +583,34 @@ window.runMermaid = runMermaid;</script>
     <span class="k">return</span> <span class="n">rf</span>
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_needs_scalar_rf_deannualization</span><span class="p">(</span><span class="n">rf</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Return True when ``rf`` is a non-zero scalar annual rate that needs ``nperiods``."""</span>
+    <span class="n">annual_rate</span> <span class="o">=</span> <span class="n">_scalar_rate</span><span class="p">(</span><span class="n">rf</span><span class="p">)</span>
+    <span class="k">return</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">annual_rate</span><span class="p">,</span> <span class="n">_FLOATING_SCALAR_TYPES</span><span class="p">)</span> <span class="ow">and</span> <span class="n">annual_rate</span> <span class="o">!=</span> <span class="mi">0</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_validate_period_count</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">name</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Require a positive, finite real scalar period count (excluding booleans)."""</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">value</span><span class="o">.</span><span class="n">ndim</span> <span class="o">!=</span> <span class="mi">0</span> <span class="ow">or</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">ma</span><span class="o">.</span><span class="n">isMaskedArray</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">ma</span><span class="o">.</span><span class="n">is_masked</span><span class="p">(</span><span class="n">value</span><span class="p">))</span> <span class="ow">or</span> <span class="n">value</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="ow">not</span> <span class="ow">in</span> <span class="s2">"iufO"</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be positive and finite"</span><span class="p">)</span>
+        <span class="n">value</span> <span class="o">=</span> <span class="n">value</span><span class="o">.</span><span class="n">data</span><span class="p">[()]</span> <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">ma</span><span class="o">.</span><span class="n">isMaskedArray</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="k">else</span> <span class="n">value</span><span class="p">[()]</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">_is_valid_object_period</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">allow_missing</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">allow_timedelta</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be positive and finite"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">value</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_ratio_period_counts</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">returns</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Validate annualization periods while preserving column-wise broadcasting."""</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">)</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">ndim</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span> <span class="ow">and</span> <span class="nb">len</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="ow">in</span> <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">returns</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]):</span>
+        <span class="n">_validate_positive_finite</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="s2">"nperiods"</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">value</span>
+    <span class="n">value</span> <span class="o">=</span> <span class="n">_validate_period_count</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="s2">"nperiods"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="p">(</span><span class="n">Decimal</span><span class="p">,</span> <span class="n">fractions</span><span class="o">.</span><span class="n">Fraction</span><span class="p">)):</span>
+        <span class="k">return</span> <span class="nb">float</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">value</span>
+
+
 <span class="k">def</span><span class="w"> </span><span class="nf">_validate_prices_index</span><span class="p">(</span><span class="n">prices</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Require datetime price indexes to be monotonic increasing."""</span>
     <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="p">(</span><span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">))</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">prices</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DatetimeIndex</span><span class="p">)</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">prices</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">is_monotonic_increasing</span><span class="p">:</span>
@@ -690,7 +720,8 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">            or enable daily statistics for weekly or monthly input.</span>
 
 <span class="sd">    Raises:</span>
-<span class="sd">        * ValueError: If the price series contains no usable value.</span>
+<span class="sd">        * ValueError: If the price series contains no usable value or</span>
+<span class="sd">            ``annualization_factor`` is not positive and finite.</span>
 
 <span class="sd">    Attributes:</span>
 <span class="sd">        * name: Name, derived from price series name</span>
@@ -705,6 +736,8 @@ window.runMermaid = runMermaid;</script>
 
     <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">prices</span><span class="p">,</span> <span class="n">rf</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">annualization_factor</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
         <span class="n">_validate_prices_index</span><span class="p">(</span><span class="n">prices</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">annualization_factor</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">_validate_period_count</span><span class="p">(</span><span class="n">annualization_factor</span><span class="p">,</span> <span class="s2">"annualization_factor"</span><span class="p">)</span>
         <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">()</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">prices</span> <span class="o">=</span> <span class="n">prices</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">name</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">prices</span><span class="o">.</span><span class="n">name</span>
@@ -1477,7 +1510,8 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        * annualization_factor (float): Annualization factor used for each series.</span>
 
 <span class="sd">    Raises:</span>
-<span class="sd">        * ValueError: If any price series contains no usable value.</span>
+<span class="sd">        * ValueError: If any price series contains no usable value or</span>
+<span class="sd">            ``annualization_factor`` is not positive and finite.</span>
 
 <span class="sd">    Attributes:</span>
 <span class="sd">        * stats (DataFrame): Dataframe containing stats for each</span>
@@ -1495,6 +1529,8 @@ window.runMermaid = runMermaid;</script>
         <span class="c1"># Validate before merge can normalize one input's row order.</span>
         <span class="k">for</span> <span class="n">price</span> <span class="ow">in</span> <span class="n">prices</span><span class="p">:</span>
             <span class="n">_validate_prices_index</span><span class="p">(</span><span class="n">price</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">annualization_factor</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">_validate_period_count</span><span class="p">(</span><span class="n">annualization_factor</span><span class="p">,</span> <span class="s2">"annualization_factor"</span><span class="p">)</span>
 
         <span class="bp">self</span><span class="o">.</span><span class="n">_annualization_factor_override</span> <span class="o">=</span> <span class="n">annualization_factor</span>
         <span class="c1"># Preserve configuration when date-range updates rebuild the child statistics.</span>
@@ -2120,7 +2156,8 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        * annualization_factor (int): Annualizing factor. Default is 252 (trading days)</span>
 
 <span class="sd">    Raises:</span>
-<span class="sd">        * ValueError: If the price series contains no usable value.</span>
+<span class="sd">        * ValueError: If the price series contains no usable value or</span>
+<span class="sd">            ``annualization_factor`` is not positive and finite.</span>
 
 <span class="sd">    """</span>
     <span class="k">return</span> <span class="n">PerformanceStats</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">rf</span><span class="o">=</span><span class="n">risk_free_rate</span><span class="p">,</span> <span class="n">annualization_factor</span><span class="o">=</span><span class="n">annualization_factor</span><span class="p">)</span></div>
@@ -2142,7 +2179,8 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        * annualization_factor (float): Annualization factor used in calculations</span>
 
 <span class="sd">    Raises:</span>
-<span class="sd">        * ValueError: If any input price series contains no usable value.</span>
+<span class="sd">        * ValueError: If any input price series contains no usable value or</span>
+<span class="sd">            ``annualization_factor`` is not positive and finite.</span>
 <span class="sd">    """</span>
     <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">):</span>
         <span class="k">return</span> <span class="n">PerformanceStats</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">annualization_factor</span><span class="o">=</span><span class="n">annualization_factor</span><span class="p">)</span>
@@ -2555,18 +2593,24 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        * annualize (bool): Annualize the result. Defaults to True.</span>
 
 <span class="sd">    Raises:</span>
-<span class="sd">        * ValueError: If nperiods cannot be inferred and is needed for annualization</span>
-<span class="sd">            or a non-zero scalar risk-free rate. Supply nperiods explicitly, or</span>
-<span class="sd">            use annualize=False for a per-period ratio with no scalar rate conversion.</span>
+<span class="sd">        * ValueError: If nperiods is needed for annualization or a non-zero</span>
+<span class="sd">            scalar risk-free rate and is missing, nonpositive, or nonfinite.</span>
+<span class="sd">            Supply a positive, finite nperiods explicitly, or use</span>
+<span class="sd">            annualize=False for a per-period ratio with no scalar rate</span>
+<span class="sd">            conversion.</span>
 
 <span class="sd">    """</span>
-    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="n">needs_rf_conversion</span> <span class="o">=</span> <span class="n">_needs_scalar_rf_deannualization</span><span class="p">(</span><span class="n">rf</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="p">(</span><span class="n">annualize</span> <span class="ow">or</span> <span class="n">needs_rf_conversion</span><span class="p">):</span>
         <span class="n">nperiods</span> <span class="o">=</span> <span class="n">infer_nperiods</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
 
-    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">_scalar_rate</span><span class="p">(</span><span class="n">rf</span><span class="p">),</span> <span class="n">_FLOATING_SCALAR_TYPES</span><span class="p">)</span> <span class="ow">and</span> <span class="n">rf</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">:</span>
+    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">needs_rf_conversion</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Must provide nperiods if rf != 0"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="p">(</span><span class="n">annualize</span> <span class="ow">or</span> <span class="n">needs_rf_conversion</span><span class="p">):</span>
+        <span class="n">nperiods</span> <span class="o">=</span> <span class="n">_ratio_period_counts</span><span class="p">(</span><span class="n">nperiods</span><span class="p">,</span> <span class="n">returns</span><span class="p">)</span>
 
-    <span class="k">return</span> <span class="n">_calc_sharpe</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">to_excess_returns</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="n">nperiods</span><span class="p">),</span> <span class="n">nperiods</span><span class="p">,</span> <span class="n">annualize</span><span class="p">)</span></div>
+    <span class="n">excess_nperiods</span> <span class="o">=</span> <span class="n">nperiods</span> <span class="k">if</span> <span class="n">needs_rf_conversion</span> <span class="k">else</span> <span class="kc">None</span>
+    <span class="k">return</span> <span class="n">_calc_sharpe</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">to_excess_returns</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="n">excess_nperiods</span><span class="p">),</span> <span class="n">nperiods</span><span class="p">,</span> <span class="n">annualize</span><span class="p">)</span></div>
 
 
 
@@ -2577,8 +2621,10 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    rule independently to each DataFrame column so a constant column does not affect</span>
 <span class="sd">    valid neighboring columns.</span>
 <span class="sd">    """</span>
-    <span class="k">if</span> <span class="n">annualize</span> <span class="ow">and</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Cannot infer return frequency. Pass nperiods or set annualize=False."</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">annualize</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Cannot infer return frequency. Pass nperiods or set annualize=False."</span><span class="p">)</span>
+        <span class="n">nperiods</span> <span class="o">=</span> <span class="n">_ratio_period_counts</span><span class="p">(</span><span class="n">nperiods</span><span class="p">,</span> <span class="n">er</span><span class="p">)</span>
 
     <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">invalid</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
         <span class="n">std</span> <span class="o">=</span> <span class="n">er</span><span class="o">.</span><span class="n">std</span><span class="p">(</span><span class="n">ddof</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
@@ -2962,6 +3008,11 @@ window.runMermaid = runMermaid;</script>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_calc_ledoit_wolf_covariance</span><span class="p">(</span><span class="n">returns</span><span class="p">):</span>
+    <span class="c1"># Strip attrs before widening or renaming so uncopyable metadata cannot fail deepcopy.</span>
+    <span class="k">if</span> <span class="n">returns</span><span class="o">.</span><span class="n">attrs</span><span class="p">:</span>
+        <span class="n">returns</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">copy</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+    <span class="c1"># Widen float16 columns so covariance estimation does not quantize or underflow daily variances.</span>
+    <span class="n">returns</span> <span class="o">=</span> <span class="n">_widen_float_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">_volatility_dtype</span><span class="p">)</span>
     <span class="c1"># Scikit-learn rejects mixed feature names. Only the optimizer output needs the asset IDs.</span>
     <span class="k">if</span> <span class="nb">any</span><span class="p">(</span><span class="nb">isinstance</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">returns</span><span class="o">.</span><span class="n">columns</span><span class="p">)</span> <span class="ow">and</span> <span class="nb">len</span><span class="p">({</span><span class="nb">type</span><span class="p">(</span><span class="n">name</span><span class="p">)</span> <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">returns</span><span class="o">.</span><span class="n">columns</span><span class="p">})</span> <span class="o">&gt;</span> <span class="mi">1</span><span class="p">:</span>
         <span class="c1"># Construct without attrs, then isolate the axes before renaming on older pandas.</span>
@@ -3034,10 +3085,15 @@ window.runMermaid = runMermaid;</script>
 
     <span class="n">n</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">columns</span><span class="p">)</span>
 
-    <span class="c1"># expected return defaults to mean return by default</span>
-    <span class="n">exp_rets</span> <span class="o">=</span> <span class="n">returns</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span>
+    <span class="c1"># Widen float16 before estimating either moment. Older pandas can round</span>
+    <span class="c1"># the expected returns to float16 even when covariance uses float64.</span>
+    <span class="n">sample</span> <span class="o">=</span> <span class="n">returns</span>
+    <span class="k">if</span> <span class="nb">any</span><span class="p">(</span><span class="n">_volatility_dtype</span><span class="p">(</span><span class="n">dtype</span><span class="p">)</span> <span class="o">!=</span> <span class="n">dtype</span> <span class="k">for</span> <span class="n">dtype</span> <span class="ow">in</span> <span class="n">returns</span><span class="o">.</span><span class="n">dtypes</span><span class="p">):</span>
+        <span class="n">sample</span> <span class="o">=</span> <span class="n">_widen_float_returns</span><span class="p">(</span><span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">copy</span><span class="o">=</span><span class="kc">False</span><span class="p">),</span> <span class="n">_volatility_dtype</span><span class="p">)</span>
+    <span class="n">exp_rets</span> <span class="o">=</span> <span class="n">sample</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span>
+    <span class="n">has_missing_exp_rets</span> <span class="o">=</span> <span class="n">exp_rets</span><span class="o">.</span><span class="n">hasnans</span>
     <span class="c1"># Preserve pandas' nullable-missing failure path before the optimizer.</span>
-    <span class="k">if</span> <span class="ow">not</span> <span class="n">exp_rets</span><span class="o">.</span><span class="n">hasnans</span><span class="p">:</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">has_missing_exp_rets</span><span class="p">:</span>
         <span class="c1"># Match Series iteration: Python floats use compensated sum on Python</span>
         <span class="c1"># 3.12+, while nullable/sparse arrays can yield NumPy scalars instead.</span>
         <span class="n">dtype</span> <span class="o">=</span> <span class="nb">object</span> <span class="k">if</span> <span class="nb">type</span><span class="p">(</span><span class="nb">next</span><span class="p">(</span><span class="nb">iter</span><span class="p">(</span><span class="n">exp_rets</span><span class="p">),</span> <span class="kc">None</span><span class="p">))</span> <span class="ow">is</span> <span class="nb">float</span> <span class="k">else</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">exp_rets</span><span class="o">.</span><span class="n">dtype</span><span class="p">,</span> <span class="s2">"numpy_dtype"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
@@ -3045,31 +3101,79 @@ window.runMermaid = runMermaid;</script>
 
     <span class="c1"># calc covariance matrix</span>
     <span class="k">if</span> <span class="n">covar_method</span> <span class="o">==</span> <span class="s2">"ledoit-wolf"</span><span class="p">:</span>
-        <span class="n">covar</span> <span class="o">=</span> <span class="n">_calc_ledoit_wolf_covariance</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
+        <span class="n">covar</span> <span class="o">=</span> <span class="n">_calc_ledoit_wolf_covariance</span><span class="p">(</span><span class="n">sample</span><span class="p">)</span>
     <span class="k">elif</span> <span class="n">covar_method</span> <span class="o">==</span> <span class="s2">"standard"</span><span class="p">:</span>
         <span class="n">covar</span> <span class="o">=</span> <span class="n">_calc_standard_covariance</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
     <span class="k">else</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span><span class="s2">"covar_method not implemented"</span><span class="p">)</span>
 
-    <span class="n">weights</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">([</span><span class="n">n</span><span class="p">])</span> <span class="o">/</span> <span class="n">n</span>
-    <span class="n">bounds</span> <span class="o">=</span> <span class="p">[</span><span class="n">weight_bounds</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n</span><span class="p">)]</span>
-    <span class="c1"># sum of weights must be equal to 1</span>
-    <span class="n">constraints</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"type"</span><span class="p">:</span> <span class="s2">"eq"</span><span class="p">,</span> <span class="s2">"fun"</span><span class="p">:</span> <span class="k">lambda</span> <span class="n">W</span><span class="p">:</span> <span class="nb">sum</span><span class="p">(</span><span class="n">W</span><span class="p">)</span> <span class="o">-</span> <span class="mf">1.0</span><span class="p">}</span>
-    <span class="n">optimized</span> <span class="o">=</span> <span class="n">minimize</span><span class="p">(</span>
-        <span class="n">fitness</span><span class="p">,</span>
-        <span class="n">weights</span><span class="p">,</span>
-        <span class="p">(</span><span class="n">exp_rets</span><span class="p">,</span> <span class="n">covar</span><span class="p">,</span> <span class="n">rf</span><span class="p">),</span>
-        <span class="n">method</span><span class="o">=</span><span class="s2">"SLSQP"</span><span class="p">,</span>
-        <span class="n">constraints</span><span class="o">=</span><span class="n">constraints</span><span class="p">,</span>
-        <span class="n">bounds</span><span class="o">=</span><span class="n">bounds</span><span class="p">,</span>
-        <span class="n">options</span><span class="o">=</span><span class="n">options</span><span class="p">,</span>
-    <span class="p">)</span>
-    <span class="c1"># check if success</span>
-    <span class="k">if</span> <span class="ow">not</span> <span class="n">optimized</span><span class="o">.</span><span class="n">success</span><span class="p">:</span>
-        <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="n">optimized</span><span class="o">.</span><span class="n">message</span><span class="p">)</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_is_finite_real_scalar</span><span class="p">(</span><span class="n">value</span><span class="p">):</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="p">(</span><span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">bool_</span><span class="p">))</span> <span class="ow">or</span> <span class="n">np</span><span class="o">.</span><span class="n">iscomplexobj</span><span class="p">(</span><span class="n">value</span><span class="p">):</span>
+            <span class="k">return</span> <span class="kc">False</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="k">return</span> <span class="nb">bool</span><span class="p">(</span><span class="n">isfinite</span><span class="p">(</span><span class="n">value</span><span class="p">))</span>
+        <span class="k">except</span> <span class="p">(</span><span class="ne">TypeError</span><span class="p">,</span> <span class="ne">ValueError</span><span class="p">,</span> <span class="ne">OverflowError</span><span class="p">):</span>
+            <span class="k">return</span> <span class="kc">False</span>
+
+    <span class="n">opt_weights</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="k">if</span> <span class="p">(</span>
+        <span class="n">n</span> <span class="o">&gt;</span> <span class="mi">0</span>
+        <span class="ow">and</span> <span class="ow">not</span> <span class="n">has_missing_exp_rets</span>
+        <span class="ow">and</span> <span class="nb">all</span><span class="p">(</span><span class="n">_is_finite_real_scalar</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="k">for</span> <span class="n">x</span> <span class="ow">in</span> <span class="n">exp_rets</span><span class="p">)</span>
+        <span class="ow">and</span> <span class="n">_is_finite_real_scalar</span><span class="p">(</span><span class="n">rf</span><span class="p">)</span>
+        <span class="ow">and</span> <span class="n">weight_bounds</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+        <span class="ow">and</span> <span class="nb">len</span><span class="p">(</span><span class="n">weight_bounds</span><span class="p">)</span> <span class="o">==</span> <span class="mi">2</span>
+        <span class="ow">and</span> <span class="p">(</span>
+            <span class="n">weight_bounds</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="ow">is</span> <span class="kc">None</span>
+            <span class="ow">or</span> <span class="p">(</span><span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">weight_bounds</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="p">(</span><span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">bool_</span><span class="p">))</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">isscalar</span><span class="p">(</span><span class="n">weight_bounds</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">pd</span><span class="o">.</span><span class="n">isna</span><span class="p">(</span><span class="n">weight_bounds</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span> <span class="ow">and</span> <span class="n">weight_bounds</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">&lt;=</span> <span class="mf">0.0</span><span class="p">)</span>
+        <span class="p">)</span>
+        <span class="ow">and</span> <span class="p">(</span>
+            <span class="n">weight_bounds</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="ow">is</span> <span class="kc">None</span>
+            <span class="ow">or</span> <span class="p">(</span><span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">weight_bounds</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="p">(</span><span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">bool_</span><span class="p">))</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">isscalar</span><span class="p">(</span><span class="n">weight_bounds</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">pd</span><span class="o">.</span><span class="n">isna</span><span class="p">(</span><span class="n">weight_bounds</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span> <span class="ow">and</span> <span class="n">weight_bounds</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">&gt;=</span> <span class="mf">1.0</span><span class="p">)</span>
+        <span class="p">)</span>
+        <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">covar</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()</span>
+    <span class="p">):</span>
+        <span class="c1"># A zero-variance asset with positive excess return has infinite Sharpe ratio,</span>
+        <span class="c1"># where a unit allocation is optimal and finite-difference SLSQP fails.</span>
+        <span class="n">zero_var_indices</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="n">best_idx</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="n">best_ret</span> <span class="o">=</span> <span class="n">rf</span>
+        <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n</span><span class="p">):</span>
+            <span class="n">is_zero_var</span> <span class="o">=</span> <span class="nb">bool</span><span class="p">(</span><span class="n">covar</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">i</span><span class="p">]</span> <span class="o">&lt;=</span> <span class="mf">0.0</span><span class="p">)</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">is_zero_var</span> <span class="ow">and</span> <span class="n">covar_method</span> <span class="o">==</span> <span class="s2">"standard"</span><span class="p">:</span>
+                <span class="n">is_zero_var</span> <span class="o">=</span> <span class="nb">bool</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">iloc</span><span class="p">[:,</span> <span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">nunique</span><span class="p">(</span><span class="n">dropna</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="mi">1</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">is_zero_var</span><span class="p">:</span>
+                <span class="n">zero_var_indices</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">i</span><span class="p">)</span>
+                <span class="k">if</span> <span class="n">exp_rets</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">&gt;</span> <span class="n">best_ret</span><span class="p">:</span>
+                    <span class="n">best_idx</span> <span class="o">=</span> <span class="n">i</span>
+                    <span class="n">best_ret</span> <span class="o">=</span> <span class="n">exp_rets</span><span class="p">[</span><span class="n">i</span><span class="p">]</span>
+        <span class="n">no_shorting</span> <span class="o">=</span> <span class="n">weight_bounds</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">weight_bounds</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">==</span> <span class="mf">0.0</span>
+        <span class="n">equal_zero_var_rets</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">zero_var_indices</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="mi">1</span> <span class="ow">or</span> <span class="nb">all</span><span class="p">(</span><span class="n">exp_rets</span><span class="p">[</span><span class="n">idx</span><span class="p">]</span> <span class="o">==</span> <span class="n">exp_rets</span><span class="p">[</span><span class="n">zero_var_indices</span><span class="p">[</span><span class="mi">0</span><span class="p">]]</span> <span class="k">for</span> <span class="n">idx</span> <span class="ow">in</span> <span class="n">zero_var_indices</span><span class="p">[</span><span class="mi">1</span><span class="p">:])</span>
+        <span class="k">if</span> <span class="n">best_idx</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="p">(</span><span class="n">no_shorting</span> <span class="ow">or</span> <span class="n">equal_zero_var_rets</span><span class="p">):</span>
+            <span class="n">opt_weights</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+            <span class="n">opt_weights</span><span class="p">[</span><span class="n">best_idx</span><span class="p">]</span> <span class="o">=</span> <span class="mf">1.0</span>
+
+    <span class="k">if</span> <span class="n">opt_weights</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">weights</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">([</span><span class="n">n</span><span class="p">])</span> <span class="o">/</span> <span class="n">n</span>
+        <span class="n">bounds</span> <span class="o">=</span> <span class="p">[</span><span class="n">weight_bounds</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n</span><span class="p">)]</span>
+        <span class="c1"># sum of weights must be equal to 1</span>
+        <span class="n">constraints</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"type"</span><span class="p">:</span> <span class="s2">"eq"</span><span class="p">,</span> <span class="s2">"fun"</span><span class="p">:</span> <span class="k">lambda</span> <span class="n">W</span><span class="p">:</span> <span class="nb">sum</span><span class="p">(</span><span class="n">W</span><span class="p">)</span> <span class="o">-</span> <span class="mf">1.0</span><span class="p">}</span>
+        <span class="n">optimized</span> <span class="o">=</span> <span class="n">minimize</span><span class="p">(</span>
+            <span class="n">fitness</span><span class="p">,</span>
+            <span class="n">weights</span><span class="p">,</span>
+            <span class="p">(</span><span class="n">exp_rets</span><span class="p">,</span> <span class="n">covar</span><span class="p">,</span> <span class="n">rf</span><span class="p">),</span>
+            <span class="n">method</span><span class="o">=</span><span class="s2">"SLSQP"</span><span class="p">,</span>
+            <span class="n">constraints</span><span class="o">=</span><span class="n">constraints</span><span class="p">,</span>
+            <span class="n">bounds</span><span class="o">=</span><span class="n">bounds</span><span class="p">,</span>
+            <span class="n">options</span><span class="o">=</span><span class="n">options</span><span class="p">,</span>
+        <span class="p">)</span>
+        <span class="c1"># check if success</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">optimized</span><span class="o">.</span><span class="n">success</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="n">optimized</span><span class="o">.</span><span class="n">message</span><span class="p">)</span>
+        <span class="n">opt_weights</span> <span class="o">=</span> <span class="n">optimized</span><span class="o">.</span><span class="n">x</span>
 
     <span class="c1"># return weight vector</span>
-    <span class="n">allocations</span> <span class="o">=</span> <span class="p">{</span><span class="n">returns</span><span class="o">.</span><span class="n">columns</span><span class="p">[</span><span class="n">i</span><span class="p">]:</span> <span class="n">optimized</span><span class="o">.</span><span class="n">x</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n</span><span class="p">)}</span>
+    <span class="n">allocations</span> <span class="o">=</span> <span class="p">{</span><span class="n">returns</span><span class="o">.</span><span class="n">columns</span><span class="p">[</span><span class="n">i</span><span class="p">]:</span> <span class="n">opt_weights</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n</span><span class="p">)}</span>
     <span class="n">result</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">allocations</span><span class="p">)</span>
     <span class="c1"># Floating index inference can round an integer ID without creating duplicates.</span>
     <span class="c1"># Compare Python integers so NumPy's mixed comparisons cannot hide that rounding.</span>
@@ -3170,9 +3274,13 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    Calculates the equal risk contribution / risk parity weights given</span>
 <span class="sd">    a DataFrame of returns.</span>
 
+<span class="sd">    Solves the convex risk-budgeting problem in volatility-scaled correlation</span>
+<span class="sd">    coordinates (Spinu, 2013) via cyclical coordinate descent so convergence</span>
+<span class="sd">    is invariant to return scale and remains accurate for hedged portfolios.</span>
+
 <span class="sd">    Args:</span>
-<span class="sd">        * x0 (np.array or None): Starting asset weights, or None for inverse volatility.</span>
-<span class="sd">        * cov (np.array): covariance matrix.</span>
+<span class="sd">        * x0 (np.array or None): Starting asset weights, or None for automatic initialization.</span>
+<span class="sd">        * cov (np.array): Covariance matrix.</span>
 <span class="sd">        * b (np.array): Risk target weights.</span>
 <span class="sd">        * maximum_iterations (int): Maximum iterations in iterative solutions.</span>
 <span class="sd">        * tolerance (float): Tolerance level in iterative solutions.</span>
@@ -3187,34 +3295,66 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        Available at SSRN: https://ssrn.com/abstract=2325255</span>
 
 <span class="sd">    """</span>
+    <span class="n">cov</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">cov</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
     <span class="n">var</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">diagonal</span><span class="p">(</span><span class="n">cov</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">cov</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()</span> <span class="ow">or</span> <span class="p">(</span><span class="n">var</span> <span class="o">&lt;=</span> <span class="mf">0.0</span><span class="p">)</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"No solution found after </span><span class="si">{</span><span class="n">maximum_iterations</span><span class="si">}</span><span class="s2"> iterations."</span><span class="p">)</span>
+    <span class="n">b</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">b</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+    <span class="n">b_max</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="n">b</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">b</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()</span> <span class="ow">or</span> <span class="p">(</span><span class="n">b</span> <span class="o">&lt;</span> <span class="mf">0.0</span><span class="p">)</span><span class="o">.</span><span class="n">any</span><span class="p">()</span> <span class="ow">or</span> <span class="n">b_max</span> <span class="o">&lt;=</span> <span class="mf">0.0</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"risk_weights must be finite and nonnegative with a positive total"</span><span class="p">)</span>
+    <span class="n">b</span> <span class="o">=</span> <span class="n">b</span> <span class="o">/</span> <span class="n">b_max</span>
+    <span class="n">b</span> <span class="o">=</span> <span class="n">b</span> <span class="o">/</span> <span class="n">b</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+    <span class="n">vol</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">var</span><span class="p">)</span>
+    <span class="n">corr</span> <span class="o">=</span> <span class="n">cov</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">outer</span><span class="p">(</span><span class="n">vol</span><span class="p">,</span> <span class="n">vol</span><span class="p">)</span>
+    <span class="n">corr</span> <span class="o">=</span> <span class="mf">0.5</span> <span class="o">*</span> <span class="p">(</span><span class="n">corr</span> <span class="o">+</span> <span class="n">corr</span><span class="o">.</span><span class="n">T</span><span class="p">)</span>
+    <span class="n">np</span><span class="o">.</span><span class="n">fill_diagonal</span><span class="p">(</span><span class="n">corr</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">)</span>
+
+    <span class="n">n</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">var</span><span class="p">)</span>
     <span class="k">if</span> <span class="n">x0</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-        <span class="n">inv_vol</span> <span class="o">=</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">var</span><span class="p">)</span>
-        <span class="n">x0</span> <span class="o">=</span> <span class="n">inv_vol</span> <span class="o">/</span> <span class="n">inv_vol</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
-    <span class="n">n</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">x0</span><span class="p">)</span>
-    <span class="n">x</span> <span class="o">=</span> <span class="n">x0</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
-    <span class="n">ctr</span> <span class="o">=</span> <span class="n">cov</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
-    <span class="n">sigma_x</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">T</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">ctr</span><span class="p">))</span>
+        <span class="n">row_scale</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">maximum</span><span class="p">(</span><span class="n">corr</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">),</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="n">y</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">b</span> <span class="o">/</span> <span class="n">row_scale</span><span class="p">)</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">y</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">x0</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span> <span class="o">*</span> <span class="n">vol</span>
+    <span class="n">init_var</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">y</span> <span class="o">@</span> <span class="p">(</span><span class="n">corr</span> <span class="o">@</span> <span class="n">y</span><span class="p">))</span>
+    <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">init_var</span><span class="p">)</span> <span class="ow">and</span> <span class="n">init_var</span> <span class="o">&gt;</span> <span class="mf">0.0</span><span class="p">:</span>
+        <span class="n">y</span> <span class="o">=</span> <span class="n">y</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">init_var</span><span class="p">)</span>
 
-    <span class="k">for</span> <span class="n">iteration</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">maximum_iterations</span><span class="p">):</span>
+    <span class="n">risk_tol</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">tolerance</span><span class="p">)</span>
+    <span class="n">w_prev</span> <span class="o">=</span> <span class="n">y</span> <span class="o">/</span> <span class="n">vol</span>
+    <span class="n">w_prev_sum</span> <span class="o">=</span> <span class="n">w_prev</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+    <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">w_prev_sum</span><span class="p">)</span> <span class="ow">and</span> <span class="n">w_prev_sum</span> <span class="o">&gt;</span> <span class="mf">0.0</span><span class="p">:</span>
+        <span class="n">w_prev</span> <span class="o">=</span> <span class="n">w_prev</span> <span class="o">/</span> <span class="n">w_prev_sum</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">w_prev</span> <span class="o">=</span> <span class="kc">None</span>
+
+    <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">maximum_iterations</span><span class="p">):</span>
         <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n</span><span class="p">):</span>
-            <span class="n">alpha</span> <span class="o">=</span> <span class="n">var</span><span class="p">[</span><span class="n">i</span><span class="p">]</span>
-            <span class="n">beta</span> <span class="o">=</span> <span class="n">ctr</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">-</span> <span class="n">x</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">*</span> <span class="n">alpha</span>
-            <span class="n">gamma</span> <span class="o">=</span> <span class="o">-</span><span class="n">b</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">*</span> <span class="n">sigma_x</span>
+            <span class="c1"># Only the current row is needed for a coordinate update.</span>
+            <span class="n">beta</span> <span class="o">=</span> <span class="n">corr</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">@</span> <span class="n">y</span> <span class="o">-</span> <span class="n">y</span><span class="p">[</span><span class="n">i</span><span class="p">]</span>
+            <span class="n">target</span> <span class="o">=</span> <span class="n">b</span><span class="p">[</span><span class="n">i</span><span class="p">]</span>
+            <span class="k">if</span> <span class="n">target</span> <span class="o">==</span> <span class="mf">0.0</span><span class="p">:</span>
+                <span class="n">y_tilde</span> <span class="o">=</span> <span class="o">-</span><span class="n">beta</span> <span class="k">if</span> <span class="n">beta</span> <span class="o">&lt;</span> <span class="mf">0.0</span> <span class="k">else</span> <span class="mf">0.0</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">disc</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">beta</span> <span class="o">*</span> <span class="n">beta</span> <span class="o">+</span> <span class="mf">4.0</span> <span class="o">*</span> <span class="n">target</span><span class="p">)</span>
+                <span class="n">y_tilde</span> <span class="o">=</span> <span class="p">(</span><span class="o">-</span><span class="n">beta</span> <span class="o">+</span> <span class="n">disc</span><span class="p">)</span> <span class="o">/</span> <span class="mf">2.0</span> <span class="k">if</span> <span class="n">beta</span> <span class="o">&lt;=</span> <span class="mf">0.0</span> <span class="k">else</span> <span class="p">(</span><span class="mf">2.0</span> <span class="o">*</span> <span class="n">target</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">beta</span> <span class="o">+</span> <span class="n">disc</span><span class="p">)</span>
+            <span class="n">y</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">=</span> <span class="n">y_tilde</span>
 
-            <span class="n">x_tilde</span> <span class="o">=</span> <span class="p">(</span><span class="o">-</span><span class="n">beta</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">beta</span> <span class="o">*</span> <span class="n">beta</span> <span class="o">-</span> <span class="mi">4</span> <span class="o">*</span> <span class="n">alpha</span> <span class="o">*</span> <span class="n">gamma</span><span class="p">))</span> <span class="o">/</span> <span class="p">(</span><span class="mi">2</span> <span class="o">*</span> <span class="n">alpha</span><span class="p">)</span>
-            <span class="n">x_i</span> <span class="o">=</span> <span class="n">x</span><span class="p">[</span><span class="n">i</span><span class="p">]</span>
+        <span class="n">w</span> <span class="o">=</span> <span class="n">y</span> <span class="o">/</span> <span class="n">vol</span>
+        <span class="n">w_sum</span> <span class="o">=</span> <span class="n">w</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">w_sum</span><span class="p">)</span> <span class="ow">or</span> <span class="n">w_sum</span> <span class="o">&lt;=</span> <span class="mf">0.0</span><span class="p">:</span>
+            <span class="k">break</span>
+        <span class="n">w</span> <span class="o">=</span> <span class="n">w</span> <span class="o">/</span> <span class="n">w_sum</span>
+        <span class="n">contributions</span> <span class="o">=</span> <span class="n">w</span> <span class="o">*</span> <span class="p">(</span><span class="n">cov</span> <span class="o">@</span> <span class="n">w</span><span class="p">)</span>
+        <span class="n">variance</span> <span class="o">=</span> <span class="n">contributions</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+        <span class="n">step_ok</span> <span class="o">=</span> <span class="n">w_prev</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">((</span><span class="n">w</span> <span class="o">-</span> <span class="n">w_prev</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">tolerance</span>
+        <span class="k">if</span> <span class="n">step_ok</span> <span class="ow">and</span> <span class="n">variance</span> <span class="o">&gt;</span> <span class="mf">0.0</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">allclose</span><span class="p">(</span><span class="n">contributions</span> <span class="o">/</span> <span class="n">variance</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="n">risk_tol</span><span class="p">):</span>
+            <span class="k">return</span> <span class="n">w</span>
 
-            <span class="n">ctr</span> <span class="o">=</span> <span class="n">ctr</span> <span class="o">-</span> <span class="n">cov</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">*</span> <span class="n">x_i</span> <span class="o">+</span> <span class="n">cov</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">*</span> <span class="n">x_tilde</span>
-            <span class="n">sigma_x</span> <span class="o">=</span> <span class="n">sigma_x</span> <span class="o">*</span> <span class="n">sigma_x</span> <span class="o">-</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">x_i</span> <span class="o">*</span> <span class="n">cov</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">+</span> <span class="n">x_i</span> <span class="o">*</span> <span class="n">x_i</span> <span class="o">*</span> <span class="n">var</span><span class="p">[</span><span class="n">i</span><span class="p">]</span>
-            <span class="n">x</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">=</span> <span class="n">x_tilde</span>
-            <span class="n">sigma_x</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">sigma_x</span> <span class="o">+</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">x_tilde</span> <span class="o">*</span> <span class="n">cov</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">-</span> <span class="n">x_tilde</span> <span class="o">*</span> <span class="n">x_tilde</span> <span class="o">*</span> <span class="n">var</span><span class="p">[</span><span class="n">i</span><span class="p">])</span>
-
-        <span class="c1"># check convergence</span>
-        <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">power</span><span class="p">((</span><span class="n">x</span> <span class="o">-</span> <span class="n">x0</span><span class="p">)</span> <span class="o">/</span> <span class="n">x</span><span class="o">.</span><span class="n">sum</span><span class="p">(),</span> <span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">&lt;</span> <span class="n">tolerance</span><span class="p">:</span>
-            <span class="k">return</span> <span class="n">x</span> <span class="o">/</span> <span class="n">x</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
-
-        <span class="n">x0</span> <span class="o">=</span> <span class="n">x</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+        <span class="n">w_prev</span> <span class="o">=</span> <span class="n">w</span>
+        <span class="n">scale</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="nb">max</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">y</span> <span class="o">@</span> <span class="p">(</span><span class="n">corr</span> <span class="o">@</span> <span class="n">y</span><span class="p">)),</span> <span class="mf">0.0</span><span class="p">))</span>
+        <span class="k">if</span> <span class="n">scale</span> <span class="o">&gt;</span> <span class="mf">0.0</span><span class="p">:</span>
+            <span class="n">y</span> <span class="o">=</span> <span class="n">y</span> <span class="o">/</span> <span class="n">scale</span>
 
     <span class="c1"># no solution found</span>
     <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"No solution found after </span><span class="si">{</span><span class="n">maximum_iterations</span><span class="si">}</span><span class="s2"> iterations."</span><span class="p">)</span>
@@ -3237,7 +3377,7 @@ window.runMermaid = runMermaid;</script>
 
 <span class="sd">    Args:</span>
 <span class="sd">        * returns (DataFrame): Returns for multiple securities with unique column labels.</span>
-<span class="sd">        * initial_weights (array-like): Starting asset weights [default inverse vol].</span>
+<span class="sd">        * initial_weights (array-like): Starting asset weights [default automatic].</span>
 <span class="sd">        * risk_weights (array-like): Finite, nonnegative relative risk targets, one per</span>
 <span class="sd">          return column and with at least one positive value [default equal weight].</span>
 <span class="sd">          Targets follow the order of ``returns.columns``, including when passed as a</span>
@@ -3757,7 +3897,7 @@ window.runMermaid = runMermaid;</script>
 <span class="k">def</span><span class="w"> </span><span class="nf">limit_weights</span><span class="p">(</span><span class="n">weights</span><span class="p">,</span> <span class="n">limit</span><span class="o">=</span><span class="mf">0.1</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""</span>
 <span class="sd">    Limits weights and redistributes excess proportionally. When uncapped</span>
-<span class="sd">    long and short positions offset, shares are based on room below the limit.</span>
+<span class="sd">    positions include short weights, shares are based on room below the limit.</span>
 
 <span class="sd">    Integer weights are converted to floating point when capping is needed,</span>
 <span class="sd">    so redistribution can retain fractional allocations.</span>
@@ -3773,7 +3913,10 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        * weights (Series): A series describing finite weights</span>
 <span class="sd">        * limit (float): Maximum weight allowed</span>
 <span class="sd">    """</span>
-    <span class="c1"># Preserve invalid-limit behavior while avoiding reciprocal rounding at the feasible boundary.</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">limit</span><span class="p">,</span> <span class="p">(</span><span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">bool_</span><span class="p">))</span> <span class="ow">or</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">limit</span><span class="p">,</span> <span class="s2">"dtype"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span> <span class="o">==</span> <span class="nb">bool</span> <span class="ow">or</span> <span class="p">(</span><span class="ow">not</span> <span class="n">pd</span><span class="o">.</span><span class="n">isna</span><span class="p">(</span><span class="n">limit</span><span class="p">)</span> <span class="ow">and</span> <span class="n">limit</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"invalid limit -&gt; limit must be positive"</span><span class="p">)</span>
+
+    <span class="c1"># Skip the lower-bound check for NaN and +inf caps while avoiding reciprocal rounding.</span>
     <span class="n">inverse_limit</span> <span class="o">=</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="n">limit</span>
     <span class="k">if</span> <span class="n">inverse_limit</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">weights</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span> <span class="ow">or</span> <span class="n">limit</span> <span class="o">&lt;</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="nb">len</span><span class="p">(</span><span class="n">weights</span><span class="p">)):</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"invalid limit -&gt; 1 / limit must be &lt;= len(weights)"</span><span class="p">)</span>
@@ -3810,9 +3953,9 @@ window.runMermaid = runMermaid;</script>
     <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">ok</span><span class="p">)</span> <span class="ow">and</span> <span class="p">(</span><span class="n">ok</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
         <span class="c1"># Once positive weights are capped, share remaining excess among zero weights.</span>
         <span class="n">ok</span> <span class="o">+=</span> <span class="n">to_rebalance</span> <span class="o">/</span> <span class="nb">len</span><span class="p">(</span><span class="n">ok</span><span class="p">)</span>
-    <span class="k">elif</span> <span class="n">to_rebalance</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="nb">len</span><span class="p">(</span><span class="n">ok</span><span class="p">)</span> <span class="ow">and</span> <span class="nb">abs</span><span class="p">(</span><span class="n">total</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="n">ok</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">type</span> <span class="k">if</span> <span class="n">ok</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="o">==</span> <span class="s2">"f"</span> <span class="k">else</span> <span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span> <span class="o">*</span> <span class="n">ok</span><span class="o">.</span><span class="n">abs</span><span class="p">()</span><span class="o">.</span><span class="n">sum</span><span class="p">():</span>
-        <span class="c1"># Offsetting positions can leave only rounding error in their total.</span>
-        <span class="c1"># Distribute by headroom when the total cannot support proportional weights.</span>
+    <span class="k">elif</span> <span class="n">to_rebalance</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="nb">len</span><span class="p">(</span><span class="n">ok</span><span class="p">)</span> <span class="ow">and</span> <span class="p">((</span><span class="n">ok</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">any</span><span class="p">()</span> <span class="ow">or</span> <span class="n">total</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">):</span>
+        <span class="c1"># Signed uncapped sets cannot use proportional scaling without inverting or inflating shorts.</span>
+        <span class="c1"># Distribute by headroom so every recipient moves monotonically toward the cap in one pass.</span>
         <span class="n">headroom</span> <span class="o">=</span> <span class="n">limit</span> <span class="o">-</span> <span class="n">ok</span>
         <span class="n">ok</span> <span class="o">+=</span> <span class="p">(</span><span class="n">headroom</span> <span class="o">/</span> <span class="n">headroom</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span> <span class="o">*</span> <span class="n">to_rebalance</span>
     <span class="k">else</span><span class="p">:</span>
@@ -4210,19 +4353,31 @@ window.runMermaid = runMermaid;</script>
 
 
 
-<span class="k">def</span><span class="w"> </span><span class="nf">_is_valid_object_period</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">allow_missing</span><span class="p">):</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_is_valid_object_period</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">allow_missing</span><span class="p">,</span> <span class="n">allow_timedelta</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
     <span class="k">if</span> <span class="n">value</span> <span class="ow">is</span> <span class="n">pd</span><span class="o">.</span><span class="n">NA</span> <span class="ow">or</span> <span class="n">value</span> <span class="ow">is</span> <span class="n">pd</span><span class="o">.</span><span class="n">NaT</span> <span class="ow">or</span> <span class="n">value</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
         <span class="k">return</span> <span class="n">allow_missing</span>
-    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">_FLOATING_SCALAR_TYPES</span><span class="p">)</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">value</span><span class="p">):</span>
-        <span class="k">return</span> <span class="n">allow_missing</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="p">(</span><span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">bool_</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">datetime64</span><span class="p">)):</span>
+        <span class="k">return</span> <span class="kc">False</span>
     <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">timedelta</span><span class="p">):</span>
-        <span class="k">return</span> <span class="n">value</span> <span class="o">&gt;</span> <span class="n">timedelta</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">allow_timedelta</span> <span class="ow">and</span> <span class="n">value</span> <span class="o">&gt;</span> <span class="n">timedelta</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
     <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">timedelta64</span><span class="p">):</span>
-        <span class="k">return</span> <span class="p">(</span><span class="n">allow_missing</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">isnat</span><span class="p">(</span><span class="n">value</span><span class="p">))</span> <span class="ow">or</span> <span class="n">value</span> <span class="o">&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">timedelta64</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
-    <span class="k">return</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">iscomplexobj</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="ow">and</span> <span class="mi">0</span> <span class="o">&lt;</span> <span class="n">value</span> <span class="o">&lt;</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span>
+        <span class="k">return</span> <span class="n">allow_timedelta</span> <span class="ow">and</span> <span class="p">((</span><span class="n">allow_missing</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">isnat</span><span class="p">(</span><span class="n">value</span><span class="p">))</span> <span class="ow">or</span> <span class="n">value</span> <span class="o">&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">timedelta64</span><span class="p">(</span><span class="mi">0</span><span class="p">))</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">integer</span><span class="p">)):</span>
+        <span class="k">return</span> <span class="nb">bool</span><span class="p">(</span><span class="n">value</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">_FLOATING_SCALAR_TYPES</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">value</span><span class="p">):</span>
+            <span class="k">return</span> <span class="n">allow_missing</span>
+        <span class="k">return</span> <span class="nb">bool</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="ow">and</span> <span class="n">value</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">fractions</span><span class="o">.</span><span class="n">Fraction</span><span class="p">):</span>
+        <span class="k">return</span> <span class="n">value</span> <span class="o">&gt;</span> <span class="mi">0</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">Decimal</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">value</span><span class="o">.</span><span class="n">is_qnan</span><span class="p">():</span>
+            <span class="k">return</span> <span class="n">allow_missing</span>
+        <span class="k">return</span> <span class="n">value</span><span class="o">.</span><span class="n">is_finite</span><span class="p">()</span> <span class="ow">and</span> <span class="n">value</span> <span class="o">&gt;</span> <span class="mi">0</span>
+    <span class="k">return</span> <span class="kc">False</span>
 
 
-<span class="k">def</span><span class="w"> </span><span class="nf">_validate_positive_finite</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">allow_missing</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_validate_positive_finite</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">allow_missing</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">allow_timedelta</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Reject period lengths that would silently flip or erase a return.</span>
 
 <span class="sd">    A negative duration or period count inverts the sign of the converted</span>
@@ -4232,13 +4387,15 @@ window.runMermaid = runMermaid;</script>
     <span class="n">values</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ma</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
     <span class="n">present</span> <span class="o">=</span> <span class="n">values</span><span class="o">.</span><span class="n">compressed</span><span class="p">()</span>
     <span class="k">if</span> <span class="n">present</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="o">==</span> <span class="s2">"O"</span><span class="p">:</span>
-        <span class="n">valid</span> <span class="o">=</span> <span class="nb">all</span><span class="p">(</span><span class="n">_is_valid_object_period</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="n">allow_missing</span><span class="p">)</span> <span class="k">for</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">present</span><span class="p">)</span>
+        <span class="n">valid</span> <span class="o">=</span> <span class="nb">all</span><span class="p">(</span><span class="n">_is_valid_object_period</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="n">allow_missing</span><span class="p">,</span> <span class="n">allow_timedelta</span><span class="p">)</span> <span class="k">for</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">present</span><span class="p">)</span>
     <span class="k">elif</span> <span class="n">present</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="o">==</span> <span class="s2">"m"</span><span class="p">:</span>
-        <span class="n">valid</span> <span class="o">=</span> <span class="p">(</span><span class="n">present</span> <span class="o">&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">timedelta64</span><span class="p">(</span><span class="mi">0</span><span class="p">))</span> <span class="o">|</span> <span class="p">(</span><span class="n">allow_missing</span> <span class="o">&amp;</span> <span class="n">np</span><span class="o">.</span><span class="n">isnat</span><span class="p">(</span><span class="n">present</span><span class="p">))</span>
-    <span class="k">elif</span> <span class="n">np</span><span class="o">.</span><span class="n">iscomplexobj</span><span class="p">(</span><span class="n">present</span><span class="p">):</span>
-        <span class="n">valid</span> <span class="o">=</span> <span class="kc">False</span>
-    <span class="k">else</span><span class="p">:</span>
+        <span class="n">valid</span> <span class="o">=</span> <span class="n">allow_timedelta</span> <span class="ow">and</span> <span class="p">((</span><span class="n">present</span> <span class="o">&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">timedelta64</span><span class="p">(</span><span class="mi">0</span><span class="p">))</span> <span class="o">|</span> <span class="p">(</span><span class="n">allow_missing</span> <span class="o">&amp;</span> <span class="n">np</span><span class="o">.</span><span class="n">isnat</span><span class="p">(</span><span class="n">present</span><span class="p">)))</span>
+    <span class="k">elif</span> <span class="n">present</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="ow">in</span> <span class="s2">"iu"</span><span class="p">:</span>
+        <span class="n">valid</span> <span class="o">=</span> <span class="n">present</span> <span class="o">&gt;</span> <span class="mi">0</span>
+    <span class="k">elif</span> <span class="n">present</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="o">==</span> <span class="s2">"f"</span><span class="p">:</span>
         <span class="n">valid</span> <span class="o">=</span> <span class="p">((</span><span class="n">present</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span> <span class="o">&amp;</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">present</span><span class="p">))</span> <span class="o">|</span> <span class="p">(</span><span class="n">allow_missing</span> <span class="o">&amp;</span> <span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">present</span><span class="p">))</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">valid</span> <span class="o">=</span> <span class="kc">False</span>
     <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">valid</span><span class="p">)</span> <span class="ow">or</span> <span class="p">(</span><span class="ow">not</span> <span class="n">allow_missing</span> <span class="ow">and</span> <span class="n">present</span><span class="o">.</span><span class="n">size</span> <span class="o">!=</span> <span class="n">values</span><span class="o">.</span><span class="n">size</span><span class="p">):</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be positive and finite"</span><span class="p">)</span>
 
@@ -4256,8 +4413,8 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    durations are allowed.</span>
 
 <span class="sd">    """</span>
-    <span class="n">_validate_positive_finite</span><span class="p">(</span><span class="n">durations</span><span class="p">,</span> <span class="s2">"durations"</span><span class="p">,</span> <span class="n">allow_missing</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
-    <span class="n">_validate_positive_finite</span><span class="p">(</span><span class="n">one_year</span><span class="p">,</span> <span class="s2">"one_year"</span><span class="p">)</span>
+    <span class="n">_validate_positive_finite</span><span class="p">(</span><span class="n">durations</span><span class="p">,</span> <span class="s2">"durations"</span><span class="p">,</span> <span class="n">allow_missing</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">allow_timedelta</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="n">_validate_positive_finite</span><span class="p">(</span><span class="n">one_year</span><span class="p">,</span> <span class="s2">"one_year"</span><span class="p">,</span> <span class="n">allow_timedelta</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="mf">1.0</span> <span class="o">+</span> <span class="n">_widen_float_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">_wide_return_dtype</span><span class="p">),</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="p">(</span><span class="n">durations</span> <span class="o">/</span> <span class="n">one_year</span><span class="p">))</span> <span class="o">-</span> <span class="mf">1.0</span></div>
 
 
@@ -4389,6 +4546,8 @@ window.runMermaid = runMermaid;</script>
     <span class="k">if</span> <span class="n">code</span> <span class="ow">in</span> <span class="n">_FIXED_PERIODS_PER_YEAR</span><span class="p">:</span>
         <span class="k">return</span> <span class="n">_FIXED_PERIODS_PER_YEAR</span><span class="p">[</span><span class="n">code</span><span class="p">]</span>
     <span class="k">if</span> <span class="n">code</span> <span class="ow">in</span> <span class="n">_ANNUALIZATION_MULTIPLES</span><span class="p">:</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">annualization_factor</span><span class="p">,</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">integer</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">floating</span><span class="p">)):</span>
+            <span class="n">annualization_factor</span> <span class="o">=</span> <span class="n">annualization_factor</span><span class="o">.</span><span class="n">item</span><span class="p">()</span>
         <span class="k">return</span> <span class="n">annualization_factor</span> <span class="o">*</span> <span class="n">_ANNUALIZATION_MULTIPLES</span><span class="p">[</span><span class="n">code</span><span class="p">]</span>
     <span class="k">return</span> <span class="kc">None</span>
 
@@ -4417,8 +4576,15 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        * int, float or None -- Periods per year, or ``None`` if the frequency</span>
 <span class="sd">          cannot be inferred or is unsupported.</span>
 
+<span class="sd">    Raises:</span>
+<span class="sd">        * ValueError: If ``annualization_factor`` is provided and is not</span>
+<span class="sd">            positive and finite.</span>
+
 <span class="sd">    """</span>
-    <span class="n">annualization_factor</span> <span class="o">=</span> <span class="n">annualization_factor</span> <span class="ow">or</span> <span class="n">TRADING_DAYS_PER_YEAR</span>
+    <span class="k">if</span> <span class="n">annualization_factor</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">annualization_factor</span> <span class="o">=</span> <span class="n">TRADING_DAYS_PER_YEAR</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">annualization_factor</span> <span class="o">=</span> <span class="n">_validate_period_count</span><span class="p">(</span><span class="n">annualization_factor</span><span class="p">,</span> <span class="s2">"annualization_factor"</span><span class="p">)</span>
     <span class="n">freq</span> <span class="o">=</span> <span class="n">infer_freq</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
 
     <span class="k">if</span> <span class="n">freq</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
@@ -4473,17 +4639,22 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">            scalar risk-free rate still needs nperiods when annualize=False.</span>
 
 <span class="sd">    Raises:</span>
-<span class="sd">        * ValueError: If nperiods cannot be inferred and is needed for annualization</span>
-<span class="sd">            or a non-zero scalar risk-free rate. Supply nperiods explicitly, or</span>
-<span class="sd">            use annualize=False for a per-period ratio with no scalar rate conversion.</span>
+<span class="sd">        * ValueError: If nperiods is needed for annualization or a non-zero</span>
+<span class="sd">            scalar risk-free rate and is missing, nonpositive, or nonfinite.</span>
+<span class="sd">            Supply a positive, finite nperiods explicitly, or use</span>
+<span class="sd">            annualize=False for a per-period ratio with no scalar rate</span>
+<span class="sd">            conversion.</span>
 
 <span class="sd">    """</span>
     <span class="c1"># An inferable return frequency is sufficient to deannualize a scalar rate.</span>
-    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="n">needs_rf_conversion</span> <span class="o">=</span> <span class="n">_needs_scalar_rf_deannualization</span><span class="p">(</span><span class="n">rf</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="p">(</span><span class="n">annualize</span> <span class="ow">or</span> <span class="n">needs_rf_conversion</span><span class="p">):</span>
         <span class="n">nperiods</span> <span class="o">=</span> <span class="n">infer_nperiods</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
 
-    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">_scalar_rate</span><span class="p">(</span><span class="n">rf</span><span class="p">),</span> <span class="n">_FLOATING_SCALAR_TYPES</span><span class="p">)</span> <span class="ow">and</span> <span class="n">rf</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">:</span>
+    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">needs_rf_conversion</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"nperiods must be set or inferable if rf is a non-zero scalar"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="p">(</span><span class="n">annualize</span> <span class="ow">or</span> <span class="n">needs_rf_conversion</span><span class="p">):</span>
+        <span class="n">nperiods</span> <span class="o">=</span> <span class="n">_ratio_period_counts</span><span class="p">(</span><span class="n">nperiods</span><span class="p">,</span> <span class="n">returns</span><span class="p">)</span>
 
     <span class="n">dtypes</span> <span class="o">=</span> <span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">dtype</span><span class="p">,)</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">)</span> <span class="k">else</span> <span class="n">returns</span><span class="o">.</span><span class="n">dtypes</span>
     <span class="k">if</span> <span class="nb">all</span><span class="p">(</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="ow">in</span> <span class="s2">"iuf"</span> <span class="k">for</span> <span class="n">dtype</span> <span class="ow">in</span> <span class="n">dtypes</span><span class="p">)</span> <span class="ow">and</span> <span class="nb">any</span><span class="p">(</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="ow">in</span> <span class="s2">"iu"</span> <span class="k">for</span> <span class="n">dtype</span> <span class="ow">in</span> <span class="n">dtypes</span><span class="p">):</span>
@@ -4491,14 +4662,17 @@ window.runMermaid = runMermaid;</script>
         <span class="n">returns</span> <span class="o">=</span> <span class="n">returns</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span>
         <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">)</span> <span class="ow">and</span> <span class="n">rf</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="ow">in</span> <span class="s2">"iu"</span><span class="p">:</span>
             <span class="n">rf</span> <span class="o">=</span> <span class="n">rf</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span>
-    <span class="k">return</span> <span class="n">_calc_sortino_ratio</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">to_excess_returns</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="n">nperiods</span><span class="p">),</span> <span class="n">nperiods</span><span class="p">,</span> <span class="n">annualize</span><span class="p">)</span></div>
+    <span class="n">excess_nperiods</span> <span class="o">=</span> <span class="n">nperiods</span> <span class="k">if</span> <span class="n">needs_rf_conversion</span> <span class="k">else</span> <span class="kc">None</span>
+    <span class="k">return</span> <span class="n">_calc_sortino_ratio</span><span class="p">(</span><span class="n">returns</span><span class="o">.</span><span class="n">to_excess_returns</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="n">excess_nperiods</span><span class="p">),</span> <span class="n">nperiods</span><span class="p">,</span> <span class="n">annualize</span><span class="p">)</span></div>
 
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_calc_sortino_ratio</span><span class="p">(</span><span class="n">er</span><span class="p">,</span> <span class="n">nperiods</span><span class="p">,</span> <span class="n">annualize</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Calculate Sortino from already aligned excess returns."""</span>
-    <span class="k">if</span> <span class="n">annualize</span> <span class="ow">and</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Cannot infer return frequency. Pass nperiods or set annualize=False."</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">annualize</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Cannot infer return frequency. Pass nperiods or set annualize=False."</span><span class="p">)</span>
+        <span class="n">nperiods</span> <span class="o">=</span> <span class="n">_ratio_period_counts</span><span class="p">(</span><span class="n">nperiods</span><span class="p">,</span> <span class="n">er</span><span class="p">)</span>
 
     <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">er</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">)</span> <span class="ow">and</span> <span class="n">er</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="o">==</span> <span class="s2">"f"</span><span class="p">:</span>
         <span class="n">negative_returns</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">minimum</span><span class="p">(</span><span class="n">er</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">)</span>
@@ -4535,14 +4709,17 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        * excess_returns (Series, DataFrame): Returns - rf</span>
 
 <span class="sd">    """</span>
-    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="n">annual_rate</span> <span class="o">=</span> <span class="n">_scalar_rate</span><span class="p">(</span><span class="n">rf</span><span class="p">)</span>
+    <span class="n">is_scalar_rf</span> <span class="o">=</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">annual_rate</span><span class="p">,</span> <span class="n">_FLOATING_SCALAR_TYPES</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">is_scalar_rf</span> <span class="ow">and</span> <span class="n">annual_rate</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">:</span>
         <span class="n">nperiods</span> <span class="o">=</span> <span class="n">infer_nperiods</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
 
     <span class="n">_rf</span> <span class="o">=</span> <span class="n">rf</span>
-    <span class="c1"># Integer zero needs no conversion, which preserves exact integer returns.</span>
-    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="ow">not</span> <span class="p">(</span><span class="nb">isinstance</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">integer</span><span class="p">))</span> <span class="ow">and</span> <span class="n">rf</span> <span class="o">==</span> <span class="mi">0</span><span class="p">):</span>
-        <span class="n">annual_rate</span> <span class="o">=</span> <span class="n">_scalar_rate</span><span class="p">(</span><span class="n">rf</span><span class="p">)</span>
-        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">annual_rate</span><span class="p">,</span> <span class="n">_FLOATING_SCALAR_TYPES</span><span class="p">):</span>
+    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">is_scalar_rf</span><span class="p">:</span>
+        <span class="c1"># Integer zero needs no conversion, which preserves exact integer returns.</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">integer</span><span class="p">))</span> <span class="ow">and</span> <span class="n">rf</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="n">_validate_positive_finite</span><span class="p">(</span><span class="n">nperiods</span><span class="p">,</span> <span class="s2">"nperiods"</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
             <span class="c1"># Promote NumPy scalars before calculating a much smaller per-period rate.</span>
             <span class="n">_rf</span> <span class="o">=</span> <span class="n">deannualize</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">annual_rate</span><span class="p">),</span> <span class="n">nperiods</span><span class="p">)</span>
 
@@ -4667,8 +4844,9 @@ window.runMermaid = runMermaid;</script>
         <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">column</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="p">(</span><span class="n">pd</span><span class="o">.</span><span class="n">DatetimeIndex</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">TimedeltaIndex</span><span class="p">)):</span>
             <span class="n">years</span> <span class="o">=</span> <span class="n">year_frac</span><span class="p">(</span><span class="n">column</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">column</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
         <span class="k">else</span><span class="p">:</span>
-            <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">nperiods</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">:</span>
-                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"nperiods must be positive for prices without a datetime or timedelta index"</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"nperiods must be positive and finite for prices without a datetime or timedelta index"</span><span class="p">)</span>
+            <span class="n">_validate_period_count</span><span class="p">(</span><span class="n">nperiods</span><span class="p">,</span> <span class="s2">"nperiods"</span><span class="p">)</span>
             <span class="n">years</span> <span class="o">=</span> <span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">column</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">/</span> <span class="n">nperiods</span>
         <span class="k">if</span> <span class="n">years</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
             <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
@@ -4938,8 +5116,10 @@ window.runMermaid = runMermaid;</script>
             <span class="n">nperiods</span> <span class="o">=</span> <span class="n">infer_nperiods</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Cannot infer return frequency. Pass nperiods or set annualize=False."</span><span class="p">)</span>
-        <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">nperiods</span><span class="p">)</span> <span class="ow">or</span> <span class="n">nperiods</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">:</span>
-            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"nperiods must be finite and positive."</span><span class="p">)</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">_validate_period_count</span><span class="p">(</span><span class="n">nperiods</span><span class="p">,</span> <span class="s2">"nperiods"</span><span class="p">)</span>
+        <span class="k">except</span> <span class="ne">ValueError</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"nperiods must be finite and positive."</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="kc">None</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">downside</span><span class="p">(</span><span class="n">values</span><span class="p">):</span>
         <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
@@ -5406,16 +5586,19 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">            for a DataFrame or 2-d ndarray (even with a single column)</span>
 <span class="sd">    """</span>
     <span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span> <span class="o">=</span> <span class="n">_as_benchmark_pair</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">)</span>
-    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="n">needs_rf_conversion</span> <span class="o">=</span> <span class="n">_needs_scalar_rf_deannualization</span><span class="p">(</span><span class="n">rf</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="p">(</span><span class="n">annualize</span> <span class="ow">or</span> <span class="n">needs_rf_conversion</span><span class="p">):</span>
         <span class="n">nperiods</span> <span class="o">=</span> <span class="n">infer_nperiods</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
     <span class="k">if</span> <span class="n">annualize</span> <span class="ow">and</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Cannot infer return frequency. Pass nperiods or set annualize=False."</span><span class="p">)</span>
 
-    <span class="n">rf</span> <span class="o">=</span> <span class="n">_scalar_rate</span><span class="p">(</span><span class="n">rf</span><span class="p">)</span>
-    <span class="k">if</span> <span class="p">(</span><span class="n">annualize</span> <span class="ow">or</span> <span class="p">(</span><span class="nb">isinstance</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="n">_FLOATING_SCALAR_TYPES</span><span class="p">)</span> <span class="ow">and</span> <span class="n">rf</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">))</span> <span class="ow">and</span> <span class="p">(</span><span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">nperiods</span><span class="p">)</span> <span class="ow">or</span> <span class="n">nperiods</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">):</span>
-        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"nperiods must be finite and positive."</span><span class="p">)</span>
-    <span class="n">returns</span> <span class="o">=</span> <span class="n">to_excess_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">rf</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="n">nperiods</span><span class="p">)</span>
-    <span class="n">benchmark_returns</span> <span class="o">=</span> <span class="n">to_excess_returns</span><span class="p">(</span><span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">rf</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="n">nperiods</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">annualize</span> <span class="ow">or</span> <span class="n">needs_rf_conversion</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"nperiods must be finite and positive."</span><span class="p">)</span>
+        <span class="n">_validate_period_count</span><span class="p">(</span><span class="n">nperiods</span><span class="p">,</span> <span class="s2">"nperiods"</span><span class="p">)</span>
+    <span class="n">excess_nperiods</span> <span class="o">=</span> <span class="n">nperiods</span> <span class="k">if</span> <span class="n">needs_rf_conversion</span> <span class="k">else</span> <span class="kc">None</span>
+    <span class="n">returns</span> <span class="o">=</span> <span class="n">to_excess_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">rf</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="n">excess_nperiods</span><span class="p">)</span>
+    <span class="n">benchmark_returns</span> <span class="o">=</span> <span class="n">to_excess_returns</span><span class="p">(</span><span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">rf</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="n">excess_nperiods</span><span class="p">)</span>
 
     <span class="n">alpha</span> <span class="o">=</span> <span class="n">_reduce_with_benchmark</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">values</span><span class="p">,</span> <span class="n">market</span><span class="p">:</span> <span class="n">_regress_on_benchmark</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">market</span><span class="p">)[</span><span class="mi">0</span><span class="p">])</span>
     <span class="k">if</span> <span class="n">annualize</span><span class="p">:</span>
@@ -5432,8 +5615,12 @@ window.runMermaid = runMermaid;</script>
     <span class="k">else</span><span class="p">:</span>
         <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">nperiods</span> <span class="o">=</span> <span class="n">infer_nperiods</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
-        <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">nperiods</span><span class="p">)</span> <span class="ow">or</span> <span class="n">nperiods</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"nperiods must be finite and positive. Pass nperiods or set annualize=False."</span><span class="p">)</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">_validate_period_count</span><span class="p">(</span><span class="n">nperiods</span><span class="p">,</span> <span class="s2">"nperiods"</span><span class="p">)</span>
+        <span class="k">except</span> <span class="ne">ValueError</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"nperiods must be finite and positive. Pass nperiods or set annualize=False."</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="kc">None</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">capture</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">market</span><span class="p">):</span>
         <span class="n">selected</span> <span class="o">=</span> <span class="n">in_market</span><span class="p">(</span><span class="n">market</span><span class="p">)</span>
@@ -5614,6 +5801,21 @@ window.runMermaid = runMermaid;</script>
 
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_inv_normal_survival</span><span class="p">(</span><span class="n">log_inv_p</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Return Phi^{-1}(1 - p) accurately given log(1 / p) &gt; 0 without right-tail cancellation."""</span>
+    <span class="k">if</span> <span class="n">log_inv_p</span> <span class="o">&lt;</span> <span class="mf">690.0</span><span class="p">:</span>
+        <span class="k">return</span> <span class="nb">float</span><span class="p">(</span><span class="n">scipy</span><span class="o">.</span><span class="n">stats</span><span class="o">.</span><span class="n">norm</span><span class="o">.</span><span class="n">isf</span><span class="p">(</span><span class="n">_exp</span><span class="p">(</span><span class="o">-</span><span class="n">log_inv_p</span><span class="p">)))</span>
+    <span class="c1"># For p &lt;= 1e-300 (including float64 underflow and arbitrary-precision Python ints),</span>
+    <span class="c1"># solve -log(1 - Phi(z)) = log_inv_p via Newton steps on the asymptotic Mills expansion.</span>
+    <span class="n">z</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="mf">2.0</span> <span class="o">*</span> <span class="n">log_inv_p</span> <span class="o">-</span> <span class="n">_log</span><span class="p">(</span><span class="mf">4.0</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">pi</span> <span class="o">*</span> <span class="n">log_inv_p</span><span class="p">))</span>
+    <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">5</span><span class="p">):</span>
+        <span class="n">inv_z2</span> <span class="o">=</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="p">(</span><span class="n">z</span> <span class="o">*</span> <span class="n">z</span><span class="p">)</span>
+        <span class="n">series</span> <span class="o">=</span> <span class="mf">1.0</span> <span class="o">-</span> <span class="n">inv_z2</span> <span class="o">+</span> <span class="mf">3.0</span> <span class="o">*</span> <span class="n">inv_z2</span><span class="o">**</span><span class="mi">2</span> <span class="o">-</span> <span class="mf">15.0</span> <span class="o">*</span> <span class="n">inv_z2</span><span class="o">**</span><span class="mi">3</span> <span class="o">+</span> <span class="mf">105.0</span> <span class="o">*</span> <span class="n">inv_z2</span><span class="o">**</span><span class="mi">4</span>
+        <span class="n">f</span> <span class="o">=</span> <span class="mf">0.5</span> <span class="o">*</span> <span class="n">z</span> <span class="o">*</span> <span class="n">z</span> <span class="o">+</span> <span class="n">_log</span><span class="p">(</span><span class="n">z</span><span class="p">)</span> <span class="o">+</span> <span class="mf">0.5</span> <span class="o">*</span> <span class="n">_log</span><span class="p">(</span><span class="mf">2.0</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">pi</span><span class="p">)</span> <span class="o">-</span> <span class="n">_log</span><span class="p">(</span><span class="n">series</span><span class="p">)</span> <span class="o">-</span> <span class="n">log_inv_p</span>
+        <span class="n">z</span> <span class="o">-=</span> <span class="n">f</span> <span class="o">/</span> <span class="p">(</span><span class="n">z</span> <span class="o">+</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="n">z</span><span class="p">)</span>
+    <span class="k">return</span> <span class="nb">float</span><span class="p">(</span><span class="n">z</span><span class="p">)</span>
+
+
 <div class="viewcode-block" id="calc_expected_max_sharpe">
 <a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_expected_max_sharpe">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">calc_expected_max_sharpe</span><span class="p">(</span><span class="n">n_trials</span><span class="p">,</span> <span class="n">sr_std</span><span class="p">):</span>
@@ -5654,7 +5856,8 @@ window.runMermaid = runMermaid;</script>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"sr_std must be finite and non-negative"</span><span class="p">)</span>
     <span class="k">if</span> <span class="n">sr_std</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
         <span class="k">return</span> <span class="mf">0.0</span>
-    <span class="k">return</span> <span class="n">sr_std</span> <span class="o">*</span> <span class="p">((</span><span class="mi">1</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">euler_gamma</span><span class="p">)</span> <span class="o">*</span> <span class="n">scipy</span><span class="o">.</span><span class="n">stats</span><span class="o">.</span><span class="n">norm</span><span class="o">.</span><span class="n">ppf</span><span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="mi">1</span> <span class="o">/</span> <span class="n">n_trials</span><span class="p">)</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">euler_gamma</span> <span class="o">*</span> <span class="n">scipy</span><span class="o">.</span><span class="n">stats</span><span class="o">.</span><span class="n">norm</span><span class="o">.</span><span class="n">ppf</span><span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="mi">1</span> <span class="o">/</span> <span class="p">(</span><span class="n">n_trials</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">e</span><span class="p">)))</span></div>
+    <span class="n">log_n</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">_log</span><span class="p">(</span><span class="n">n_trials</span><span class="p">))</span>
+    <span class="k">return</span> <span class="n">sr_std</span> <span class="o">*</span> <span class="p">((</span><span class="mi">1</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">euler_gamma</span><span class="p">)</span> <span class="o">*</span> <span class="n">_inv_normal_survival</span><span class="p">(</span><span class="n">log_n</span><span class="p">)</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">euler_gamma</span> <span class="o">*</span> <span class="n">_inv_normal_survival</span><span class="p">(</span><span class="n">log_n</span> <span class="o">+</span> <span class="mf">1.0</span><span class="p">))</span></div>
 
 
 
@@ -5714,14 +5917,19 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">            with annualized_trials=False and no scalar risk-free rate.</span>
 
 <span class="sd">    """</span>
-    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="n">needs_rf_conversion</span> <span class="o">=</span> <span class="n">_needs_scalar_rf_deannualization</span><span class="p">(</span><span class="n">rf</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="p">(</span><span class="n">annualized_trials</span> <span class="ow">or</span> <span class="n">needs_rf_conversion</span><span class="p">):</span>
         <span class="n">nperiods</span> <span class="o">=</span> <span class="n">infer_nperiods</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
 
-    <span class="k">if</span> <span class="n">annualized_trials</span> <span class="ow">and</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="p">(</span><span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">nperiods</span><span class="p">)</span> <span class="ow">or</span> <span class="n">nperiods</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">):</span>
-        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"nperiods must be finite and positive for annualized trial Sharpe ratios. Set annualized_trials=False for per-period trial Sharpe ratios."</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">annualized_trials</span> <span class="ow">and</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">_validate_period_count</span><span class="p">(</span><span class="n">nperiods</span><span class="p">,</span> <span class="s2">"nperiods"</span><span class="p">)</span>
+        <span class="k">except</span> <span class="ne">ValueError</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"nperiods must be finite and positive for annualized trial Sharpe ratios. Set annualized_trials=False for per-period trial Sharpe ratios."</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="kc">None</span>
 
     <span class="c1"># Work in per-period terms; annualization cancels in the ratio below</span>
-    <span class="n">sr</span> <span class="o">=</span> <span class="n">calc_sharpe</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">rf</span><span class="o">=</span><span class="n">rf</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="n">nperiods</span><span class="p">,</span> <span class="n">annualize</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+    <span class="n">excess_nperiods</span> <span class="o">=</span> <span class="n">nperiods</span> <span class="k">if</span> <span class="n">needs_rf_conversion</span> <span class="k">else</span> <span class="kc">None</span>
+    <span class="n">sr</span> <span class="o">=</span> <span class="n">calc_sharpe</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">rf</span><span class="o">=</span><span class="n">rf</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="n">excess_nperiods</span><span class="p">,</span> <span class="n">annualize</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
     <span class="c1"># Like a scalar rf, annualized trials need the frequency. Check before the NaN</span>
     <span class="c1"># returns below so that missing trials don't hide the configuration error.</span>
     <span class="k">if</span> <span class="n">annualized_trials</span> <span class="ow">and</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
@@ -5740,7 +5948,7 @@ window.runMermaid = runMermaid;</script>
     <span class="k">if</span> <span class="n">annualized_trials</span><span class="p">:</span>
         <span class="n">trials</span> <span class="o">=</span> <span class="n">trials</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">nperiods</span><span class="p">)</span>
 
-    <span class="n">excess_returns</span> <span class="o">=</span> <span class="n">returns</span><span class="o">.</span><span class="n">to_excess_returns</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="n">nperiods</span><span class="p">)</span>
+    <span class="n">excess_returns</span> <span class="o">=</span> <span class="n">returns</span><span class="o">.</span><span class="n">to_excess_returns</span><span class="p">(</span><span class="n">rf</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="n">excess_nperiods</span><span class="p">)</span>
 
     <span class="c1"># Every moment below is taken over the excess returns, so the sample size</span>
     <span class="c1"># must be too. A Series risk-free rate can align away observations that the</span>

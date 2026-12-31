@@ -68,7 +68,8 @@ monotonic increasing.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Raises<span class="colon">:</span></dt>
-<dd class="field-even"><p><strong>* ValueError</strong> – If any price series contains no usable value.</p>
+<dd class="field-even"><p><strong>* ValueError</strong> – If any price series contains no usable value or
+    <code class="docutils literal notranslate"><span class="pre">annualization_factor</span></code> is not positive and finite.</p>
 </dd>
 </dl>
 <dl class="py attribute">
@@ -287,7 +288,8 @@ or enable daily statistics for weekly or monthly input.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Raises<span class="colon">:</span></dt>
-<dd class="field-even"><p><strong>* ValueError</strong> – If the price series contains no usable value.</p>
+<dd class="field-even"><p><strong>* ValueError</strong> – If the price series contains no usable value or
+    <code class="docutils literal notranslate"><span class="pre">annualization_factor</span></code> is not positive and finite.</p>
 </dd>
 </dl>
 <dl class="py attribute">
@@ -931,7 +933,7 @@ DataFrame of returns.</p>
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
 <li><p><strong>returns</strong> (<em>*</em>) – Returns for multiple securities with unique column labels.</p></li>
-<li><p><strong>initial_weights</strong> (<em>*</em>) – Starting asset weights [default inverse vol].</p></li>
+<li><p><strong>initial_weights</strong> (<em>*</em>) – Starting asset weights [default automatic].</p></li>
 <li><p><strong>risk_weights</strong> (<em>*</em>) – Finite, nonnegative relative risk targets, one per
 return column and with at least one positive value [default equal weight].
 Targets follow the order of <code class="docutils literal notranslate"><span class="pre">returns.columns</span></code>, including when passed as a
@@ -1299,7 +1301,8 @@ The object should be a Series of prices.</p>
 </ul>
 </dd>
 <dt class="field-even">Raises<span class="colon">:</span></dt>
-<dd class="field-even"><p><strong>* ValueError</strong> – If the price series contains no usable value.</p>
+<dd class="field-even"><p><strong>* ValueError</strong> – If the price series contains no usable value or
+    <code class="docutils literal notranslate"><span class="pre">annualization_factor</span></code> is not positive and finite.</p>
 </dd>
 </dl>
 </dd></dl>
@@ -1408,9 +1411,11 @@ etc.). Inferred from the index when omitted.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Raises<span class="colon">:</span></dt>
-<dd class="field-even"><p><strong>* ValueError</strong> – If nperiods cannot be inferred and is needed for annualization
-    or a non-zero scalar risk-free rate. Supply nperiods explicitly, or
-    use annualize=False for a per-period ratio with no scalar rate conversion.</p>
+<dd class="field-even"><p><strong>* ValueError</strong> – If nperiods is needed for annualization or a non-zero
+    scalar risk-free rate and is missing, nonpositive, or nonfinite.
+    Supply a positive, finite nperiods explicitly, or use
+    annualize=False for a per-period ratio with no scalar rate
+    conversion.</p>
 </dd>
 </dl>
 </dd></dl>
@@ -1433,9 +1438,11 @@ scalar risk-free rate still needs nperiods when annualize=False.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Raises<span class="colon">:</span></dt>
-<dd class="field-even"><p><strong>* ValueError</strong> – If nperiods cannot be inferred and is needed for annualization
-    or a non-zero scalar risk-free rate. Supply nperiods explicitly, or
-    use annualize=False for a per-period ratio with no scalar rate conversion.</p>
+<dd class="field-even"><p><strong>* ValueError</strong> – If nperiods is needed for annualization or a non-zero
+    scalar risk-free rate and is missing, nonpositive, or nonfinite.
+    Supply a positive, finite nperiods explicitly, or use
+    annualize=False for a per-period ratio with no scalar rate
+    conversion.</p>
 </dd>
 </dl>
 </dd></dl>
@@ -1482,7 +1489,8 @@ is returned.</p>
 </ul>
 </dd>
 <dt class="field-even">Raises<span class="colon">:</span></dt>
-<dd class="field-even"><p><strong>* ValueError</strong> – If any input price series contains no usable value.</p>
+<dd class="field-even"><p><strong>* ValueError</strong> – If any input price series contains no usable value or
+    <code class="docutils literal notranslate"><span class="pre">annualization_factor</span></code> is not positive and finite.</p>
 </dd>
 </dl>
 </dd></dl>
@@ -1776,6 +1784,10 @@ cannot be inferred or is unsupported.</p></li>
 </ul>
 </p>
 </dd>
+<dt class="field-odd">Raises<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>* ValueError</strong> – If <code class="docutils literal notranslate"><span class="pre">annualization_factor</span></code> is provided and is not
+    positive and finite.</p>
+</dd>
 </dl>
 </dd></dl>
 
@@ -1783,7 +1795,7 @@ cannot be inferred or is unsupported.</p></li>
 <dt class="sig sig-object py" id="ffn.core.limit_weights">
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">limit_weights</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">weights</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">limit</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.1</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#limit_weights"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.limit_weights" title="Link to this definition">¶</a></dt>
 <dd><p>Limits weights and redistributes excess proportionally. When uncapped
-long and short positions offset, shares are based on room below the limit.</p>
+positions include short weights, shares are based on room below the limit.</p>
 <p>Integer weights are converted to floating point when capping is needed,
 so redistribution can retain fractional allocations.</p>
 <dl class="simple">
