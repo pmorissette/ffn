@@ -2513,8 +2513,9 @@ def calc_mean_var_weights(returns, weight_bounds=(0.0, 1.0), rf=0.0, covar_metho
 
     # expected return defaults to mean return by default
     exp_rets = returns.mean()
+    has_missing_exp_rets = exp_rets.hasnans
     # Preserve pandas' nullable-missing failure path before the optimizer.
-    if not exp_rets.hasnans:
+    if not has_missing_exp_rets:
         # Match Series iteration: Python floats use compensated sum on Python
         # 3.12+, while nullable/sparse arrays can yield NumPy scalars instead.
         dtype = object if type(next(iter(exp_rets), None)) is float else getattr(exp_rets.dtype, "numpy_dtype", None)
@@ -2528,25 +2529,73 @@ def calc_mean_var_weights(returns, weight_bounds=(0.0, 1.0), rf=0.0, covar_metho
     else:
         raise NotImplementedError("covar_method not implemented")
 
-    weights = np.ones([n]) / n
-    bounds = [weight_bounds for i in range(n)]
-    # sum of weights must be equal to 1
-    constraints = {"type": "eq", "fun": lambda W: sum(W) - 1.0}
-    optimized = minimize(
-        fitness,
-        weights,
-        (exp_rets, covar, rf),
-        method="SLSQP",
-        constraints=constraints,
-        bounds=bounds,
-        options=options,
-    )
-    # check if success
-    if not optimized.success:
-        raise RuntimeError(optimized.message)
+    def _is_finite_real_scalar(value):
+        if isinstance(value, (bool, np.bool_)) or np.iscomplexobj(value):
+            return False
+        try:
+            return bool(isfinite(value))
+        except (TypeError, ValueError, OverflowError):
+            return False
+
+    opt_weights = None
+    if (
+        n > 0
+        and not has_missing_exp_rets
+        and all(_is_finite_real_scalar(x) for x in exp_rets)
+        and _is_finite_real_scalar(rf)
+        and weight_bounds is not None
+        and len(weight_bounds) == 2
+        and (
+            weight_bounds[0] is None
+            or (not isinstance(weight_bounds[0], (bool, np.bool_)) and np.isscalar(weight_bounds[0]) and not pd.isna(weight_bounds[0]) and weight_bounds[0] <= 0.0)
+        )
+        and (
+            weight_bounds[1] is None
+            or (not isinstance(weight_bounds[1], (bool, np.bool_)) and np.isscalar(weight_bounds[1]) and not pd.isna(weight_bounds[1]) and weight_bounds[1] >= 1.0)
+        )
+        and np.isfinite(covar).all()
+    ):
+        # A zero-variance asset with positive excess return has infinite Sharpe ratio,
+        # where a unit allocation is optimal and finite-difference SLSQP fails.
+        zero_var_indices = []
+        best_idx = None
+        best_ret = rf
+        for i in range(n):
+            is_zero_var = bool(covar[i, i] <= 0.0)
+            if not is_zero_var and covar_method == "standard":
+                is_zero_var = bool(returns.iloc[:, i].nunique(dropna=True) <= 1)
+            if is_zero_var:
+                zero_var_indices.append(i)
+                if exp_rets[i] > best_ret:
+                    best_idx = i
+                    best_ret = exp_rets[i]
+        no_shorting = weight_bounds[0] is not None and weight_bounds[0] == 0.0
+        equal_zero_var_rets = len(zero_var_indices) <= 1 or all(exp_rets[idx] == exp_rets[zero_var_indices[0]] for idx in zero_var_indices[1:])
+        if best_idx is not None and (no_shorting or equal_zero_var_rets):
+            opt_weights = np.zeros(n, dtype=float)
+            opt_weights[best_idx] = 1.0
+
+    if opt_weights is None:
+        weights = np.ones([n]) / n
+        bounds = [weight_bounds for i in range(n)]
+        # sum of weights must be equal to 1
+        constraints = {"type": "eq", "fun": lambda W: sum(W) - 1.0}
+        optimized = minimize(
+            fitness,
+            weights,
+            (exp_rets, covar, rf),
+            method="SLSQP",
+            constraints=constraints,
+            bounds=bounds,
+            options=options,
+        )
+        # check if success
+        if not optimized.success:
+            raise RuntimeError(optimized.message)
+        opt_weights = optimized.x
 
     # return weight vector
-    allocations = {returns.columns[i]: optimized.x[i] for i in range(n)}
+    allocations = {returns.columns[i]: opt_weights[i] for i in range(n)}
     result = pd.Series(allocations)
     # Floating index inference can round an integer ID without creating duplicates.
     # Compare Python integers so NumPy's mixed comparisons cannot hide that rounding.
