@@ -3167,7 +3167,7 @@ def _calc_ftca(values, labels, threshold):
 def limit_weights(weights, limit=0.1):
     """
     Limits weights and redistributes excess proportionally. When uncapped
-    long and short positions offset, shares are based on room below the limit.
+    positions include short weights, shares are based on room below the limit.
 
     Integer weights are converted to floating point when capping is needed,
     so redistribution can retain fractional allocations.
@@ -3183,7 +3183,10 @@ def limit_weights(weights, limit=0.1):
         * weights (Series): A series describing finite weights
         * limit (float): Maximum weight allowed
     """
-    # Preserve invalid-limit behavior while avoiding reciprocal rounding at the feasible boundary.
+    if isinstance(limit, (bool, np.bool_)) or getattr(limit, "dtype", None) == bool or (not pd.isna(limit) and limit <= 0):
+        raise ValueError("invalid limit -> limit must be positive")
+
+    # Skip the lower-bound check for NaN and +inf caps while avoiding reciprocal rounding.
     inverse_limit = 1.0 / limit
     if inverse_limit > 0 and (len(weights) == 0 or limit < 1.0 / len(weights)):
         raise ValueError("invalid limit -> 1 / limit must be <= len(weights)")
@@ -3219,9 +3222,9 @@ def _limit_weights(weights, limit, budget_rtol):
     if len(ok) and (ok == 0).all():
         # Once positive weights are capped, share remaining excess among zero weights.
         ok += to_rebalance / len(ok)
-    elif to_rebalance > 0 and len(ok) and abs(total) <= np.finfo(ok.dtype.type if ok.dtype.kind == "f" else float).eps * ok.abs().sum():
-        # Offsetting positions can leave only rounding error in their total.
-        # Distribute by headroom when the total cannot support proportional weights.
+    elif to_rebalance > 0 and len(ok) and ((ok < 0).any() or total <= 0):
+        # Signed uncapped sets cannot use proportional scaling without inverting or inflating shorts.
+        # Distribute by headroom so every recipient moves monotonically toward the cap in one pass.
         headroom = limit - ok
         ok += (headroom / headroom.sum()) * to_rebalance
     else:
