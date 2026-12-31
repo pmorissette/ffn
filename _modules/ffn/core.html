@@ -4841,6 +4841,53 @@ window.runMermaid = runMermaid;</script>
 
 
 
+<div class="viewcode-block" id="calc_annual_volatility">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_annual_volatility">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_annual_volatility</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Calculates the annualized volatility of a return series.</span>
+
+<span class="sd">    This is the sample standard deviation (``ddof=1``) of the returns times</span>
+<span class="sd">    ``sqrt(nperiods)``, as in the volatilities of :class:`PerformanceStats`.</span>
+
+<span class="sd">    Missing returns are ignored. Fewer than two returns, or an infinite one,</span>
+<span class="sd">    give NaN. If ``nperiods`` is omitted, the frequency must be inferable from</span>
+<span class="sd">    the index, as in :func:`calc_downside_risk`.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * returns (Series, DataFrame, ndarray): Returns</span>
+<span class="sd">        * nperiods (float): Positive real number of periods per year.</span>
+<span class="sd">            Inferred from the index when omitted.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        * ValueError: If nperiods is missing or is not a finite, positive real scalar.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * float for a Series or 1-d ndarray, or a Series indexed by column</span>
+<span class="sd">            for a DataFrame or 2-d ndarray (even with a single column)</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">PandasObject</span><span class="p">):</span>
+        <span class="n">nperiods</span> <span class="o">=</span> <span class="n">infer_nperiods</span><span class="p">(</span><span class="n">returns</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">nperiods</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Cannot infer return frequency. Pass nperiods."</span><span class="p">)</span>
+    <span class="n">period_count</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">nperiods</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">period_count</span><span class="o">.</span><span class="n">ndim</span> <span class="o">!=</span> <span class="mi">0</span> <span class="ow">or</span> <span class="n">period_count</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="ow">not</span> <span class="ow">in</span> <span class="s2">"iuf"</span> <span class="ow">or</span> <span class="n">np</span><span class="o">.</span><span class="n">ma</span><span class="o">.</span><span class="n">is_masked</span><span class="p">(</span><span class="n">nperiods</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">period_count</span><span class="p">)</span> <span class="ow">or</span> <span class="n">period_count</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"nperiods must be a finite, positive real scalar."</span><span class="p">)</span>
+    <span class="n">annualization</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">period_count</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">result_type</span><span class="p">(</span><span class="n">period_count</span><span class="o">.</span><span class="n">dtype</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">float64</span><span class="p">))</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">volatility</span><span class="p">(</span><span class="n">values</span><span class="p">):</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">2</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">values</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+        <span class="c1"># Scale by a power of two before centering and squaring to retain small differences.</span>
+        <span class="n">_</span><span class="p">,</span> <span class="n">exponent</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">frexp</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">values</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">())</span>
+        <span class="n">scaled</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ldexp</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="o">-</span><span class="n">exponent</span><span class="p">)</span>
+        <span class="n">deviation</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">std</span><span class="p">(</span><span class="n">scaled</span> <span class="o">-</span> <span class="n">scaled</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">ddof</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">ldexp</span><span class="p">(</span><span class="n">deviation</span> <span class="o">*</span> <span class="n">annualization</span><span class="p">,</span> <span class="n">exponent</span><span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">_reduce_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">volatility</span><span class="p">)</span></div>
+
+
+
 <div class="viewcode-block" id="calc_downside_risk">
 <a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_downside_risk">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">calc_downside_risk</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">threshold</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">nperiods</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">annualize</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
@@ -6120,6 +6167,7 @@ window.runMermaid = runMermaid;</script>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">to_pain_ratio</span> <span class="o">=</span> <span class="n">to_pain_ratio</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_omega_ratio</span> <span class="o">=</span> <span class="n">calc_omega_ratio</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_tail_ratio</span> <span class="o">=</span> <span class="n">calc_tail_ratio</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_annual_volatility</span> <span class="o">=</span> <span class="n">calc_annual_volatility</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_downside_risk</span> <span class="o">=</span> <span class="n">calc_downside_risk</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_value_at_risk</span> <span class="o">=</span> <span class="n">calc_value_at_risk</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_conditional_value_at_risk</span> <span class="o">=</span> <span class="n">calc_conditional_value_at_risk</span>

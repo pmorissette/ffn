@@ -522,6 +522,39 @@ scalar risk-free rate still needs nperiods when annualize=False.</p></li>
 </dd></dl>
 
 <dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_annual_volatility">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_annual_volatility</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">nperiods</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_annual_volatility"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_annual_volatility" title="Link to this definition">¶</a></dt>
+<dd><p>Calculates the annualized volatility of a return series.</p>
+<p>This is the sample standard deviation (<code class="docutils literal notranslate"><span class="pre">ddof=1</span></code>) of the returns times
+<code class="docutils literal notranslate"><span class="pre">sqrt(nperiods)</span></code>, as in the volatilities of <a class="reference internal" href="#ffn.core.PerformanceStats" title="ffn.core.PerformanceStats"><code class="xref py py-class docutils literal notranslate"><span class="pre">PerformanceStats</span></code></a>.</p>
+<p>Missing returns are ignored. Fewer than two returns, or an infinite one,
+give NaN. If <code class="docutils literal notranslate"><span class="pre">nperiods</span></code> is omitted, the frequency must be inferable from
+the index, as in <a class="reference internal" href="#ffn.core.calc_downside_risk" title="ffn.core.calc_downside_risk"><code class="xref py py-func docutils literal notranslate"><span class="pre">calc_downside_risk()</span></code></a>.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>returns</strong> (<em>*</em>) – Returns</p></li>
+<li><p><strong>nperiods</strong> (<em>*</em>) – Positive real number of periods per year.
+Inferred from the index when omitted.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><p><strong>* ValueError</strong> – If nperiods is missing or is not a finite, positive real scalar.</p>
+</dd>
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p><ul class="simple">
+<li><dl class="simple">
+<dt>float for a Series or 1-d ndarray, or a Series indexed by column</dt><dd><p>for a DataFrame or 2-d ndarray (even with a single column)</p>
+</dd>
+</dl>
+</li>
+</ul>
+</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
 <dt class="sig sig-object py" id="ffn.core.calc_batting_average">
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_batting_average</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">benchmark_returns</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_batting_average"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_batting_average" title="Link to this definition">¶</a></dt>
 <dd><p>Calculates the <a class="reference external" href="https://www.investopedia.com/terms/b/batting-average.asp">batting average</a> of a return series.</p>
