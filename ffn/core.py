@@ -2392,6 +2392,11 @@ def calc_inv_vol_weights(returns):
 
 
 def _calc_ledoit_wolf_covariance(returns):
+    # Strip attrs before widening or renaming so uncopyable metadata cannot fail deepcopy.
+    if returns.attrs:
+        returns = pd.DataFrame(returns, copy=False)
+    # Widen float16 columns so covariance estimation does not quantize or underflow daily variances.
+    returns = _widen_float_returns(returns, _volatility_dtype)
     # Scikit-learn rejects mixed feature names. Only the optimizer output needs the asset IDs.
     if any(isinstance(name, str) for name in returns.columns) and len({type(name) for name in returns.columns}) > 1:
         # Construct without attrs, then isolate the axes before renaming on older pandas.
