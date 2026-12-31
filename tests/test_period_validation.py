@@ -100,7 +100,7 @@ def _sample_prices():
         (True, "frame"),
     ],
 )
-@pytest.mark.parametrize("nperiods", SCALAR_ONLY_INVALID_PERIODS)
+@pytest.mark.parametrize("nperiods", [*INVALID_PERIODS, np.array([252, 252, 252])])
 def test_sharpe_and_sortino_reject_invalid_nperiods_when_annualizing(metric, as_frame, rf_kind, nperiods):
     prices, rf_prices = _sample_prices()
     returns = prices.to_returns().dropna()
@@ -128,6 +128,21 @@ def test_sharpe_and_sortino_reject_invalid_nperiods_when_annualizing(metric, as_
         pd.testing.assert_frame_equal(returns, original)
     else:
         pd.testing.assert_series_equal(returns, original)
+
+
+@pytest.mark.parametrize("metric", [ffn.calc_sharpe, ffn.calc_sortino_ratio])
+@pytest.mark.parametrize("risk_free", [0, 0.0, 0.02])
+def test_sharpe_and_sortino_preserve_per_column_period_counts(metric, risk_free):
+    returns = pd.DataFrame({"a": [0.01, -0.02, 0.03], "b": [0.02, -0.01, 0.04]})
+    periods = np.array([252, 365])
+
+    expected = pd.Series({name: metric(returns[name], rf=risk_free, nperiods=count) for name, count in zip(returns.columns, periods)})
+    pd.testing.assert_series_equal(metric(returns, rf=risk_free, nperiods=periods), expected)
+
+
+def test_infer_nperiods_widens_narrow_annualization_factors():
+    returns = pd.Series(0.0, index=pd.date_range("2024-01-01", periods=4, freq="min"))
+    assert ffn.infer_nperiods(returns, annualization_factor=np.uint16(252)) == 362880
 
 
 @pytest.mark.parametrize("metric", [ffn.calc_sharpe, ffn.calc_sortino_ratio])

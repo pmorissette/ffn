@@ -151,6 +151,18 @@ def _validate_period_count(value, name):
         value = value.data[()] if np.ma.isMaskedArray(value) else value[()]
     if not _is_valid_object_period(value, allow_missing=False, allow_timedelta=False):
         raise ValueError(f"{name} must be positive and finite")
+    return value
+
+
+def _ratio_period_counts(value, returns):
+    """Validate annualization periods while preserving column-wise broadcasting."""
+    if isinstance(returns, pd.DataFrame) and np.ndim(value) == 1 and len(value) in (1, returns.shape[1]):
+        _validate_positive_finite(value, "nperiods")
+        return value
+    value = _validate_period_count(value, "nperiods")
+    if isinstance(value, (Decimal, fractions.Fraction)):
+        return float(value)
+    return value
 
 
 def _validate_prices_index(prices):
@@ -2051,7 +2063,7 @@ def calc_sharpe(returns, rf=0.0, nperiods=None, annualize=True):
     if nperiods is None and needs_rf_conversion:
         raise ValueError("Must provide nperiods if rf != 0")
     if nperiods is not None and (annualize or needs_rf_conversion):
-        _validate_period_count(nperiods, "nperiods")
+        nperiods = _ratio_period_counts(nperiods, returns)
 
     excess_nperiods = nperiods if needs_rf_conversion else None
     return _calc_sharpe(returns.to_excess_returns(rf, nperiods=excess_nperiods), nperiods, annualize)
@@ -2067,7 +2079,7 @@ def _calc_sharpe(er, nperiods, annualize=True):
     if annualize:
         if nperiods is None:
             raise ValueError("Cannot infer return frequency. Pass nperiods or set annualize=False.")
-        _validate_period_count(nperiods, "nperiods")
+        nperiods = _ratio_period_counts(nperiods, er)
 
     with np.errstate(invalid="ignore"):
         std = er.std(ddof=1)
@@ -3817,6 +3829,8 @@ def _whole_periods_str_to_nperiods(freq, annualization_factor=None):
     if code in _FIXED_PERIODS_PER_YEAR:
         return _FIXED_PERIODS_PER_YEAR[code]
     if code in _ANNUALIZATION_MULTIPLES:
+        if isinstance(annualization_factor, (np.integer, np.floating)):
+            annualization_factor = annualization_factor.item()
         return annualization_factor * _ANNUALIZATION_MULTIPLES[code]
     return None
 
@@ -3851,7 +3865,7 @@ def infer_nperiods(data, annualization_factor=None):
     if annualization_factor is None:
         annualization_factor = TRADING_DAYS_PER_YEAR
     else:
-        _validate_period_count(annualization_factor, "annualization_factor")
+        annualization_factor = _validate_period_count(annualization_factor, "annualization_factor")
     freq = infer_freq(data)
 
     if freq is None:
@@ -3918,7 +3932,7 @@ def calc_sortino_ratio(returns, rf=0.0, nperiods=None, annualize=True):
     if nperiods is None and needs_rf_conversion:
         raise ValueError("nperiods must be set or inferable if rf is a non-zero scalar")
     if nperiods is not None and (annualize or needs_rf_conversion):
-        _validate_period_count(nperiods, "nperiods")
+        nperiods = _ratio_period_counts(nperiods, returns)
 
     dtypes = (returns.dtype,) if isinstance(returns, pd.Series) else returns.dtypes
     if all(dtype.kind in "iuf" for dtype in dtypes) and any(dtype.kind in "iu" for dtype in dtypes):
@@ -3935,7 +3949,7 @@ def _calc_sortino_ratio(er, nperiods, annualize=True):
     if annualize:
         if nperiods is None:
             raise ValueError("Cannot infer return frequency. Pass nperiods or set annualize=False.")
-        _validate_period_count(nperiods, "nperiods")
+        nperiods = _ratio_period_counts(nperiods, er)
 
     if isinstance(er, pd.Series) and er.dtype.kind == "f":
         negative_returns = np.minimum(er, 0.0)
