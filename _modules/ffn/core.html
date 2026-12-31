@@ -2875,13 +2875,30 @@ window.runMermaid = runMermaid;</script>
     <span class="k">return</span> <span class="n">result</span><span class="o">.</span><span class="n">__finalize__</span><span class="p">(</span><span class="n">first</span><span class="p">)</span>
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_benchmark_differences</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">):</span>
+    <span class="c1"># Subtract in a signed type so underperformance cannot wrap to a large gain.</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">signed_dtype</span><span class="p">(</span><span class="n">dtype</span><span class="p">):</span>
+        <span class="k">if</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">dtype</span><span class="p">,</span> <span class="s2">"kind"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span> <span class="o">==</span> <span class="s2">"u"</span><span class="p">:</span>
+            <span class="c1"># Use Python integers for uint64 so nearby values above 2**53 stay distinct.</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">dtype</span><span class="p">(</span><span class="nb">object</span><span class="p">)</span> <span class="k">if</span> <span class="n">dtype</span><span class="o">.</span><span class="n">itemsize</span> <span class="o">==</span> <span class="mi">8</span> <span class="k">else</span> <span class="n">np</span><span class="o">.</span><span class="n">dtype</span><span class="p">(</span><span class="s2">"float64"</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">dtype</span>
+
+    <span class="n">signed</span> <span class="o">=</span> <span class="n">_widen_float_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">signed_dtype</span><span class="p">)</span>
+    <span class="n">signed_benchmark</span> <span class="o">=</span> <span class="n">_widen_float_returns</span><span class="p">(</span><span class="n">benchmark_returns</span><span class="p">,</span> <span class="n">signed_dtype</span><span class="p">)</span>
+    <span class="n">diff</span> <span class="o">=</span> <span class="n">_diff_returns</span><span class="p">(</span><span class="n">signed</span><span class="p">,</span> <span class="n">signed_benchmark</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">signed</span> <span class="ow">is</span> <span class="ow">not</span> <span class="n">returns</span> <span class="ow">or</span> <span class="n">signed_benchmark</span> <span class="ow">is</span> <span class="ow">not</span> <span class="n">benchmark_returns</span><span class="p">:</span>
+        <span class="c1"># Convert Python integer differences only after subtraction, preserving missing values.</span>
+        <span class="n">diff</span> <span class="o">=</span> <span class="n">_widen_float_returns</span><span class="p">(</span><span class="n">diff</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">dtype</span><span class="p">:</span> <span class="n">pd</span><span class="o">.</span><span class="n">Float64Dtype</span><span class="p">()</span> <span class="k">if</span> <span class="n">dtype</span> <span class="o">==</span> <span class="nb">object</span> <span class="k">else</span> <span class="n">dtype</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">diff</span>
+
+
 <div class="viewcode-block" id="calc_information_ratio">
 <a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_information_ratio">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">calc_information_ratio</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""</span>
 <span class="sd">    Calculates the `Information ratio &lt;https://www.investopedia.com/terms/i/informationratio.asp&gt;`_ (or `from Wikipedia &lt;http://en.wikipedia.org/wiki/Information_ratio&gt;`_).</span>
 <span class="sd">    """</span>
-    <span class="k">return</span> <span class="n">_calc_information_ratio</span><span class="p">(</span><span class="n">_diff_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">),</span> <span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">)</span></div>
+    <span class="k">return</span> <span class="n">_calc_information_ratio</span><span class="p">(</span><span class="n">_benchmark_differences</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">),</span> <span class="n">returns</span><span class="p">,</span> <span class="n">benchmark_returns</span><span class="p">)</span></div>
 
 
 
@@ -2979,7 +2996,7 @@ window.runMermaid = runMermaid;</script>
     <span class="c1"># much evidence there is rather than just the per-period edge. n counts</span>
     <span class="c1"># the aligned, non-NaN differentials actually used in the information</span>
     <span class="c1"># ratio, not the raw series length.</span>
-    <span class="n">diff_rets</span> <span class="o">=</span> <span class="n">_diff_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">other_returns</span><span class="p">)</span>
+    <span class="n">diff_rets</span> <span class="o">=</span> <span class="n">_benchmark_differences</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">other_returns</span><span class="p">)</span>
     <span class="n">n</span> <span class="o">=</span> <span class="n">diff_rets</span><span class="o">.</span><span class="n">count</span><span class="p">()</span>
     <span class="n">ir</span> <span class="o">=</span> <span class="n">_calc_information_ratio</span><span class="p">(</span><span class="n">diff_rets</span><span class="p">,</span> <span class="n">returns</span><span class="p">,</span> <span class="n">other_returns</span><span class="p">)</span>
     <span class="n">t_stat</span> <span class="o">=</span> <span class="n">ir</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>

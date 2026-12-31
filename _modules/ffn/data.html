@@ -445,16 +445,19 @@ window.runMermaid = runMermaid;</script>
 <span></span><span class="kn">from</span><span class="w"> </span><span class="nn">__future__</span><span class="w"> </span><span class="kn">import</span> <span class="n">annotations</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">inspect</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">collections.abc</span><span class="w"> </span><span class="kn">import</span> <span class="n">Sequence</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">datetime</span><span class="w"> </span><span class="kn">import</span> <span class="n">datetime</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">importlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">metadata</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">PurePath</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Protocol</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">packaging.version</span><span class="w"> </span><span class="kn">import</span> <span class="n">Version</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">pandas.api.types</span><span class="w"> </span><span class="kn">import</span> <span class="n">is_bool_dtype</span><span class="p">,</span> <span class="n">is_complex_dtype</span><span class="p">,</span> <span class="n">is_numeric_dtype</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pandas.io.common</span><span class="w"> </span><span class="kn">import</span> <span class="n">is_fsspec_url</span><span class="p">,</span> <span class="n">is_url</span><span class="p">,</span> <span class="n">stringify_path</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">ffn</span>
 
@@ -703,19 +706,36 @@ window.runMermaid = runMermaid;</script>
     <span class="k">return</span> <span class="n">bound</span>
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_csv_source</span><span class="p">(</span><span class="n">path</span><span class="p">):</span>
+    <span class="n">source</span> <span class="o">=</span> <span class="n">stringify_path</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">source</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="ow">or</span> <span class="p">(</span><span class="s2">":"</span> <span class="ow">in</span> <span class="n">source</span> <span class="ow">and</span> <span class="p">(</span><span class="n">is_url</span><span class="p">(</span><span class="n">source</span><span class="p">)</span> <span class="ow">or</span> <span class="n">is_fsspec_url</span><span class="p">(</span><span class="n">source</span><span class="p">))):</span>
+        <span class="k">return</span> <span class="n">path</span>
+    <span class="n">local</span> <span class="o">=</span> <span class="n">PurePath</span><span class="p">(</span><span class="n">source</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">local</span><span class="o">.</span><span class="n">is_absolute</span><span class="p">():</span>
+        <span class="k">return</span> <span class="n">path</span>
+    <span class="c1"># Windows paths such as C:prices.csv or \prices.csv inherit a directory or drive.</span>
+    <span class="c1"># Join without collapsing "..": it can follow a symbolic link.</span>
+    <span class="k">return</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">abspath</span><span class="p">(</span><span class="n">source</span><span class="p">)</span> <span class="k">if</span> <span class="n">local</span><span class="o">.</span><span class="n">anchor</span> <span class="k">else</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">getcwd</span><span class="p">(),</span> <span class="n">source</span><span class="p">)</span>
+
+
 <div class="viewcode-block" id="csv">
 <a class="viewcode-back" href="../../docs/source/ffn.html#ffn.data.csv">[docs]</a>
-<span class="nd">@utils</span><span class="o">.</span><span class="n">memoize</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">csv</span><span class="p">(</span><span class="n">ticker</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">path</span><span class="o">=</span><span class="s2">"data.csv"</span><span class="p">,</span> <span class="n">field</span><span class="o">=</span><span class="s2">""</span><span class="p">,</span> <span class="n">mrefresh</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">start</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">end</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">:</span>
 <span class="w">    </span><span class="sd">"""</span>
 <span class="sd">    Data provider wrapper around pandas' read_csv. Provides memoization.</span>
+<span class="sd">    Relative local paths are cached per working directory.</span>
 <span class="sd">    The date window includes start and excludes end. Duplicate dates keep</span>
 <span class="sd">    the last observation, and the result is sorted by date. Naive bounds are</span>
 <span class="sd">    interpreted in the price index timezone when the index is timezone-aware.</span>
 <span class="sd">    Timestamps with mixed UTC offsets are indexed in UTC, since the CSV</span>
 <span class="sd">    records offsets but not the original timezone name.</span>
 <span class="sd">    """</span>
-    <span class="c1"># set defaults if not specified</span>
+    <span class="k">return</span> <span class="n">_csv</span><span class="p">(</span><span class="n">ticker</span><span class="p">,</span> <span class="n">_csv_source</span><span class="p">(</span><span class="n">path</span><span class="p">),</span> <span class="n">field</span><span class="p">,</span> <span class="n">mrefresh</span><span class="p">,</span> <span class="n">start</span><span class="p">,</span> <span class="n">end</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span></div>
+
+
+
+<span class="nd">@utils</span><span class="o">.</span><span class="n">memoize</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">_csv</span><span class="p">(</span><span class="n">ticker</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">field</span><span class="p">,</span> <span class="n">mrefresh</span><span class="p">,</span> <span class="n">start</span><span class="p">,</span> <span class="n">end</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
     <span class="k">if</span> <span class="s2">"index_col"</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">kwargs</span><span class="p">:</span>
         <span class="n">kwargs</span><span class="p">[</span><span class="s2">"index_col"</span><span class="p">]</span> <span class="o">=</span> <span class="mi">0</span>
     <span class="k">if</span> <span class="s2">"parse_dates"</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">kwargs</span><span class="p">:</span>
@@ -741,8 +761,11 @@ window.runMermaid = runMermaid;</script>
         <span class="n">series</span> <span class="o">=</span> <span class="n">series</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">series</span><span class="o">.</span><span class="n">index</span> <span class="o">&gt;=</span> <span class="n">_csv_date_bound</span><span class="p">(</span><span class="n">start</span><span class="p">,</span> <span class="n">series</span><span class="o">.</span><span class="n">index</span><span class="p">)]</span>
     <span class="k">if</span> <span class="n">end</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
         <span class="n">series</span> <span class="o">=</span> <span class="n">series</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">series</span><span class="o">.</span><span class="n">index</span> <span class="o">&lt;</span> <span class="n">_csv_date_bound</span><span class="p">(</span><span class="n">end</span><span class="p">,</span> <span class="n">series</span><span class="o">.</span><span class="n">index</span><span class="p">)]</span>
-    <span class="k">return</span> <span class="n">series</span></div>
+    <span class="k">return</span> <span class="n">series</span>
 
+
+<span class="c1"># Keep the memoizer's cache controls on the public provider.</span>
+<span class="n">csv</span><span class="o">.</span><span class="vm">__dict__</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">mcache</span><span class="o">=</span><span class="n">_csv</span><span class="o">.</span><span class="n">mcache</span><span class="p">,</span> <span class="n">mrefresh_keyword</span><span class="o">=</span><span class="n">_csv</span><span class="o">.</span><span class="n">mrefresh_keyword</span><span class="p">)</span>
 
 
 <span class="n">DEFAULT_PROVIDER</span><span class="p">:</span> <span class="n">DataProvider</span> <span class="o">|</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
