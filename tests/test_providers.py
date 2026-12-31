@@ -2,6 +2,7 @@ import subprocess
 import sys
 from importlib.metadata import EntryPoint
 from inspect import signature
+from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
@@ -429,6 +430,29 @@ def test_yahoo_compatibility_wrapper(monkeypatch, legacy_name, field, symbols):
     else:
         pd.testing.assert_series_equal(result, expected)
     assert calls == [((ticker,), {"auto_adjust": False, "start": "2024-01-01", "end": None})]
+
+
+@pytest.mark.parametrize("path", [None, "./data.csv", Path("data.csv")])
+def test_csv_cache_follows_working_directory(tmp_path, monkeypatch, path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    for directory, value in [(a, 10), (b, 90)]:
+        directory.mkdir()
+        (directory / "data.csv").write_text(f"date,ABC\n2024-01-02,{value}\n")
+
+    def read(directory):
+        monkeypatch.chdir(directory)
+        options = {} if path is None else {"path": path}
+        return ffn.get("ABC", provider="csv", **options)["abc"].item()
+
+    ffn.data.csv.mcache.clear()
+    try:
+        assert read(a) == 10
+        assert read(b) == 90
+        # Returning to a should reuse its cached value without opening the file.
+        (a / "data.csv").unlink()
+        assert read(a) == 10
+    finally:
+        ffn.data.csv.mcache.clear()
 
 
 def test_csv_provider_respects_date_window_and_refresh(tmp_path):
