@@ -2743,12 +2743,9 @@ def _erc_weights_ccd(x0, cov, b, maximum_iterations, tolerance):
         y = np.sqrt(b / row_scale)
     else:
         y = np.asarray(x0, dtype=float) * vol
-    ctr = corr @ y
-    init_var = float(y @ ctr)
+    init_var = float(y @ (corr @ y))
     if np.isfinite(init_var) and init_var > 0.0:
-        scale = np.sqrt(init_var)
-        y = y / scale
-        ctr = ctr / scale
+        y = y / np.sqrt(init_var)
 
     risk_tol = np.sqrt(tolerance)
     w_prev = y / vol
@@ -2760,7 +2757,8 @@ def _erc_weights_ccd(x0, cov, b, maximum_iterations, tolerance):
 
     for _ in range(maximum_iterations):
         for i in range(n):
-            beta = ctr[i] - y[i]
+            # Only the current row is needed for a coordinate update.
+            beta = corr[i] @ y - y[i]
             target = b[i]
             if target == 0.0:
                 y_tilde = -beta if beta < 0.0 else 0.0
@@ -2768,7 +2766,6 @@ def _erc_weights_ccd(x0, cov, b, maximum_iterations, tolerance):
                 disc = np.sqrt(beta * beta + 4.0 * target)
                 y_tilde = (-beta + disc) / 2.0 if beta <= 0.0 else (2.0 * target) / (beta + disc)
             y[i] = y_tilde
-            ctr = corr @ y
 
         w = y / vol
         w_sum = w.sum()
@@ -2782,10 +2779,9 @@ def _erc_weights_ccd(x0, cov, b, maximum_iterations, tolerance):
             return w
 
         w_prev = w
-        scale = np.sqrt(max(float(y @ ctr), 0.0))
+        scale = np.sqrt(max(float(y @ (corr @ y)), 0.0))
         if scale > 0.0:
             y = y / scale
-            ctr = ctr / scale
 
     # no solution found
     raise ValueError(f"No solution found after {maximum_iterations} iterations.")
