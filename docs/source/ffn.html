@@ -46,7 +46,7 @@
 <span id="core-module"></span><h2><code class="xref py py-mod docutils literal notranslate"><span class="pre">core</span></code> Module<a class="headerlink" href="#module-ffn.core" title="Link to this heading">¶</a></h2>
 <dl class="py class">
 <dt class="sig sig-object py" id="ffn.core.GroupStats">
-<em class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">GroupStats</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="o"><span class="pre">*</span></span><span class="n"><span class="pre">prices</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">annualization_factor</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#GroupStats"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.GroupStats" title="Link to this definition">¶</a></dt>
+<em class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">GroupStats</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="o"><span class="pre">*</span></span><span class="n"><span class="pre">prices</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">annualization_factor</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">short</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#GroupStats"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.GroupStats" title="Link to this definition">¶</a></dt>
 <dd><p>Bases: <code class="xref py py-class docutils literal notranslate"><span class="pre">dict</span></code></p>
 <p>GroupStats enables one to compare multiple series side by side.
 It is a wrapper around a dict of {price.name: PerformanceStats} and
@@ -65,6 +65,9 @@ merged calendar, keeping only dates where every series has data.</p>
 <li><p><strong>prices</strong> (<em>*</em>) – Multiple price series to be compared. Each DatetimeIndex must be
 monotonic increasing.</p></li>
 <li><p><strong>annualization_factor</strong> (<em>*</em>) – Annualization factor used for each series.</p></li>
+<li><p><strong>short</strong> (<em>*</em>) – Short position configuration. Pass <code class="docutils literal notranslate"><span class="pre">True</span></code>
+to treat all series as short, a series name or iterable of names to short those
+series, or a mapping of <code class="docutils literal notranslate"><span class="pre">{name:</span> <span class="pre">bool}</span></code>. Default is <code class="docutils literal notranslate"><span class="pre">False</span></code>.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Raises<span class="colon">:</span></dt>
@@ -249,7 +252,7 @@ written to specified path.</p></li>
 
 <dl class="py class">
 <dt class="sig sig-object py" id="ffn.core.PerformanceStats">
-<em class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">PerformanceStats</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">prices</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">rf</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">annualization_factor</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#PerformanceStats"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.PerformanceStats" title="Link to this definition">¶</a></dt>
+<em class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">PerformanceStats</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">prices</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">rf</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">annualization_factor</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">short</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#PerformanceStats"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.PerformanceStats" title="Link to this definition">¶</a></dt>
 <dd><p>Bases: <code class="xref py py-class docutils literal notranslate"><span class="pre">object</span></code></p>
 <p>PerformanceStats is a convenience class used for the performance
 evaluation of a price series. It contains various helper functions
@@ -285,6 +288,8 @@ Monthly and yearly risk-free returns are aligned with the asset’s calendar-per
 <li><p><strong>annualization_factor</strong> (<em>*</em>) – Periods per year used to annualize
 daily statistics. Overrides frequency inference; it does not resample prices
 or enable daily statistics for weekly or monthly input.</p></li>
+<li><p><strong>short</strong> (<em>*</em>) – If <code class="docutils literal notranslate"><span class="pre">True</span></code>, evaluate a periodically rebalanced short (-1x)
+position on <code class="docutils literal notranslate"><span class="pre">prices</span></code> instead of a long position. Default is <code class="docutils literal notranslate"><span class="pre">False</span></code>.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Raises<span class="colon">:</span></dt>
@@ -557,6 +562,49 @@ Inferred from the index when omitted.</p></li>
 </dd></dl>
 
 <dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_basel_traffic_light">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_basel_traffic_light</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">hits</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">prob</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.01</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">window</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">250</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">full_output</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_basel_traffic_light"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_basel_traffic_light" title="Link to this definition">¶</a></dt>
+<dd><p>Classifies a VaR exception sequence into the Basel Committee (1996)
+traffic-light zone (<code class="docutils literal notranslate"><span class="pre">&quot;green&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;yellow&quot;</span></code>, or <code class="docutils literal notranslate"><span class="pre">&quot;red&quot;</span></code>).</p>
+<p>Evaluates the cumulative binomial probability <code class="docutils literal notranslate"><span class="pre">P(X</span> <span class="pre">&lt;=</span> <span class="pre">exceptions)</span></code> over
+the most recent <code class="docutils literal notranslate"><span class="pre">window</span></code> observations (or the full sample if <code class="docutils literal notranslate"><span class="pre">window</span></code> is
+None or exceeds the sample length):</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">&quot;green&quot;</span></code>: <code class="docutils literal notranslate"><span class="pre">P(X</span> <span class="pre">&lt;=</span> <span class="pre">exceptions)</span> <span class="pre">&lt;</span> <span class="pre">0.95</span></code> (0-4 exceptions for 250 days at 1% VaR)</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">&quot;yellow&quot;</span></code>: <code class="docutils literal notranslate"><span class="pre">0.95</span> <span class="pre">&lt;=</span> <span class="pre">P(X</span> <span class="pre">&lt;=</span> <span class="pre">exceptions)</span> <span class="pre">&lt;</span> <span class="pre">0.9999</span></code> (5-9 exceptions)</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">&quot;red&quot;</span></code>: <code class="docutils literal notranslate"><span class="pre">P(X</span> <span class="pre">&lt;=</span> <span class="pre">exceptions)</span> <span class="pre">&gt;=</span> <span class="pre">0.9999</span></code> (10+ exceptions)</p></li>
+</ul>
+<p>Series with time indexes are sorted chronologically; other inputs use row order.</p>
+<p>Source: Basel Committee on Banking Supervision (1996), “Supervisory
+Framework for the Use of ‘Backtesting’ in Conjunction with the Internal
+Models Approach to Market Risk Capital Requirements”.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>hits</strong> (<em>*</em>) – 1-d binary (bool or 0/1) VaR exception
+indicator.</p></li>
+<li><p><strong>prob</strong> (<em>*</em>) – Nominal VaR exception probability in (0, 1). Defaults
+to 0.01.</p></li>
+<li><p><strong>window</strong> (<em>*</em>) – Number of trailing observations to evaluate.
+Defaults to 250. Pass None to evaluate all observations.</p></li>
+<li><p><strong>full_output</strong> (<em>*</em>) – If True, return a dict with the zone, exception
+count, window length, and binomial cumulative probability.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><dl class="simple">
+<dt>str – <code class="docutils literal notranslate"><span class="pre">&quot;green&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;yellow&quot;</span></code>, or <code class="docutils literal notranslate"><span class="pre">&quot;red&quot;</span></code>, or a dict when</dt><dd><p><code class="docutils literal notranslate"><span class="pre">full_output</span></code> is True.</p>
+</dd>
+</dl>
+</li>
+</ul>
+</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
 <dt class="sig sig-object py" id="ffn.core.calc_batting_average">
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_batting_average</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">benchmark_returns</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_batting_average"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_batting_average" title="Link to this definition">¶</a></dt>
 <dd><p>Calculates the <a class="reference external" href="https://www.investopedia.com/terms/b/batting-average.asp">batting average</a> of a return series.</p>
@@ -684,6 +732,67 @@ value when there are no prices or the elapsed time is zero.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><p><strong>prices</strong> (<em>*</em>) – Price series</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_christoffersen_conditional_coverage">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_christoffersen_conditional_coverage</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">hits</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">prob</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.01</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">full_output</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_christoffersen_conditional_coverage"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_christoffersen_conditional_coverage" title="Link to this definition">¶</a></dt>
+<dd><p>Calculates Christoffersen’s (1998) conditional coverage likelihood ratio
+test for VaR exceptions.</p>
+<p>Jointly tests unconditional coverage and serial independence via
+<code class="docutils literal notranslate"><span class="pre">LR_cc</span> <span class="pre">=</span> <span class="pre">LR_uc</span> <span class="pre">+</span> <span class="pre">LR_ind</span></code>, which is asymptotically chi-squared with
+2 degrees of freedom. Both terms condition on the first hit and use
+the same transition destinations. Series with time indexes are sorted
+chronologically; other inputs use row order.</p>
+<p>Source: Christoffersen, P. F. (1998), “Evaluating Interval Forecasts”,
+International Economic Review, 39(4), 841-862.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>hits</strong> (<em>*</em>) – 1-d binary (bool or 0/1) VaR exception
+indicator with at least 2 observations.</p></li>
+<li><p><strong>prob</strong> (<em>*</em>) – Nominal VaR exception probability in (0, 1). Defaults
+to 0.01.</p></li>
+<li><p><strong>full_output</strong> (<em>*</em>) – If True, return a dict with the combined
+statistic, p-value, component statistics, and counts.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><p>float – p-value of the test, or a dict when <code class="docutils literal notranslate"><span class="pre">full_output</span></code> is True.</p></li>
+</ul>
+</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_christoffersen_independence">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_christoffersen_independence</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">hits</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">full_output</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_christoffersen_independence"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_christoffersen_independence" title="Link to this definition">¶</a></dt>
+<dd><p>Calculates Christoffersen’s (1998) first-order Markov independence
+likelihood ratio test for VaR exceptions.</p>
+<p>Tests whether VaR exceptions are serially independent against a first-order
+Markov alternative. Under the null hypothesis the likelihood ratio
+statistic is asymptotically chi-squared with 1 degree of freedom.
+Series with time indexes are sorted chronologically; other inputs use row order.</p>
+<p>Source: Christoffersen, P. F. (1998), “Evaluating Interval Forecasts”,
+International Economic Review, 39(4), 841-862.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>hits</strong> (<em>*</em>) – 1-d binary (bool or 0/1) VaR exception
+indicator with at least 2 observations.</p></li>
+<li><p><strong>full_output</strong> (<em>*</em>) – If True, return a dict with the statistic,
+p-value, transition counts, and conditional probabilities.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><p>float – p-value of the test, or a dict when <code class="docutils literal notranslate"><span class="pre">full_output</span></code> is True.</p></li>
+</ul>
+</p>
 </dd>
 </dl>
 </dd></dl>
@@ -1203,10 +1312,91 @@ are excluded from the portfolio (their weight is set to NaN).</p>
 </dd></dl>
 
 <dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_kupiec_pof">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_kupiec_pof</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">hits</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">prob</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.01</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">full_output</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_kupiec_pof"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_kupiec_pof" title="Link to this definition">¶</a></dt>
+<dd><p>Calculates Kupiec’s (1995) Proportion of Failures (POF) unconditional
+coverage likelihood ratio test for VaR exceptions.</p>
+<p>Tests whether the observed exception rate equals the nominal VaR tail
+probability <code class="docutils literal notranslate"><span class="pre">prob</span></code>. Under the null hypothesis the likelihood ratio
+statistic is asymptotically chi-squared with 1 degree of freedom.</p>
+<p>Source: Kupiec, P. H. (1995), “Techniques for Verifying the Accuracy of
+Risk Measurement Models”, Journal of Derivatives, 3(2), 73-84.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>hits</strong> (<em>*</em>) – 1-d binary (bool or 0/1) VaR exception
+indicator.</p></li>
+<li><p><strong>prob</strong> (<em>*</em>) – Nominal VaR exception probability in (0, 1). Defaults
+to 0.01.</p></li>
+<li><p><strong>full_output</strong> (<em>*</em>) – If True, return a dict with the statistic,
+p-value, exception count, sample size, and rates.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><p>float – p-value of the test, or a dict when <code class="docutils literal notranslate"><span class="pre">full_output</span></code> is True.</p></li>
+</ul>
+</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
 <dt class="sig sig-object py" id="ffn.core.calc_max_drawdown">
 <span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_max_drawdown</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">prices</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_max_drawdown"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_max_drawdown" title="Link to this definition">¶</a></dt>
 <dd><p>Calculates the max drawdown of a price series. If you want the
 actual drawdown series, please use to_drawdown_series.</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_max_undetectable_var_understatement">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_max_undetectable_var_understatement</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">var</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">prob</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.01</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">alpha</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.05</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">tests</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">('kupiec',</span> <span class="pre">'christoffersen_ind',</span> <span class="pre">'christoffersen_cc',</span> <span class="pre">'basel')</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">basel_window</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">250</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">basel_reject_zones</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">('red',)</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">full_output</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_max_undetectable_var_understatement"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_max_undetectable_var_understatement" title="Link to this definition">¶</a></dt>
+<dd><p>Calculates the maximum uniform VaR understatement fraction <code class="docutils literal notranslate"><span class="pre">u</span></code> in
+<code class="docutils literal notranslate"><span class="pre">[0,</span> <span class="pre">1)</span></code> that remains undetected by a panel of VaR backtests.</p>
+<p>Answers the constructive power question: by what uniform fraction <code class="docutils literal notranslate"><span class="pre">u</span></code>
+could the reported VaR series have been scaled down to <code class="docutils literal notranslate"><span class="pre">(1</span> <span class="pre">-</span> <span class="pre">u)</span> <span class="pre">*</span> <span class="pre">var</span></code>,
+against the same realized <code class="docutils literal notranslate"><span class="pre">returns</span></code>, and still not be rejected by any
+test in <code class="docutils literal notranslate"><span class="pre">tests</span></code>? This is the risk-side counterpart to
+<a class="reference internal" href="#ffn.core.calc_deflated_sharpe_ratio" title="ffn.core.calc_deflated_sharpe_ratio"><code class="xref py py-func docutils literal notranslate"><span class="pre">calc_deflated_sharpe_ratio()</span></code></a> and <a class="reference internal" href="#ffn.core.calc_prob_backtest_overfitting" title="ffn.core.calc_prob_backtest_overfitting"><code class="xref py py-func docutils literal notranslate"><span class="pre">calc_prob_backtest_overfitting()</span></code></a>.</p>
+<p>The search evaluates the panel at each change in its exception set as the
+scale decreases. Thresholds are calculated in scale units using float64
+multiplication so that rounding near an exception boundary is included.
+This measures sensitivity on the observed sample. For exact reproduction,
+multiply the original VaR, converted to float64, by <code class="docutils literal notranslate"><span class="pre">min_scale</span></code> from
+<code class="docutils literal notranslate"><span class="pre">full_output</span></code>. Subtracting the rounded understatement fraction from one
+or multiplying in a narrower dtype can produce a different threshold.
+Time-indexed observations are sorted chronologically before testing.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>returns</strong> (<em>*</em>) – Realized return series.</p></li>
+<li><p><strong>var</strong> (<em>*</em>) – Reported VaR expressed as strictly
+positive loss thresholds.</p></li>
+<li><p><strong>prob</strong> (<em>*</em>) – Nominal VaR exception probability in (0, 1). Defaults
+to 0.01.</p></li>
+<li><p><strong>alpha</strong> (<em>*</em>) – Significance level in (0, 1) for p-value tests
+(a test rejects when <code class="docutils literal notranslate"><span class="pre">p_value</span> <span class="pre">&lt;</span> <span class="pre">alpha</span></code>). Defaults to 0.05.</p></li>
+<li><p><strong>tests</strong> (<em>*</em>) – Subset of <code class="docutils literal notranslate"><span class="pre">{&quot;kupiec&quot;,</span> <span class="pre">&quot;christoffersen_ind&quot;,</span>
+<span class="pre">&quot;christoffersen_cc&quot;,</span> <span class="pre">&quot;basel&quot;}</span></code> forming the backtest panel.</p></li>
+<li><p><strong>basel_window</strong> (<em>*</em>) – Trailing window for the Basel traffic
+light test. Defaults to 250.</p></li>
+<li><p><strong>basel_reject_zones</strong> (<em>*</em>) – Basel zones treated as
+rejection. Defaults to <code class="docutils literal notranslate"><span class="pre">(&quot;red&quot;,)</span></code>.</p></li>
+<li><p><strong>full_output</strong> (<em>*</em>) – If True, return a dict with the understatement
+limit, minimum passing scale, exception counts, and panel results.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><dl class="simple">
+<dt>float – maximum understatement fraction, rounded to <code class="docutils literal notranslate"><span class="pre">[0.0,</span> <span class="pre">1.0]</span></code></dt><dd><p>(0.0 if no scale passes), or a dict when <code class="docutils literal notranslate"><span class="pre">full_output</span></code> is True.</p>
+</dd>
+</dl>
+</li>
+</ul>
+</p>
+</dd>
+</dl>
 </dd></dl>
 
 <dl class="py function">
@@ -1288,7 +1478,7 @@ units as <code class="docutils literal notranslate"><span class="pre">returns</s
 
 <dl class="py function">
 <dt class="sig sig-object py" id="ffn.core.calc_perf_stats">
-<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_perf_stats</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">prices</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">risk_free_rate</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">annualization_factor</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">252</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_perf_stats"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_perf_stats" title="Link to this definition">¶</a></dt>
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_perf_stats</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">prices</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">risk_free_rate</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">annualization_factor</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">252</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">short</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_perf_stats"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_perf_stats" title="Link to this definition">¶</a></dt>
 <dd><p>Calculates the performance statistics given an object.
 The object should be a Series of prices.</p>
 <p>A PerformanceStats object will be returned containing all the stats.</p>
@@ -1298,6 +1488,7 @@ The object should be a Series of prices.</p>
 <li><p><strong>prices</strong> (<em>*</em>) – Series of prices. A DatetimeIndex must be monotonic increasing.</p></li>
 <li><p><strong>risk_free_rate</strong> (<em>*</em>) – Annual risk-free rate or risk-free rate price series</p></li>
 <li><p><strong>annualization_factor</strong> (<em>*</em>) – Annualizing factor. Default is 252 (trading days)</p></li>
+<li><p><strong>short</strong> (<em>*</em>) – If <code class="docutils literal notranslate"><span class="pre">True</span></code>, evaluate a short (-1x) position on <code class="docutils literal notranslate"><span class="pre">prices</span></code>.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Raises<span class="colon">:</span></dt>
@@ -1476,7 +1667,7 @@ curve (all returns after the first equal to zero) give NaN.</p>
 
 <dl class="py function">
 <dt class="sig sig-object py" id="ffn.core.calc_stats">
-<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_stats</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">prices</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">annualization_factor</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_stats"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_stats" title="Link to this definition">¶</a></dt>
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_stats</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">prices</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">annualization_factor</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">short</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_stats"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_stats" title="Link to this definition">¶</a></dt>
 <dd><p>Calculates performance stats of a given object.</p>
 <p>If object is Series, a PerformanceStats object is
 returned. If object is DataFrame, a GroupStats object
@@ -1486,6 +1677,10 @@ is returned.</p>
 <dd class="field-odd"><ul class="simple">
 <li><p><strong>prices</strong> (<em>*</em>) – Set of prices. A DatetimeIndex must be monotonic increasing.</p></li>
 <li><p><strong>annualization_factor</strong> (<em>*</em>) – Annualization factor used in calculations</p></li>
+<li><p><strong>short</strong> (<em>*</em>) – Short position configuration.
+For a Series, pass a boolean. For a DataFrame, pass <code class="docutils literal notranslate"><span class="pre">True</span></code> to short
+all columns, a column name or iterable of column names, or a mapping
+of <code class="docutils literal notranslate"><span class="pre">{column:</span> <span class="pre">bool}</span></code>.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Raises<span class="colon">:</span></dt>
@@ -1633,6 +1828,39 @@ between opposite infinities also gives NaN.</p>
 </dd>
 </dl>
 </li>
+</ul>
+</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.calc_var_exceptions">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">calc_var_exceptions</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">returns</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">var</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#calc_var_exceptions"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.calc_var_exceptions" title="Link to this definition">¶</a></dt>
+<dd><p>Calculates the boolean Value-at-Risk (VaR) exception indicator <code class="docutils literal notranslate"><span class="pre">-returns</span> <span class="pre">&gt;</span> <span class="pre">var</span></code>.</p>
+<p>Follows the VaR backtesting sign convention where <code class="docutils literal notranslate"><span class="pre">var</span></code> is reported as a
+positive loss threshold (for example, <code class="docutils literal notranslate"><span class="pre">0.02</span></code> for a 2% VaR, i.e. the
+negation of <a class="reference internal" href="#ffn.core.calc_value_at_risk" title="ffn.core.calc_value_at_risk"><code class="xref py py-func docutils literal notranslate"><span class="pre">calc_value_at_risk()</span></code></a>). Pairs where either <code class="docutils literal notranslate"><span class="pre">returns</span></code> or
+<code class="docutils literal notranslate"><span class="pre">var</span></code> is missing (NaN) are dropped. Two Series are inner-aligned on their
+unique indexes. Other pairs use row position and retain any Series index.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>returns</strong> (<em>*</em>) – Realized return series.</p></li>
+<li><p><strong>var</strong> (<em>*</em>) – Reported VaR expressed as positive
+loss thresholds.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><dl class="simple">
+<dt>Boolean Series of VaR exceptions indexed by aligned valid</dt><dd><p>observations.</p>
+</dd>
+</dl>
+</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><ul class="simple">
+<li><p>Series</p></li>
 </ul>
 </p>
 </dd>
@@ -2119,6 +2347,26 @@ Otherwise the baseline uses elapsed days. An elapsed frequency such as
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><p><strong>prices</strong> (<em>*</em>) – Expects a price series</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="ffn.core.to_short_prices">
+<span class="sig-prename descclassname"><span class="pre">ffn.core.</span></span><span class="sig-name descname"><span class="pre">to_short_prices</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">prices</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">start</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">100</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../_modules/ffn/core.html#to_short_prices"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#ffn.core.to_short_prices" title="Link to this definition">¶</a></dt>
+<dd><p>Converts a price Series or DataFrame into the equity curve of a
+periodically rebalanced short (-1x) position starting at <code class="docutils literal notranslate"><span class="pre">start</span></code>.</p>
+<p>Each period’s return is the negative of the underlying arithmetic return,
+compounded from <code class="docutils literal notranslate"><span class="pre">start</span></code> and floored at <code class="docutils literal notranslate"><span class="pre">0</span></code> if a single-period loss
+reaches or exceeds 100%. Missing observations are preserved in place and
+returns span across gaps.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>prices</strong> (<em>*</em>) – Finite positive prices, with an optional
+terminal zero that can repeat.</p></li>
+<li><p><strong>start</strong> (<em>*</em>) – Finite positive starting equity. Default is 100.</p></li>
+</ul>
 </dd>
 </dl>
 </dd></dl>

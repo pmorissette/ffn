@@ -449,6 +449,7 @@ window.runMermaid = runMermaid;</script>
 <span class="kn">import</span><span class="w"> </span><span class="nn">random</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">collections</span><span class="w"> </span><span class="kn">import</span> <span class="n">defaultdict</span> <span class="k">as</span> <span class="n">_defaultdict</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">collections.abc</span><span class="w"> </span><span class="kn">import</span> <span class="n">Iterable</span><span class="p">,</span> <span class="n">Mapping</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">datetime</span><span class="w"> </span><span class="kn">import</span> <span class="n">timedelta</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">decimal</span><span class="w"> </span><span class="kn">import</span> <span class="n">Decimal</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">comb</span> <span class="k">as</span> <span class="n">_comb</span>
@@ -680,6 +681,102 @@ window.runMermaid = runMermaid;</script>
     <span class="k">return</span> <span class="n">endpoint_prices</span><span class="o">.</span><span class="n">to_returns</span><span class="p">()</span>
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_validate_short_flag</span><span class="p">(</span><span class="n">short</span><span class="p">):</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">short</span><span class="p">,</span> <span class="p">(</span><span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">bool_</span><span class="p">)):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"short must be a boolean."</span><span class="p">)</span>
+    <span class="k">return</span> <span class="nb">bool</span><span class="p">(</span><span class="n">short</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_is_scalar_na</span><span class="p">(</span><span class="n">value</span><span class="p">):</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">result</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">isna</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
+    <span class="k">except</span> <span class="p">(</span><span class="ne">TypeError</span><span class="p">,</span> <span class="ne">ValueError</span><span class="p">):</span>
+        <span class="k">return</span> <span class="kc">False</span>
+    <span class="k">return</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">result</span><span class="p">,</span> <span class="p">(</span><span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">bool_</span><span class="p">))</span> <span class="ow">and</span> <span class="nb">bool</span><span class="p">(</span><span class="n">result</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_name_matches</span><span class="p">(</span><span class="n">candidate</span><span class="p">,</span> <span class="n">target</span><span class="p">):</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">candidate</span><span class="p">,</span> <span class="p">(</span><span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">bool_</span><span class="p">))</span> <span class="o">!=</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">target</span><span class="p">,</span> <span class="p">(</span><span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">bool_</span><span class="p">)):</span>
+        <span class="k">return</span> <span class="kc">False</span>
+    <span class="k">if</span> <span class="n">candidate</span> <span class="ow">is</span> <span class="n">target</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">True</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">candidate</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">)</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">target</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">):</span>
+        <span class="k">return</span> <span class="nb">len</span><span class="p">(</span><span class="n">candidate</span><span class="p">)</span> <span class="o">==</span> <span class="nb">len</span><span class="p">(</span><span class="n">target</span><span class="p">)</span> <span class="ow">and</span> <span class="nb">all</span><span class="p">(</span><span class="n">_name_matches</span><span class="p">(</span><span class="n">left</span><span class="p">,</span> <span class="n">right</span><span class="p">)</span> <span class="k">for</span> <span class="n">left</span><span class="p">,</span> <span class="n">right</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">candidate</span><span class="p">,</span> <span class="n">target</span><span class="p">))</span>
+    <span class="k">if</span> <span class="n">_is_scalar_na</span><span class="p">(</span><span class="n">candidate</span><span class="p">)</span> <span class="ow">or</span> <span class="n">_is_scalar_na</span><span class="p">(</span><span class="n">target</span><span class="p">):</span>
+        <span class="k">return</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">candidate</span><span class="p">,</span> <span class="p">(</span><span class="nb">float</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">floating</span><span class="p">))</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">target</span><span class="p">,</span> <span class="p">(</span><span class="nb">float</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">floating</span><span class="p">))</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">candidate</span><span class="p">)</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">target</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">candidate</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">generic</span><span class="p">)</span> <span class="ow">and</span> <span class="n">candidate</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="ow">in</span> <span class="s2">"iuf"</span><span class="p">:</span>
+        <span class="n">candidate</span> <span class="o">=</span> <span class="n">candidate</span><span class="o">.</span><span class="n">item</span><span class="p">()</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">target</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">generic</span><span class="p">)</span> <span class="ow">and</span> <span class="n">target</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="ow">in</span> <span class="s2">"iuf"</span><span class="p">:</span>
+        <span class="n">target</span> <span class="o">=</span> <span class="n">target</span><span class="o">.</span><span class="n">item</span><span class="p">()</span>
+    <span class="n">match</span> <span class="o">=</span> <span class="n">candidate</span> <span class="o">==</span> <span class="n">target</span>
+    <span class="k">return</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">match</span><span class="p">,</span> <span class="p">(</span><span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">bool_</span><span class="p">))</span> <span class="ow">and</span> <span class="nb">bool</span><span class="p">(</span><span class="n">match</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_resolve_group_short_flags</span><span class="p">(</span><span class="n">names</span><span class="p">,</span> <span class="n">short</span><span class="p">):</span>
+    <span class="k">if</span> <span class="n">short</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">short</span><span class="p">,</span> <span class="p">(</span><span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">bool_</span><span class="p">)):</span>
+        <span class="n">flag</span> <span class="o">=</span> <span class="kc">False</span> <span class="k">if</span> <span class="n">short</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="nb">bool</span><span class="p">(</span><span class="n">short</span><span class="p">)</span>
+        <span class="k">return</span> <span class="p">[</span><span class="n">flag</span><span class="p">]</span> <span class="o">*</span> <span class="nb">len</span><span class="p">(</span><span class="n">names</span><span class="p">)</span>
+
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">short</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">):</span>
+        <span class="n">flags</span> <span class="o">=</span> <span class="p">[</span><span class="kc">False</span><span class="p">]</span> <span class="o">*</span> <span class="nb">len</span><span class="p">(</span><span class="n">names</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">key</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="n">short</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="p">(</span><span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">bool_</span><span class="p">)):</span>
+                <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"short flag for </span><span class="si">{</span><span class="n">key</span><span class="si">!r}</span><span class="s2"> must be a boolean."</span><span class="p">)</span>
+            <span class="n">matched</span> <span class="o">=</span> <span class="p">[</span><span class="n">i</span> <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">name</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">names</span><span class="p">)</span> <span class="k">if</span> <span class="n">_name_matches</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">key</span><span class="p">)]</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">matched</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Unknown series in short: </span><span class="si">{</span><span class="n">key</span><span class="si">!r}</span><span class="s2">"</span><span class="p">)</span>
+            <span class="n">flags</span><span class="p">[</span><span class="n">matched</span><span class="p">[</span><span class="mi">0</span><span class="p">]]</span> <span class="o">=</span> <span class="nb">bool</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">flags</span>
+
+    <span class="n">matched</span> <span class="o">=</span> <span class="nb">next</span><span class="p">((</span><span class="n">i</span> <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">name</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">names</span><span class="p">)</span> <span class="k">if</span> <span class="n">_name_matches</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">short</span><span class="p">)),</span> <span class="kc">None</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">matched</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">return</span> <span class="p">[</span><span class="n">i</span> <span class="o">==</span> <span class="n">matched</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">names</span><span class="p">))]</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">short</span><span class="p">,</span> <span class="p">(</span><span class="nb">str</span><span class="p">,</span> <span class="nb">bytes</span><span class="p">)):</span>
+        <span class="n">short</span> <span class="o">=</span> <span class="p">(</span><span class="n">short</span><span class="p">,)</span>
+
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">short</span><span class="p">,</span> <span class="n">Iterable</span><span class="p">):</span>
+        <span class="n">flags</span> <span class="o">=</span> <span class="p">[</span><span class="kc">False</span><span class="p">]</span> <span class="o">*</span> <span class="nb">len</span><span class="p">(</span><span class="n">names</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">short</span><span class="p">:</span>
+            <span class="n">matched</span> <span class="o">=</span> <span class="p">[</span><span class="n">i</span> <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">name</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">names</span><span class="p">)</span> <span class="k">if</span> <span class="n">_name_matches</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">item</span><span class="p">)]</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">matched</span><span class="p">:</span>
+                <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="p">(</span><span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">bool_</span><span class="p">)):</span>
+                    <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"short must contain series names, not boolean values."</span><span class="p">)</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Unknown series in short: </span><span class="si">{</span><span class="n">item</span><span class="si">!r}</span><span class="s2">"</span><span class="p">)</span>
+            <span class="n">flags</span><span class="p">[</span><span class="n">matched</span><span class="p">[</span><span class="mi">0</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">True</span>
+        <span class="k">return</span> <span class="n">flags</span>
+
+    <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"short must be a bool, series name, iterable of series names, or mapping."</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_to_short_series</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">start</span><span class="o">=</span><span class="mi">100</span><span class="p">):</span>
+    <span class="k">if</span> <span class="n">prices</span><span class="o">.</span><span class="n">empty</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">prices</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+
+    <span class="n">valid_mask</span> <span class="o">=</span> <span class="n">prices</span><span class="o">.</span><span class="n">notna</span><span class="p">()</span>
+    <span class="n">observed</span> <span class="o">=</span> <span class="n">prices</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">valid_mask</span><span class="p">]</span>
+    <span class="k">if</span> <span class="n">observed</span><span class="o">.</span><span class="n">empty</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">prices</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+    <span class="n">observed</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">to_numeric</span><span class="p">(</span><span class="n">observed</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">iscomplexobj</span><span class="p">(</span><span class="n">observed</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">observed</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()</span> <span class="ow">or</span> <span class="n">observed</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">&lt;=</span> <span class="mi">0</span> <span class="ow">or</span> <span class="p">(</span><span class="n">observed</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">any</span><span class="p">()</span> <span class="ow">or</span> <span class="p">(</span><span class="n">observed</span><span class="o">.</span><span class="n">eq</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">cummax</span><span class="p">()</span> <span class="o">&amp;</span> <span class="n">observed</span><span class="o">.</span><span class="n">gt</span><span class="p">(</span><span class="mi">0</span><span class="p">))</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"underlying prices must be finite and positive until a terminal zero"</span><span class="p">)</span>
+    <span class="n">observed</span> <span class="o">=</span> <span class="n">_widen_float_returns</span><span class="p">(</span><span class="n">observed</span><span class="p">,</span> <span class="n">_wide_return_dtype</span><span class="p">)</span>
+
+    <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">divide</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">,</span> <span class="n">invalid</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+        <span class="n">short_returns</span> <span class="o">=</span> <span class="o">-</span><span class="n">to_returns</span><span class="p">(</span><span class="n">observed</span><span class="p">)</span>
+        <span class="c1"># First observation has no predecessor; missing returns (e.g. 0/0) leave equity flat.</span>
+        <span class="n">growth</span> <span class="o">=</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">short_returns</span><span class="o">.</span><span class="n">fillna</span><span class="p">(</span><span class="mf">0.0</span><span class="p">))</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">lower</span><span class="o">=</span><span class="mf">0.0</span><span class="p">)</span>
+        <span class="n">equity</span> <span class="o">=</span> <span class="n">growth</span><span class="o">.</span><span class="n">cumprod</span><span class="p">()</span> <span class="o">*</span> <span class="n">start</span>
+
+    <span class="k">if</span> <span class="n">valid_mask</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
+        <span class="n">equity</span><span class="o">.</span><span class="n">name</span> <span class="o">=</span> <span class="n">prices</span><span class="o">.</span><span class="n">name</span>
+        <span class="k">return</span> <span class="n">equity</span>
+
+    <span class="n">fill_value</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">NA</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">equity</span><span class="o">.</span><span class="n">dtype</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">api</span><span class="o">.</span><span class="n">extensions</span><span class="o">.</span><span class="n">ExtensionDtype</span><span class="p">)</span> <span class="k">else</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+    <span class="n">result</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">fill_value</span><span class="p">,</span> <span class="n">index</span><span class="o">=</span><span class="n">prices</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">equity</span><span class="o">.</span><span class="n">dtype</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="n">prices</span><span class="o">.</span><span class="n">name</span><span class="p">)</span>
+    <span class="n">result</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">flatnonzero</span><span class="p">(</span><span class="n">valid_mask</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">dtype</span><span class="o">=</span><span class="nb">bool</span><span class="p">,</span> <span class="n">na_value</span><span class="o">=</span><span class="kc">False</span><span class="p">))]</span> <span class="o">=</span> <span class="n">equity</span><span class="o">.</span><span class="n">array</span>
+    <span class="k">return</span> <span class="n">result</span>
+
+
 <div class="viewcode-block" id="PerformanceStats">
 <a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.PerformanceStats">[docs]</a>
 <span class="k">class</span><span class="w"> </span><span class="nc">PerformanceStats</span><span class="p">:</span>
@@ -718,6 +815,8 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        * annualization_factor (float, optional): Periods per year used to annualize</span>
 <span class="sd">            daily statistics. Overrides frequency inference; it does not resample prices</span>
 <span class="sd">            or enable daily statistics for weekly or monthly input.</span>
+<span class="sd">        * short (bool): If ``True``, evaluate a periodically rebalanced short (-1x)</span>
+<span class="sd">            position on ``prices`` instead of a long position. Default is ``False``.</span>
 
 <span class="sd">    Raises:</span>
 <span class="sd">        * ValueError: If the price series contains no usable value or</span>
@@ -734,24 +833,27 @@ window.runMermaid = runMermaid;</script>
 
 <span class="sd">    """</span>
 
-    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">prices</span><span class="p">,</span> <span class="n">rf</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">annualization_factor</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">prices</span><span class="p">,</span> <span class="n">rf</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">annualization_factor</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">short</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
         <span class="n">_validate_prices_index</span><span class="p">(</span><span class="n">prices</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">annualization_factor</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">_validate_period_count</span><span class="p">(</span><span class="n">annualization_factor</span><span class="p">,</span> <span class="s2">"annualization_factor"</span><span class="p">)</span>
         <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">()</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">prices</span> <span class="o">=</span> <span class="n">prices</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">name</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">prices</span><span class="o">.</span><span class="n">name</span>
-        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">prices</span><span class="o">.</span><span class="n">dropna</span><span class="p">()</span><span class="o">.</span><span class="n">empty</span><span class="p">:</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">short</span> <span class="o">=</span> <span class="n">_validate_short_flag</span><span class="p">(</span><span class="n">short</span><span class="p">)</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">short</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_raw_prices</span> <span class="o">=</span> <span class="n">prices</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">name</span> <span class="o">=</span> <span class="n">prices</span><span class="o">.</span><span class="n">name</span>
+        <span class="k">if</span> <span class="n">prices</span><span class="o">.</span><span class="n">dropna</span><span class="p">()</span><span class="o">.</span><span class="n">empty</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Input prices must contain at least one usable value."</span><span class="p">)</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_start</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">prices</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_end</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">prices</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">prices</span> <span class="o">=</span> <span class="n">prices</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_start</span> <span class="o">=</span> <span class="n">prices</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_end</span> <span class="o">=</span> <span class="n">prices</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
 
         <span class="bp">self</span><span class="o">.</span><span class="n">rf</span> <span class="o">=</span> <span class="n">_scalar_rate</span><span class="p">(</span><span class="n">rf</span><span class="p">)</span>
         <span class="c1"># None means "infer from data"; a numeric value means "user-provided"</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_annualization_factor_override</span> <span class="o">=</span> <span class="n">annualization_factor</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">annualization_factor</span> <span class="o">=</span> <span class="n">TRADING_DAYS_PER_YEAR</span> <span class="k">if</span> <span class="n">annualization_factor</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">annualization_factor</span>
 
-        <span class="bp">self</span><span class="o">.</span><span class="n">_update</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">prices</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_update</span><span class="p">(</span><span class="n">prices</span><span class="p">)</span>
 
 <div class="viewcode-block" id="PerformanceStats.set_riskfree_rate">
 <a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.PerformanceStats.set_riskfree_rate">[docs]</a>
@@ -778,7 +880,10 @@ window.runMermaid = runMermaid;</script>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_update</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">obj</span><span class="p">):</span>
         <span class="c1"># calc</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_calculate</span><span class="p">(</span><span class="n">obj</span><span class="p">)</span>
+        <span class="n">calc_prices</span> <span class="o">=</span> <span class="n">_to_short_series</span><span class="p">(</span><span class="n">obj</span><span class="p">)</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">short</span> <span class="k">else</span> <span class="n">obj</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_calculate</span><span class="p">(</span><span class="n">calc_prices</span><span class="p">)</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">short</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">prices</span> <span class="o">=</span> <span class="n">calc_prices</span>
 
         <span class="c1"># update derived structure</span>
         <span class="c1"># return table as dataframe for easier manipulation</span>
@@ -819,7 +924,7 @@ window.runMermaid = runMermaid;</script>
 
         <span class="bp">self</span><span class="o">.</span><span class="n">stats</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_create_stats_series</span><span class="p">()</span>
         <span class="c1"># Retain raw selected prices: daily samples lose intraday endpoints and empty reporting bins.</span>
-        <span class="c1"># self.prices remains the original input for date-range resets.</span>
+        <span class="c1"># The original input is needed to restart a short in a new date range.</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_current_prices</span> <span class="o">=</span> <span class="n">obj</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_calculate</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">obj</span><span class="p">):</span>
@@ -913,8 +1018,10 @@ window.runMermaid = runMermaid;</script>
         <span class="n">dp</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">daily_prices</span>
         <span class="n">mp</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">monthly_prices</span>
         <span class="n">yp</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">yearly_prices</span>
+        <span class="n">report_prices</span> <span class="o">=</span> <span class="n">observed_prices</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">short</span> <span class="k">else</span> <span class="n">dp</span>
+        <span class="n">opened_intraday</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">short</span> <span class="ow">and</span> <span class="nb">len</span><span class="p">(</span><span class="n">observed_prices</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">1</span> <span class="ow">and</span> <span class="n">observed_prices</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">normalize</span><span class="p">()</span> <span class="o">==</span> <span class="n">dp</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
 
-        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">dp</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">dp</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">opened_intraday</span><span class="p">:</span>
             <span class="c1"># Match a fresh one-price instance rather than retain an earlier window's returns.</span>
             <span class="bp">self</span><span class="o">.</span><span class="vm">__dict__</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="s2">"returns"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
             <span class="bp">self</span><span class="o">.</span><span class="vm">__dict__</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="s2">"log_returns"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
@@ -923,15 +1030,22 @@ window.runMermaid = runMermaid;</script>
         <span class="c1"># Keep empty reporting bins, but end current-period lookups at the last observed day.</span>
         <span class="n">month_end</span> <span class="o">=</span> <span class="n">dp</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">+</span> <span class="n">pd</span><span class="o">.</span><span class="n">offsets</span><span class="o">.</span><span class="n">MonthEnd</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
         <span class="n">year_end</span> <span class="o">=</span> <span class="n">dp</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">+</span> <span class="n">pd</span><span class="o">.</span><span class="n">offsets</span><span class="o">.</span><span class="n">YearEnd</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">mtd</span> <span class="o">=</span> <span class="n">calc_mtd</span><span class="p">(</span><span class="n">dp</span><span class="p">,</span> <span class="n">mp</span><span class="o">.</span><span class="n">loc</span><span class="p">[:</span><span class="n">month_end</span><span class="p">])</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">ytd</span> <span class="o">=</span> <span class="n">calc_ytd</span><span class="p">(</span><span class="n">dp</span><span class="p">,</span> <span class="n">yp</span><span class="o">.</span><span class="n">loc</span><span class="p">[:</span><span class="n">year_end</span><span class="p">])</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">mtd</span> <span class="o">=</span> <span class="n">calc_mtd</span><span class="p">(</span><span class="n">report_prices</span><span class="p">,</span> <span class="n">mp</span><span class="o">.</span><span class="n">loc</span><span class="p">[:</span><span class="n">month_end</span><span class="p">])</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">ytd</span> <span class="o">=</span> <span class="n">calc_ytd</span><span class="p">(</span><span class="n">report_prices</span><span class="p">,</span> <span class="n">yp</span><span class="o">.</span><span class="n">loc</span><span class="p">[:</span><span class="n">year_end</span><span class="p">])</span>
 
         <span class="c1"># stats using daily data</span>
         <span class="c1"># A small positive ratio can round to a total loss after subtracting one.</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">returns</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">log_returns</span> <span class="o">=</span> <span class="n">_adjacent_price_returns</span><span class="p">(</span><span class="n">dp</span><span class="p">,</span> <span class="n">log</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">opened_intraday</span><span class="p">:</span>
+            <span class="n">opening_ratio</span> <span class="o">=</span> <span class="n">dp</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">/</span> <span class="n">observed_prices</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">returns</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="n">opening_ratio</span> <span class="o">-</span> <span class="mi">1</span>
+            <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">divide</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">log_returns</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">opening_ratio</span><span class="p">)</span>
         <span class="n">r</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">returns</span>
 
-        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">r</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">2</span><span class="p">:</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">drawdown</span> <span class="o">=</span> <span class="n">report_prices</span><span class="o">.</span><span class="n">to_drawdown_series</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">max_drawdown</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">drawdown</span><span class="o">.</span><span class="n">min</span><span class="p">()</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">r</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">2</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">opened_intraday</span><span class="p">:</span>
             <span class="k">return</span>
 
         <span class="c1"># Gate each block on the typical spacing: one short gap, such as the row bt</span>
@@ -969,14 +1083,12 @@ window.runMermaid = runMermaid;</script>
         <span class="bp">self</span><span class="o">.</span><span class="n">cagr</span> <span class="o">=</span> <span class="n">calc_cagr</span><span class="p">(</span><span class="n">observed_prices</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">incep</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">cagr</span>
 
-        <span class="bp">self</span><span class="o">.</span><span class="n">drawdown</span> <span class="o">=</span> <span class="n">dp</span><span class="o">.</span><span class="n">to_drawdown_series</span><span class="p">()</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">max_drawdown</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">drawdown</span><span class="o">.</span><span class="n">min</span><span class="p">()</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">drawdown_details</span> <span class="o">=</span> <span class="n">drawdown_details</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">drawdown</span><span class="p">)</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">drawdown_details</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">avg_drawdown</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">drawdown_details</span><span class="p">[</span><span class="s2">"drawdown"</span><span class="p">]</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">avg_drawdown_days</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">drawdown_details</span><span class="p">[</span><span class="s2">"Length"</span><span class="p">]</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span>
 
-        <span class="n">daily_cagr</span> <span class="o">=</span> <span class="n">calc_cagr</span><span class="p">(</span><span class="n">dp</span><span class="p">)</span>
+        <span class="n">daily_cagr</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">cagr</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">short</span> <span class="k">else</span> <span class="n">calc_cagr</span><span class="p">(</span><span class="n">dp</span><span class="p">)</span>
         <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">invalid</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">,</span> <span class="n">divide</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">calmar</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">divide</span><span class="p">(</span><span class="n">daily_cagr</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">max_drawdown</span><span class="p">))</span>
 
@@ -996,7 +1108,7 @@ window.runMermaid = runMermaid;</script>
 
         <span class="k">def</span><span class="w"> </span><span class="nf">first_month_return</span><span class="p">():</span>
             <span class="k">try</span><span class="p">:</span>
-                <span class="k">return</span> <span class="n">_endpoint_price_ratio</span><span class="p">(</span><span class="n">dp</span><span class="p">,</span> <span class="n">dp</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="nb">float</span><span class="p">(</span><span class="n">mp</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">]))</span> <span class="o">-</span> <span class="mi">1</span>
+                <span class="k">return</span> <span class="n">_endpoint_price_ratio</span><span class="p">(</span><span class="n">report_prices</span><span class="p">,</span> <span class="n">report_prices</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="nb">float</span><span class="p">(</span><span class="n">mp</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">]))</span> <span class="o">-</span> <span class="mi">1</span>
             <span class="k">except</span> <span class="ne">ZeroDivisionError</span><span class="p">:</span>
                 <span class="k">return</span> <span class="mi">0</span>
 
@@ -1061,7 +1173,7 @@ window.runMermaid = runMermaid;</script>
             <span class="c1"># year and years after an empty year, use calc_ytd's daily baseline.</span>
             <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="p">(</span><span class="n">idx</span><span class="p">,</span> <span class="n">value</span><span class="p">)</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="nb">zip</span><span class="p">(</span><span class="n">yr</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="n">yr</span><span class="o">.</span><span class="n">array</span><span class="p">)):</span>
                 <span class="k">if</span> <span class="n">pd</span><span class="o">.</span><span class="n">isna</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="ow">and</span> <span class="n">pd</span><span class="o">.</span><span class="n">notna</span><span class="p">(</span><span class="n">yp</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="n">i</span><span class="p">]):</span>
-                    <span class="n">value</span> <span class="o">=</span> <span class="n">calc_ytd</span><span class="p">(</span><span class="n">dp</span><span class="o">.</span><span class="n">loc</span><span class="p">[:</span><span class="n">idx</span><span class="p">],</span> <span class="n">yp</span><span class="o">.</span><span class="n">iloc</span><span class="p">[:</span> <span class="n">i</span> <span class="o">+</span> <span class="mi">1</span><span class="p">])</span>
+                    <span class="n">value</span> <span class="o">=</span> <span class="n">calc_ytd</span><span class="p">(</span><span class="n">report_prices</span><span class="o">.</span><span class="n">loc</span><span class="p">[:</span><span class="n">idx</span><span class="p">],</span> <span class="n">yp</span><span class="o">.</span><span class="n">iloc</span><span class="p">[:</span> <span class="n">i</span> <span class="o">+</span> <span class="mi">1</span><span class="p">])</span>
                 <span class="bp">self</span><span class="o">.</span><span class="n">return_table</span><span class="p">[</span><span class="n">idx</span><span class="o">.</span><span class="n">year</span><span class="p">][</span><span class="mi">13</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span> <span class="k">if</span> <span class="n">pd</span><span class="o">.</span><span class="n">isna</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="k">else</span> <span class="n">value</span>
 
         <span class="c1"># The 3m, 6m and monthly-moment gates guard only their own statistics; the</span>
@@ -1176,9 +1288,10 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">            * ValueError: If the selected range has no usable price.</span>
 
 <span class="sd">        """</span>
-        <span class="n">start</span> <span class="o">=</span> <span class="n">_resolve_date_bound</span><span class="p">(</span><span class="n">start</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_start</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">prices</span><span class="o">.</span><span class="n">index</span><span class="p">)</span>
-        <span class="n">end</span> <span class="o">=</span> <span class="n">_resolve_date_bound</span><span class="p">(</span><span class="n">end</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_end</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">prices</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="n">period_end</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
-        <span class="n">prices</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">prices</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">start</span><span class="p">:</span><span class="n">end</span><span class="p">]</span>
+        <span class="n">original</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_raw_prices</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">short</span> <span class="k">else</span> <span class="bp">self</span><span class="o">.</span><span class="n">prices</span>
+        <span class="n">start</span> <span class="o">=</span> <span class="n">_resolve_date_bound</span><span class="p">(</span><span class="n">start</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_start</span><span class="p">,</span> <span class="n">original</span><span class="o">.</span><span class="n">index</span><span class="p">)</span>
+        <span class="n">end</span> <span class="o">=</span> <span class="n">_resolve_date_bound</span><span class="p">(</span><span class="n">end</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_end</span><span class="p">,</span> <span class="n">original</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="n">period_end</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="n">prices</span> <span class="o">=</span> <span class="n">original</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">start</span><span class="p">:</span><span class="n">end</span><span class="p">]</span>
         <span class="k">if</span> <span class="n">prices</span><span class="o">.</span><span class="n">dropna</span><span class="p">()</span><span class="o">.</span><span class="n">empty</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"The selected date range contains no usable data."</span><span class="p">)</span>
         <span class="c1"># Recalculate off-object: a later failure must not mix new fields with old reports.</span>
@@ -1196,7 +1309,8 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        Displays an overview containing descriptive stats for the Series</span>
 <span class="sd">        provided.</span>
 <span class="sd">        """</span>
-        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Stats for </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2"> from </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">start</span><span class="si">}</span><span class="s2"> - </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">end</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+        <span class="n">label</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2"> (short)"</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">short</span> <span class="k">else</span> <span class="bp">self</span><span class="o">.</span><span class="n">name</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Stats for </span><span class="si">{</span><span class="n">label</span><span class="si">}</span><span class="s2"> from </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">start</span><span class="si">}</span><span class="s2"> - </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">end</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
         <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">rf</span><span class="p">,</span> <span class="n">_FLOATING_SCALAR_TYPES</span><span class="p">):</span>
             <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Annual risk-free rate considered: </span><span class="si">{</span><span class="n">fmtp</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">rf</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
         <span class="nb">print</span><span class="p">(</span><span class="s2">"Summary:"</span><span class="p">)</span>
@@ -1379,7 +1493,10 @@ window.runMermaid = runMermaid;</script>
         <span class="k">if</span> <span class="n">title</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">title</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_get_default_plot_title</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">name</span><span class="p">,</span> <span class="n">freq</span><span class="p">,</span> <span class="s2">"Return Histogram"</span><span class="p">)</span>
 
-        <span class="n">ser</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_get_series</span><span class="p">(</span><span class="n">freq</span><span class="p">)</span><span class="o">.</span><span class="n">to_returns</span><span class="p">()</span><span class="o">.</span><span class="n">dropna</span><span class="p">()</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">short</span> <span class="ow">and</span> <span class="nb">hasattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"returns"</span><span class="p">)</span> <span class="ow">and</span> <span class="p">(</span><span class="n">freq</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">pd</span><span class="o">.</span><span class="n">tseries</span><span class="o">.</span><span class="n">frequencies</span><span class="o">.</span><span class="n">to_offset</span><span class="p">(</span><span class="n">freq</span><span class="p">)</span> <span class="o">==</span> <span class="n">pd</span><span class="o">.</span><span class="n">offsets</span><span class="o">.</span><span class="n">Day</span><span class="p">()):</span>
+            <span class="n">ser</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">returns</span><span class="o">.</span><span class="n">dropna</span><span class="p">()</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">ser</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_get_series</span><span class="p">(</span><span class="n">freq</span><span class="p">)</span><span class="o">.</span><span class="n">to_returns</span><span class="p">()</span><span class="o">.</span><span class="n">dropna</span><span class="p">()</span>
 
         <span class="k">if</span> <span class="n">kwargs</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"ax"</span><span class="p">)</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">plt</span><span class="o">.</span><span class="n">figure</span><span class="p">(</span><span class="n">figsize</span><span class="o">=</span><span class="n">figsize</span><span class="p">)</span>
@@ -1410,7 +1527,7 @@ window.runMermaid = runMermaid;</script>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_get_series</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">freq</span><span class="p">):</span>
         <span class="k">if</span> <span class="n">freq</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">daily_prices</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">prices</span><span class="o">.</span><span class="n">dropna</span><span class="p">()</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">short</span> <span class="k">else</span> <span class="bp">self</span><span class="o">.</span><span class="n">daily_prices</span>
 
         <span class="k">if</span> <span class="n">freq</span> <span class="o">==</span> <span class="s2">"y"</span><span class="p">:</span>
             <span class="n">freq</span> <span class="o">=</span> <span class="n">_YearEnd</span>
@@ -1508,6 +1625,9 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        * prices (Series): Multiple price series to be compared. Each DatetimeIndex must be</span>
 <span class="sd">            monotonic increasing.</span>
 <span class="sd">        * annualization_factor (float): Annualization factor used for each series.</span>
+<span class="sd">        * short (bool, str, Iterable, Mapping): Short position configuration. Pass ``True``</span>
+<span class="sd">            to treat all series as short, a series name or iterable of names to short those</span>
+<span class="sd">            series, or a mapping of ``{name: bool}``. Default is ``False``.</span>
 
 <span class="sd">    Raises:</span>
 <span class="sd">        * ValueError: If any price series contains no usable value or</span>
@@ -1525,7 +1645,7 @@ window.runMermaid = runMermaid;</script>
 
 <span class="sd">    """</span>
 
-    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="o">*</span><span class="n">prices</span><span class="p">,</span> <span class="n">annualization_factor</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="o">*</span><span class="n">prices</span><span class="p">,</span> <span class="n">annualization_factor</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">short</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
         <span class="c1"># Validate before merge can normalize one input's row order.</span>
         <span class="k">for</span> <span class="n">price</span> <span class="ow">in</span> <span class="n">prices</span><span class="p">:</span>
             <span class="n">_validate_prices_index</span><span class="p">(</span><span class="n">price</span><span class="p">)</span>
@@ -1557,6 +1677,8 @@ window.runMermaid = runMermaid;</script>
                 <span class="s2">"One or more data series provided"</span><span class="p">,</span>
                 <span class="s2">"have same name! Please provide unique names"</span><span class="p">,</span>
             <span class="p">)</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">_short_mask</span> <span class="o">=</span> <span class="n">_resolve_group_short_flags</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_names</span><span class="p">,</span> <span class="n">short</span><span class="p">)</span>
 
         <span class="c1"># Keep the full available range so set_date_range() can restore</span>
         <span class="c1"># observations outside the shared cross-sectional calendar.</span>
@@ -1602,7 +1724,12 @@ window.runMermaid = runMermaid;</script>
                 <span class="n">prc</span><span class="p">,</span>
                 <span class="n">rf</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_riskfree_rate</span><span class="p">,</span>
                 <span class="n">annualization_factor</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_annualization_factor_override</span><span class="p">,</span>
+                <span class="n">short</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_short_mask</span><span class="p">[</span><span class="n">position</span><span class="p">],</span>
             <span class="p">)</span>
+        <span class="k">if</span> <span class="nb">any</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_short_mask</span><span class="p">):</span>
+            <span class="n">cols</span> <span class="o">=</span> <span class="p">[</span><span class="bp">self</span><span class="p">[</span><span class="n">name</span><span class="p">]</span><span class="o">.</span><span class="n">prices</span><span class="o">.</span><span class="n">reindex</span><span class="p">(</span><span class="n">data</span><span class="o">.</span><span class="n">index</span><span class="p">)</span> <span class="k">if</span> <span class="n">short</span> <span class="k">else</span> <span class="n">data</span><span class="o">.</span><span class="n">iloc</span><span class="p">[:,</span> <span class="n">pos</span><span class="p">]</span> <span class="k">for</span> <span class="n">pos</span><span class="p">,</span> <span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">short</span><span class="p">)</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="nb">zip</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_names</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_short_mask</span><span class="p">))]</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">prices</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">concat</span><span class="p">(</span><span class="n">cols</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">prices</span><span class="o">.</span><span class="n">columns</span> <span class="o">=</span> <span class="n">data</span><span class="o">.</span><span class="n">columns</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_stats</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
         <span class="n">stats</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">_STATISTICS</span><span class="p">)</span>
@@ -1750,7 +1877,14 @@ window.runMermaid = runMermaid;</script>
         <span class="k">if</span> <span class="n">title</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">title</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_get_default_plot_title</span><span class="p">(</span><span class="n">freq</span><span class="p">,</span> <span class="s2">"Equity Progression"</span><span class="p">)</span>
 
-        <span class="n">ser</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_get_series</span><span class="p">(</span><span class="n">freq</span><span class="p">)</span><span class="o">.</span><span class="n">rebase</span><span class="p">()</span>
+        <span class="n">prices</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_get_series</span><span class="p">(</span><span class="n">freq</span><span class="p">)</span>
+        <span class="n">ser</span> <span class="o">=</span> <span class="n">prices</span><span class="o">.</span><span class="n">rebase</span><span class="p">()</span>
+        <span class="k">if</span> <span class="nb">any</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_short_mask</span><span class="p">)</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">prices</span><span class="o">.</span><span class="n">empty</span><span class="p">:</span>
+            <span class="c1"># A short already wiped out at the start of the shared calendar</span>
+            <span class="c1"># has no nonzero baseline to rebase against.</span>
+            <span class="k">for</span> <span class="n">pos</span><span class="p">,</span> <span class="n">short</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_short_mask</span><span class="p">):</span>
+                <span class="k">if</span> <span class="n">short</span> <span class="ow">and</span> <span class="n">prices</span><span class="o">.</span><span class="n">iloc</span><span class="p">[:,</span> <span class="n">pos</span><span class="p">]</span><span class="o">.</span><span class="n">eq</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">any</span><span class="p">()</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">prices</span><span class="o">.</span><span class="n">iloc</span><span class="p">[:,</span> <span class="n">pos</span><span class="p">]</span><span class="o">.</span><span class="n">gt</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+                    <span class="n">ser</span><span class="o">.</span><span class="n">iloc</span><span class="p">[:,</span> <span class="n">pos</span><span class="p">]</span> <span class="o">=</span> <span class="n">prices</span><span class="o">.</span><span class="n">iloc</span><span class="p">[:,</span> <span class="n">pos</span><span class="p">]</span>
         <span class="k">return</span> <span class="n">ser</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">figsize</span><span class="o">=</span><span class="n">figsize</span><span class="p">,</span> <span class="n">logy</span><span class="o">=</span><span class="n">logy</span><span class="p">,</span> <span class="n">title</span><span class="o">=</span><span class="n">title</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span></div>
 
 
@@ -1773,7 +1907,10 @@ window.runMermaid = runMermaid;</script>
 
         <span class="k">if</span> <span class="n">kwargs</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"ax"</span><span class="p">)</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">plt</span><span class="o">.</span><span class="n">figure</span><span class="p">()</span>
-        <span class="n">ser</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_get_series</span><span class="p">(</span><span class="n">freq</span><span class="p">)</span><span class="o">.</span><span class="n">to_returns</span><span class="p">()</span><span class="o">.</span><span class="n">dropna</span><span class="p">()</span>
+        <span class="n">ser</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_get_series</span><span class="p">(</span><span class="n">freq</span><span class="p">)</span><span class="o">.</span><span class="n">to_returns</span><span class="p">()</span>
+        <span class="k">if</span> <span class="nb">any</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_short_mask</span><span class="p">):</span>
+            <span class="n">ser</span> <span class="o">=</span> <span class="n">ser</span><span class="o">.</span><span class="n">dropna</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">how</span><span class="o">=</span><span class="s2">"all"</span><span class="p">)</span>
+        <span class="n">ser</span> <span class="o">=</span> <span class="n">ser</span><span class="o">.</span><span class="n">dropna</span><span class="p">()</span>
         <span class="k">if</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">pd</span><span class="p">,</span> <span class="s2">"scatter_matrix"</span><span class="p">):</span>
             <span class="n">axes</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">scatter_matrix</span><span class="p">(</span><span class="n">ser</span><span class="p">,</span> <span class="n">figsize</span><span class="o">=</span><span class="n">figsize</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
         <span class="k">else</span><span class="p">:</span>
@@ -2118,6 +2255,39 @@ window.runMermaid = runMermaid;</script>
 
 
 
+<div class="viewcode-block" id="to_short_prices">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.to_short_prices">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">to_short_prices</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">start</span><span class="o">=</span><span class="mi">100</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Converts a price Series or DataFrame into the equity curve of a</span>
+<span class="sd">    periodically rebalanced short (-1x) position starting at ``start``.</span>
+
+<span class="sd">    Each period's return is the negative of the underlying arithmetic return,</span>
+<span class="sd">    compounded from ``start`` and floored at ``0`` if a single-period loss</span>
+<span class="sd">    reaches or exceeds 100%. Missing observations are preserved in place and</span>
+<span class="sd">    returns span across gaps.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * prices (Series, DataFrame): Finite positive prices, with an optional</span>
+<span class="sd">            terminal zero that can repeat.</span>
+<span class="sd">        * start (number): Finite positive starting equity. Default is 100.</span>
+
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">start</span><span class="p">,</span> <span class="p">(</span><span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">bool_</span><span class="p">))</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">start</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="nb">float</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">integer</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">floating</span><span class="p">))</span> <span class="ow">or</span> <span class="ow">not</span> <span class="p">(</span><span class="n">isfinite</span><span class="p">(</span><span class="n">start</span><span class="p">)</span> <span class="ow">and</span> <span class="n">start</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"start must be positive and finite"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">):</span>
+        <span class="k">return</span> <span class="n">_to_short_series</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">start</span><span class="o">=</span><span class="n">start</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">prices</span><span class="o">.</span><span class="n">empty</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">prices</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+        <span class="n">cols</span> <span class="o">=</span> <span class="p">[</span><span class="n">_to_short_series</span><span class="p">(</span><span class="n">prices</span><span class="o">.</span><span class="n">iloc</span><span class="p">[:,</span> <span class="n">i</span><span class="p">],</span> <span class="n">start</span><span class="o">=</span><span class="n">start</span><span class="p">)</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">prices</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">])]</span>
+        <span class="n">result</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">concat</span><span class="p">(</span><span class="n">cols</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="n">result</span><span class="o">.</span><span class="n">columns</span> <span class="o">=</span> <span class="n">prices</span><span class="o">.</span><span class="n">columns</span>
+        <span class="k">return</span> <span class="n">result</span>
+    <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span><span class="s2">"Unsupported type"</span><span class="p">)</span></div>
+
+
+
 <div class="viewcode-block" id="rebase">
 <a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.rebase">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">rebase</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">value</span><span class="o">=</span><span class="mi">100</span><span class="p">):</span>
@@ -2143,7 +2313,7 @@ window.runMermaid = runMermaid;</script>
 
 <div class="viewcode-block" id="calc_perf_stats">
 <a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_perf_stats">[docs]</a>
-<span class="k">def</span><span class="w"> </span><span class="nf">calc_perf_stats</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">risk_free_rate</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">annualization_factor</span><span class="o">=</span><span class="mi">252</span><span class="p">):</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_perf_stats</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">risk_free_rate</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">annualization_factor</span><span class="o">=</span><span class="mi">252</span><span class="p">,</span> <span class="n">short</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""</span>
 <span class="sd">    Calculates the performance statistics given an object.</span>
 <span class="sd">    The object should be a Series of prices.</span>
@@ -2154,19 +2324,20 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        * prices (Series): Series of prices. A DatetimeIndex must be monotonic increasing.</span>
 <span class="sd">        * risk_free_rate (int, float, np.integer, np.floating, Series): Annual risk-free rate or risk-free rate price series</span>
 <span class="sd">        * annualization_factor (int): Annualizing factor. Default is 252 (trading days)</span>
+<span class="sd">        * short (bool): If ``True``, evaluate a short (-1x) position on ``prices``.</span>
 
 <span class="sd">    Raises:</span>
 <span class="sd">        * ValueError: If the price series contains no usable value or</span>
 <span class="sd">            ``annualization_factor`` is not positive and finite.</span>
 
 <span class="sd">    """</span>
-    <span class="k">return</span> <span class="n">PerformanceStats</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">rf</span><span class="o">=</span><span class="n">risk_free_rate</span><span class="p">,</span> <span class="n">annualization_factor</span><span class="o">=</span><span class="n">annualization_factor</span><span class="p">)</span></div>
+    <span class="k">return</span> <span class="n">PerformanceStats</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">rf</span><span class="o">=</span><span class="n">risk_free_rate</span><span class="p">,</span> <span class="n">annualization_factor</span><span class="o">=</span><span class="n">annualization_factor</span><span class="p">,</span> <span class="n">short</span><span class="o">=</span><span class="n">short</span><span class="p">)</span></div>
 
 
 
 <div class="viewcode-block" id="calc_stats">
 <a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_stats">[docs]</a>
-<span class="k">def</span><span class="w"> </span><span class="nf">calc_stats</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">annualization_factor</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_stats</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">annualization_factor</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">short</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""</span>
 <span class="sd">    Calculates performance stats of a given object.</span>
 
@@ -2177,17 +2348,22 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">    Args:</span>
 <span class="sd">        * prices (Series, DataFrame): Set of prices. A DatetimeIndex must be monotonic increasing.</span>
 <span class="sd">        * annualization_factor (float): Annualization factor used in calculations</span>
+<span class="sd">        * short (bool, str, Iterable, Mapping): Short position configuration.</span>
+<span class="sd">            For a Series, pass a boolean. For a DataFrame, pass ``True`` to short</span>
+<span class="sd">            all columns, a column name or iterable of column names, or a mapping</span>
+<span class="sd">            of ``{column: bool}``.</span>
 
 <span class="sd">    Raises:</span>
 <span class="sd">        * ValueError: If any input price series contains no usable value or</span>
 <span class="sd">            ``annualization_factor`` is not positive and finite.</span>
 <span class="sd">    """</span>
     <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">):</span>
-        <span class="k">return</span> <span class="n">PerformanceStats</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">annualization_factor</span><span class="o">=</span><span class="n">annualization_factor</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">PerformanceStats</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">annualization_factor</span><span class="o">=</span><span class="n">annualization_factor</span><span class="p">,</span> <span class="n">short</span><span class="o">=</span><span class="n">short</span><span class="p">)</span>
     <span class="k">elif</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">prices</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">):</span>
         <span class="k">return</span> <span class="n">GroupStats</span><span class="p">(</span>
             <span class="o">*</span><span class="p">[</span><span class="n">prices</span><span class="p">[</span><span class="n">x</span><span class="p">]</span> <span class="k">for</span> <span class="n">x</span> <span class="ow">in</span> <span class="n">prices</span><span class="o">.</span><span class="n">columns</span><span class="p">],</span>
             <span class="n">annualization_factor</span><span class="o">=</span><span class="n">annualization_factor</span><span class="p">,</span>
+            <span class="n">short</span><span class="o">=</span><span class="n">short</span><span class="p">,</span>
         <span class="p">)</span>
     <span class="k">else</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span><span class="s2">"Unsupported type"</span><span class="p">)</span></div>
@@ -6245,6 +6421,559 @@ window.runMermaid = runMermaid;</script>
 
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_validate_unit_interval_param</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">name</span><span class="p">):</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="p">(</span><span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">bool_</span><span class="p">))</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="nb">float</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">number</span><span class="p">))</span> <span class="ow">or</span> <span class="n">np</span><span class="o">.</span><span class="n">iscomplexobj</span><span class="p">(</span><span class="n">value</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be a real number strictly between 0 and 1"</span><span class="p">)</span>
+    <span class="n">value</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="p">(</span><span class="mf">0.0</span> <span class="o">&lt;</span> <span class="n">value</span> <span class="o">&lt;</span> <span class="mf">1.0</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be strictly between 0 and 1"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">value</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_sort_var_observations</span><span class="p">(</span><span class="n">series</span><span class="p">):</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">series</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">)</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">series</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="p">(</span><span class="n">pd</span><span class="o">.</span><span class="n">DatetimeIndex</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">PeriodIndex</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">TimedeltaIndex</span><span class="p">)):</span>
+        <span class="k">return</span> <span class="n">series</span><span class="o">.</span><span class="n">sort_index</span><span class="p">(</span><span class="n">kind</span><span class="o">=</span><span class="s2">"stable"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">series</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_validate_var_hits</span><span class="p">(</span><span class="n">hits</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">chronological</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">hits</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"hits must be a 1-d boolean or binary sequence"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">ma</span><span class="o">.</span><span class="n">isMaskedArray</span><span class="p">(</span><span class="n">hits</span><span class="p">)</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">ma</span><span class="o">.</span><span class="n">is_masked</span><span class="p">(</span><span class="n">hits</span><span class="p">))</span> <span class="ow">or</span> <span class="n">np</span><span class="o">.</span><span class="n">iscomplexobj</span><span class="p">(</span><span class="n">hits</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"hits must contain only binary (0/1 or bool) values"</span><span class="p">)</span>
+    <span class="n">arr</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">_sort_var_observations</span><span class="p">(</span><span class="n">hits</span><span class="p">)</span> <span class="k">if</span> <span class="n">chronological</span> <span class="k">else</span> <span class="n">hits</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">arr</span><span class="o">.</span><span class="n">ndim</span> <span class="o">!=</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"hits must be 1-dimensional"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">arr</span><span class="o">.</span><span class="n">size</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"hits must not be empty"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">arr</span><span class="o">.</span><span class="n">dtype</span> <span class="o">==</span> <span class="n">np</span><span class="o">.</span><span class="n">dtype</span><span class="p">(</span><span class="nb">bool</span><span class="p">):</span>
+        <span class="k">return</span> <span class="n">arr</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">vals</span> <span class="o">=</span> <span class="n">arr</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span>
+    <span class="k">except</span> <span class="p">(</span><span class="ne">TypeError</span><span class="p">,</span> <span class="ne">ValueError</span><span class="p">)</span> <span class="k">as</span> <span class="n">exc</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"hits must contain only binary (0/1 or bool) values"</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">exc</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">vals</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isin</span><span class="p">(</span><span class="n">vals</span><span class="p">,</span> <span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">))</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"hits must contain only binary (0/1 or bool) values"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">vals</span> <span class="o">==</span> <span class="mf">1.0</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_align_returns_and_var</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">var</span><span class="p">):</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">)</span> <span class="ow">or</span> <span class="n">np</span><span class="o">.</span><span class="n">iscomplexobj</span><span class="p">(</span><span class="n">returns</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"returns must be a 1-d Series or array-like of real numbers"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">):</span>
+        <span class="n">ret</span> <span class="o">=</span> <span class="n">returns</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">ret_arr</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ma</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">filled</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">ret_arr</span><span class="o">.</span><span class="n">ndim</span> <span class="o">!=</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"returns must be 1-dimensional"</span><span class="p">)</span>
+        <span class="n">ret</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">ret_arr</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">var</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">)</span> <span class="ow">or</span> <span class="n">np</span><span class="o">.</span><span class="n">iscomplexobj</span><span class="p">(</span><span class="n">var</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"var must be a real scalar, 1-d Series, or 1-d array-like"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">var</span><span class="p">,</span> <span class="p">(</span><span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">bool_</span><span class="p">)):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"var must be numeric, not bool"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">isscalar</span><span class="p">(</span><span class="n">var</span><span class="p">):</span>
+        <span class="n">v</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">var</span><span class="p">),</span> <span class="n">index</span><span class="o">=</span><span class="n">ret</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+    <span class="k">elif</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">)</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">var</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">):</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">ret</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">is_unique</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">var</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">is_unique</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"returns and var must have unique indexes for label alignment"</span><span class="p">)</span>
+        <span class="n">ret</span><span class="p">,</span> <span class="n">v</span> <span class="o">=</span> <span class="n">ret</span><span class="o">.</span><span class="n">align</span><span class="p">(</span><span class="n">var</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">),</span> <span class="n">join</span><span class="o">=</span><span class="s2">"inner"</span><span class="p">)</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">v_arr</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ma</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">var</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">filled</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">v_arr</span><span class="o">.</span><span class="n">ndim</span> <span class="o">!=</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"var must be 1-dimensional"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">v_arr</span><span class="o">.</span><span class="n">size</span> <span class="o">!=</span> <span class="n">ret</span><span class="o">.</span><span class="n">size</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"returns and var must have the same length"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">var</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">):</span>
+            <span class="n">ret</span><span class="o">.</span><span class="n">index</span> <span class="o">=</span> <span class="n">var</span><span class="o">.</span><span class="n">index</span>
+        <span class="n">v</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">v_arr</span><span class="p">,</span> <span class="n">index</span><span class="o">=</span><span class="n">ret</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+
+    <span class="n">valid</span> <span class="o">=</span> <span class="n">ret</span><span class="o">.</span><span class="n">notna</span><span class="p">()</span> <span class="o">&amp;</span> <span class="n">v</span><span class="o">.</span><span class="n">notna</span><span class="p">()</span>
+    <span class="n">ret</span><span class="p">,</span> <span class="n">v</span> <span class="o">=</span> <span class="n">ret</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">valid</span><span class="p">],</span> <span class="n">v</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">valid</span><span class="p">]</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">ret</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">())</span><span class="o">.</span><span class="n">all</span><span class="p">()</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">v</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">())</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"returns and var must be finite"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">ret</span><span class="p">,</span> <span class="n">v</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_kupiec_pof_from_counts</span><span class="p">(</span><span class="n">exceptions</span><span class="p">,</span> <span class="n">n_obs</span><span class="p">,</span> <span class="n">prob</span><span class="p">):</span>
+    <span class="n">n_non</span> <span class="o">=</span> <span class="n">n_obs</span> <span class="o">-</span> <span class="n">exceptions</span>
+    <span class="n">l0</span> <span class="o">=</span> <span class="n">exceptions</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">prob</span><span class="p">)</span> <span class="o">+</span> <span class="n">n_non</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="o">-</span><span class="n">prob</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">exceptions</span> <span class="o">==</span> <span class="mi">0</span> <span class="ow">or</span> <span class="n">exceptions</span> <span class="o">==</span> <span class="n">n_obs</span><span class="p">:</span>
+        <span class="n">l1</span> <span class="o">=</span> <span class="mf">0.0</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">p_hat</span> <span class="o">=</span> <span class="n">exceptions</span> <span class="o">/</span> <span class="n">n_obs</span>
+        <span class="n">l1</span> <span class="o">=</span> <span class="n">exceptions</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">p_hat</span><span class="p">)</span> <span class="o">+</span> <span class="n">n_non</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="o">-</span><span class="n">p_hat</span><span class="p">)</span>
+    <span class="n">lr_uc</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="nb">float</span><span class="p">(</span><span class="mf">2.0</span> <span class="o">*</span> <span class="p">(</span><span class="n">l1</span> <span class="o">-</span> <span class="n">l0</span><span class="p">)))</span>
+    <span class="n">p_value</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">scipy</span><span class="o">.</span><span class="n">stats</span><span class="o">.</span><span class="n">chi2</span><span class="o">.</span><span class="n">sf</span><span class="p">(</span><span class="n">lr_uc</span><span class="p">,</span> <span class="n">df</span><span class="o">=</span><span class="mi">1</span><span class="p">))</span>
+    <span class="k">return</span> <span class="n">lr_uc</span><span class="p">,</span> <span class="n">p_value</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_christoffersen_ind_from_hits</span><span class="p">(</span><span class="n">hits_arr</span><span class="p">):</span>
+    <span class="k">if</span> <span class="n">hits_arr</span><span class="o">.</span><span class="n">size</span> <span class="o">&lt;</span> <span class="mi">2</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"hits must contain at least 2 observations"</span><span class="p">)</span>
+    <span class="n">prev</span> <span class="o">=</span> <span class="n">hits_arr</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
+    <span class="n">curr</span> <span class="o">=</span> <span class="n">hits_arr</span><span class="p">[</span><span class="mi">1</span><span class="p">:]</span>
+    <span class="n">n00</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">count_nonzero</span><span class="p">(</span><span class="o">~</span><span class="n">prev</span> <span class="o">&amp;</span> <span class="o">~</span><span class="n">curr</span><span class="p">))</span>
+    <span class="n">n01</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">count_nonzero</span><span class="p">(</span><span class="o">~</span><span class="n">prev</span> <span class="o">&amp;</span> <span class="n">curr</span><span class="p">))</span>
+    <span class="n">n10</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">count_nonzero</span><span class="p">(</span><span class="n">prev</span> <span class="o">&amp;</span> <span class="o">~</span><span class="n">curr</span><span class="p">))</span>
+    <span class="n">n11</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">count_nonzero</span><span class="p">(</span><span class="n">prev</span> <span class="o">&amp;</span> <span class="n">curr</span><span class="p">))</span>
+
+    <span class="n">n0</span> <span class="o">=</span> <span class="n">n00</span> <span class="o">+</span> <span class="n">n01</span>
+    <span class="n">n1</span> <span class="o">=</span> <span class="n">n10</span> <span class="o">+</span> <span class="n">n11</span>
+    <span class="n">n_to_0</span> <span class="o">=</span> <span class="n">n00</span> <span class="o">+</span> <span class="n">n10</span>
+    <span class="n">n_to_1</span> <span class="o">=</span> <span class="n">n01</span> <span class="o">+</span> <span class="n">n11</span>
+    <span class="n">n_trans</span> <span class="o">=</span> <span class="n">n0</span> <span class="o">+</span> <span class="n">n1</span>
+
+    <span class="k">if</span> <span class="n">n_to_0</span> <span class="o">==</span> <span class="mi">0</span> <span class="ow">or</span> <span class="n">n_to_1</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="n">l0</span> <span class="o">=</span> <span class="mf">0.0</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">pi2</span> <span class="o">=</span> <span class="n">n_to_1</span> <span class="o">/</span> <span class="n">n_trans</span>
+        <span class="n">l0</span> <span class="o">=</span> <span class="n">n_to_0</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="o">-</span><span class="n">pi2</span><span class="p">)</span> <span class="o">+</span> <span class="n">n_to_1</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">pi2</span><span class="p">)</span>
+
+    <span class="n">pi01</span> <span class="o">=</span> <span class="n">n01</span> <span class="o">/</span> <span class="n">n0</span> <span class="k">if</span> <span class="n">n0</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="k">else</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+    <span class="n">pi11</span> <span class="o">=</span> <span class="n">n11</span> <span class="o">/</span> <span class="n">n1</span> <span class="k">if</span> <span class="n">n1</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="k">else</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+    <span class="n">l1</span> <span class="o">=</span> <span class="mf">0.0</span>
+    <span class="k">if</span> <span class="n">n00</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">n01</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="n">l1</span> <span class="o">+=</span> <span class="n">n00</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="o">-</span><span class="n">pi01</span><span class="p">)</span> <span class="o">+</span> <span class="n">n01</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">pi01</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">n10</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">n11</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="n">l1</span> <span class="o">+=</span> <span class="n">n10</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="o">-</span><span class="n">pi11</span><span class="p">)</span> <span class="o">+</span> <span class="n">n11</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">pi11</span><span class="p">)</span>
+
+    <span class="n">lr_ind</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="nb">float</span><span class="p">(</span><span class="mf">2.0</span> <span class="o">*</span> <span class="p">(</span><span class="n">l1</span> <span class="o">-</span> <span class="n">l0</span><span class="p">)))</span>
+    <span class="n">p_value</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">scipy</span><span class="o">.</span><span class="n">stats</span><span class="o">.</span><span class="n">chi2</span><span class="o">.</span><span class="n">sf</span><span class="p">(</span><span class="n">lr_ind</span><span class="p">,</span> <span class="n">df</span><span class="o">=</span><span class="mi">1</span><span class="p">))</span>
+    <span class="n">transitions</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"n00"</span><span class="p">:</span> <span class="n">n00</span><span class="p">,</span> <span class="s2">"n01"</span><span class="p">:</span> <span class="n">n01</span><span class="p">,</span> <span class="s2">"n10"</span><span class="p">:</span> <span class="n">n10</span><span class="p">,</span> <span class="s2">"n11"</span><span class="p">:</span> <span class="n">n11</span><span class="p">}</span>
+    <span class="k">return</span> <span class="n">lr_ind</span><span class="p">,</span> <span class="n">p_value</span><span class="p">,</span> <span class="n">transitions</span><span class="p">,</span> <span class="nb">float</span><span class="p">(</span><span class="n">pi01</span><span class="p">),</span> <span class="nb">float</span><span class="p">(</span><span class="n">pi11</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_basel_zone_from_counts</span><span class="p">(</span><span class="n">exceptions</span><span class="p">,</span> <span class="n">n_obs</span><span class="p">,</span> <span class="n">prob</span><span class="p">):</span>
+    <span class="n">cum_prob</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">scipy</span><span class="o">.</span><span class="n">stats</span><span class="o">.</span><span class="n">binom</span><span class="o">.</span><span class="n">cdf</span><span class="p">(</span><span class="n">exceptions</span><span class="p">,</span> <span class="n">n_obs</span><span class="p">,</span> <span class="n">prob</span><span class="p">))</span>
+    <span class="k">if</span> <span class="n">cum_prob</span> <span class="o">&lt;</span> <span class="mf">0.95</span><span class="p">:</span>
+        <span class="n">zone</span> <span class="o">=</span> <span class="s2">"green"</span>
+    <span class="k">elif</span> <span class="n">cum_prob</span> <span class="o">&lt;</span> <span class="mf">0.9999</span><span class="p">:</span>
+        <span class="n">zone</span> <span class="o">=</span> <span class="s2">"yellow"</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">zone</span> <span class="o">=</span> <span class="s2">"red"</span>
+    <span class="k">return</span> <span class="n">zone</span><span class="p">,</span> <span class="n">cum_prob</span>
+
+
+<div class="viewcode-block" id="calc_var_exceptions">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_var_exceptions">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_var_exceptions</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">var</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Calculates the boolean Value-at-Risk (VaR) exception indicator ``-returns &gt; var``.</span>
+
+<span class="sd">    Follows the VaR backtesting sign convention where ``var`` is reported as a</span>
+<span class="sd">    positive loss threshold (for example, ``0.02`` for a 2% VaR, i.e. the</span>
+<span class="sd">    negation of :func:`calc_value_at_risk`). Pairs where either ``returns`` or</span>
+<span class="sd">    ``var`` is missing (NaN) are dropped. Two Series are inner-aligned on their</span>
+<span class="sd">    unique indexes. Other pairs use row position and retain any Series index.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * returns (Series, array-like): Realized return series.</span>
+<span class="sd">        * var (float, Series, array-like): Reported VaR expressed as positive</span>
+<span class="sd">            loss thresholds.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * Series: Boolean Series of VaR exceptions indexed by aligned valid</span>
+<span class="sd">            observations.</span>
+<span class="sd">    """</span>
+    <span class="n">ret</span><span class="p">,</span> <span class="n">v</span> <span class="o">=</span> <span class="n">_align_returns_and_var</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">var</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">((</span><span class="o">-</span><span class="n">ret</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">())</span> <span class="o">&gt;</span> <span class="n">v</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(),</span> <span class="n">index</span><span class="o">=</span><span class="n">ret</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">bool</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="calc_kupiec_pof">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_kupiec_pof">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_kupiec_pof</span><span class="p">(</span><span class="n">hits</span><span class="p">,</span> <span class="n">prob</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">full_output</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Calculates Kupiec's (1995) Proportion of Failures (POF) unconditional</span>
+<span class="sd">    coverage likelihood ratio test for VaR exceptions.</span>
+
+<span class="sd">    Tests whether the observed exception rate equals the nominal VaR tail</span>
+<span class="sd">    probability ``prob``. Under the null hypothesis the likelihood ratio</span>
+<span class="sd">    statistic is asymptotically chi-squared with 1 degree of freedom.</span>
+
+<span class="sd">    Source: Kupiec, P. H. (1995), "Techniques for Verifying the Accuracy of</span>
+<span class="sd">    Risk Measurement Models", Journal of Derivatives, 3(2), 73-84.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * hits (Series, array-like): 1-d binary (bool or 0/1) VaR exception</span>
+<span class="sd">            indicator.</span>
+<span class="sd">        * prob (float): Nominal VaR exception probability in (0, 1). Defaults</span>
+<span class="sd">            to 0.01.</span>
+<span class="sd">        * full_output (bool): If True, return a dict with the statistic,</span>
+<span class="sd">            p-value, exception count, sample size, and rates.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * float -- p-value of the test, or a dict when ``full_output`` is True.</span>
+<span class="sd">    """</span>
+    <span class="n">hits_arr</span> <span class="o">=</span> <span class="n">_validate_var_hits</span><span class="p">(</span><span class="n">hits</span><span class="p">)</span>
+    <span class="n">prob</span> <span class="o">=</span> <span class="n">_validate_unit_interval_param</span><span class="p">(</span><span class="n">prob</span><span class="p">,</span> <span class="s2">"prob"</span><span class="p">)</span>
+    <span class="n">n_obs</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">hits_arr</span><span class="o">.</span><span class="n">size</span><span class="p">)</span>
+    <span class="n">exceptions</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">count_nonzero</span><span class="p">(</span><span class="n">hits_arr</span><span class="p">))</span>
+    <span class="n">lr_uc</span><span class="p">,</span> <span class="n">p_value</span> <span class="o">=</span> <span class="n">_kupiec_pof_from_counts</span><span class="p">(</span><span class="n">exceptions</span><span class="p">,</span> <span class="n">n_obs</span><span class="p">,</span> <span class="n">prob</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">full_output</span><span class="p">:</span>
+        <span class="k">return</span> <span class="p">{</span>
+            <span class="s2">"statistic"</span><span class="p">:</span> <span class="n">lr_uc</span><span class="p">,</span>
+            <span class="s2">"p_value"</span><span class="p">:</span> <span class="n">p_value</span><span class="p">,</span>
+            <span class="s2">"exceptions"</span><span class="p">:</span> <span class="n">exceptions</span><span class="p">,</span>
+            <span class="s2">"n_obs"</span><span class="p">:</span> <span class="n">n_obs</span><span class="p">,</span>
+            <span class="s2">"exception_rate"</span><span class="p">:</span> <span class="n">exceptions</span> <span class="o">/</span> <span class="n">n_obs</span><span class="p">,</span>
+            <span class="s2">"expected_rate"</span><span class="p">:</span> <span class="n">prob</span><span class="p">,</span>
+        <span class="p">}</span>
+    <span class="k">return</span> <span class="n">p_value</span></div>
+
+
+
+<div class="viewcode-block" id="calc_christoffersen_independence">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_christoffersen_independence">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_christoffersen_independence</span><span class="p">(</span><span class="n">hits</span><span class="p">,</span> <span class="n">full_output</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Calculates Christoffersen's (1998) first-order Markov independence</span>
+<span class="sd">    likelihood ratio test for VaR exceptions.</span>
+
+<span class="sd">    Tests whether VaR exceptions are serially independent against a first-order</span>
+<span class="sd">    Markov alternative. Under the null hypothesis the likelihood ratio</span>
+<span class="sd">    statistic is asymptotically chi-squared with 1 degree of freedom.</span>
+<span class="sd">    Series with time indexes are sorted chronologically; other inputs use row order.</span>
+
+<span class="sd">    Source: Christoffersen, P. F. (1998), "Evaluating Interval Forecasts",</span>
+<span class="sd">    International Economic Review, 39(4), 841-862.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * hits (Series, array-like): 1-d binary (bool or 0/1) VaR exception</span>
+<span class="sd">            indicator with at least 2 observations.</span>
+<span class="sd">        * full_output (bool): If True, return a dict with the statistic,</span>
+<span class="sd">            p-value, transition counts, and conditional probabilities.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * float -- p-value of the test, or a dict when ``full_output`` is True.</span>
+<span class="sd">    """</span>
+    <span class="n">hits_arr</span> <span class="o">=</span> <span class="n">_validate_var_hits</span><span class="p">(</span><span class="n">hits</span><span class="p">,</span> <span class="n">chronological</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="n">lr_ind</span><span class="p">,</span> <span class="n">p_value</span><span class="p">,</span> <span class="n">transitions</span><span class="p">,</span> <span class="n">pi01</span><span class="p">,</span> <span class="n">pi11</span> <span class="o">=</span> <span class="n">_christoffersen_ind_from_hits</span><span class="p">(</span><span class="n">hits_arr</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">full_output</span><span class="p">:</span>
+        <span class="k">return</span> <span class="p">{</span>
+            <span class="s2">"statistic"</span><span class="p">:</span> <span class="n">lr_ind</span><span class="p">,</span>
+            <span class="s2">"p_value"</span><span class="p">:</span> <span class="n">p_value</span><span class="p">,</span>
+            <span class="s2">"transitions"</span><span class="p">:</span> <span class="n">transitions</span><span class="p">,</span>
+            <span class="s2">"pi01"</span><span class="p">:</span> <span class="n">pi01</span><span class="p">,</span>
+            <span class="s2">"pi11"</span><span class="p">:</span> <span class="n">pi11</span><span class="p">,</span>
+        <span class="p">}</span>
+    <span class="k">return</span> <span class="n">p_value</span></div>
+
+
+
+<div class="viewcode-block" id="calc_christoffersen_conditional_coverage">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_christoffersen_conditional_coverage">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_christoffersen_conditional_coverage</span><span class="p">(</span><span class="n">hits</span><span class="p">,</span> <span class="n">prob</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">full_output</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Calculates Christoffersen's (1998) conditional coverage likelihood ratio</span>
+<span class="sd">    test for VaR exceptions.</span>
+
+<span class="sd">    Jointly tests unconditional coverage and serial independence via</span>
+<span class="sd">    ``LR_cc = LR_uc + LR_ind``, which is asymptotically chi-squared with</span>
+<span class="sd">    2 degrees of freedom. Both terms condition on the first hit and use</span>
+<span class="sd">    the same transition destinations. Series with time indexes are sorted</span>
+<span class="sd">    chronologically; other inputs use row order.</span>
+
+<span class="sd">    Source: Christoffersen, P. F. (1998), "Evaluating Interval Forecasts",</span>
+<span class="sd">    International Economic Review, 39(4), 841-862.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * hits (Series, array-like): 1-d binary (bool or 0/1) VaR exception</span>
+<span class="sd">            indicator with at least 2 observations.</span>
+<span class="sd">        * prob (float): Nominal VaR exception probability in (0, 1). Defaults</span>
+<span class="sd">            to 0.01.</span>
+<span class="sd">        * full_output (bool): If True, return a dict with the combined</span>
+<span class="sd">            statistic, p-value, component statistics, and counts.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * float -- p-value of the test, or a dict when ``full_output`` is True.</span>
+<span class="sd">    """</span>
+    <span class="n">hits_arr</span> <span class="o">=</span> <span class="n">_validate_var_hits</span><span class="p">(</span><span class="n">hits</span><span class="p">,</span> <span class="n">chronological</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="n">prob</span> <span class="o">=</span> <span class="n">_validate_unit_interval_param</span><span class="p">(</span><span class="n">prob</span><span class="p">,</span> <span class="s2">"prob"</span><span class="p">)</span>
+    <span class="n">n_obs</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">hits_arr</span><span class="o">.</span><span class="n">size</span><span class="p">)</span>
+    <span class="n">exceptions</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">count_nonzero</span><span class="p">(</span><span class="n">hits_arr</span><span class="p">))</span>
+    <span class="n">lr_ind</span><span class="p">,</span> <span class="n">p_ind</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">_christoffersen_ind_from_hits</span><span class="p">(</span><span class="n">hits_arr</span><span class="p">)</span>
+    <span class="n">lr_uc</span><span class="p">,</span> <span class="n">p_uc</span> <span class="o">=</span> <span class="n">_kupiec_pof_from_counts</span><span class="p">(</span><span class="n">exceptions</span> <span class="o">-</span> <span class="nb">int</span><span class="p">(</span><span class="n">hits_arr</span><span class="p">[</span><span class="mi">0</span><span class="p">]),</span> <span class="n">n_obs</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="n">prob</span><span class="p">)</span>
+    <span class="n">lr_cc</span> <span class="o">=</span> <span class="n">lr_uc</span> <span class="o">+</span> <span class="n">lr_ind</span>
+    <span class="n">p_value</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">scipy</span><span class="o">.</span><span class="n">stats</span><span class="o">.</span><span class="n">chi2</span><span class="o">.</span><span class="n">sf</span><span class="p">(</span><span class="n">lr_cc</span><span class="p">,</span> <span class="n">df</span><span class="o">=</span><span class="mi">2</span><span class="p">))</span>
+    <span class="k">if</span> <span class="n">full_output</span><span class="p">:</span>
+        <span class="k">return</span> <span class="p">{</span>
+            <span class="s2">"statistic"</span><span class="p">:</span> <span class="n">lr_cc</span><span class="p">,</span>
+            <span class="s2">"p_value"</span><span class="p">:</span> <span class="n">p_value</span><span class="p">,</span>
+            <span class="s2">"lr_uc"</span><span class="p">:</span> <span class="n">lr_uc</span><span class="p">,</span>
+            <span class="s2">"lr_ind"</span><span class="p">:</span> <span class="n">lr_ind</span><span class="p">,</span>
+            <span class="s2">"p_value_uc"</span><span class="p">:</span> <span class="n">p_uc</span><span class="p">,</span>
+            <span class="s2">"p_value_ind"</span><span class="p">:</span> <span class="n">p_ind</span><span class="p">,</span>
+            <span class="s2">"exceptions"</span><span class="p">:</span> <span class="n">exceptions</span><span class="p">,</span>
+            <span class="s2">"n_obs"</span><span class="p">:</span> <span class="n">n_obs</span><span class="p">,</span>
+        <span class="p">}</span>
+    <span class="k">return</span> <span class="n">p_value</span></div>
+
+
+
+<div class="viewcode-block" id="calc_basel_traffic_light">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_basel_traffic_light">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_basel_traffic_light</span><span class="p">(</span><span class="n">hits</span><span class="p">,</span> <span class="n">prob</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">window</span><span class="o">=</span><span class="mi">250</span><span class="p">,</span> <span class="n">full_output</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Classifies a VaR exception sequence into the Basel Committee (1996)</span>
+<span class="sd">    traffic-light zone (``"green"``, ``"yellow"``, or ``"red"``).</span>
+
+<span class="sd">    Evaluates the cumulative binomial probability ``P(X &lt;= exceptions)`` over</span>
+<span class="sd">    the most recent ``window`` observations (or the full sample if ``window`` is</span>
+<span class="sd">    None or exceeds the sample length):</span>
+
+<span class="sd">    * ``"green"``: ``P(X &lt;= exceptions) &lt; 0.95`` (0-4 exceptions for 250 days at 1% VaR)</span>
+<span class="sd">    * ``"yellow"``: ``0.95 &lt;= P(X &lt;= exceptions) &lt; 0.9999`` (5-9 exceptions)</span>
+<span class="sd">    * ``"red"``: ``P(X &lt;= exceptions) &gt;= 0.9999`` (10+ exceptions)</span>
+
+<span class="sd">    Series with time indexes are sorted chronologically; other inputs use row order.</span>
+
+<span class="sd">    Source: Basel Committee on Banking Supervision (1996), "Supervisory</span>
+<span class="sd">    Framework for the Use of 'Backtesting' in Conjunction with the Internal</span>
+<span class="sd">    Models Approach to Market Risk Capital Requirements".</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * hits (Series, array-like): 1-d binary (bool or 0/1) VaR exception</span>
+<span class="sd">            indicator.</span>
+<span class="sd">        * prob (float): Nominal VaR exception probability in (0, 1). Defaults</span>
+<span class="sd">            to 0.01.</span>
+<span class="sd">        * window (int or None): Number of trailing observations to evaluate.</span>
+<span class="sd">            Defaults to 250. Pass None to evaluate all observations.</span>
+<span class="sd">        * full_output (bool): If True, return a dict with the zone, exception</span>
+<span class="sd">            count, window length, and binomial cumulative probability.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * str -- ``"green"``, ``"yellow"``, or ``"red"``, or a dict when</span>
+<span class="sd">            ``full_output`` is True.</span>
+<span class="sd">    """</span>
+    <span class="n">hits_arr</span> <span class="o">=</span> <span class="n">_validate_var_hits</span><span class="p">(</span><span class="n">hits</span><span class="p">,</span> <span class="n">chronological</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="n">prob</span> <span class="o">=</span> <span class="n">_validate_unit_interval_param</span><span class="p">(</span><span class="n">prob</span><span class="p">,</span> <span class="s2">"prob"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">window</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">window</span><span class="p">,</span> <span class="p">(</span><span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">bool_</span><span class="p">))</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">window</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">integer</span><span class="p">))</span> <span class="ow">or</span> <span class="nb">int</span><span class="p">(</span><span class="n">window</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"window must be a positive integer or None"</span><span class="p">)</span>
+        <span class="n">sample</span> <span class="o">=</span> <span class="n">hits_arr</span><span class="p">[</span><span class="o">-</span><span class="nb">int</span><span class="p">(</span><span class="n">window</span><span class="p">)</span> <span class="p">:]</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">sample</span> <span class="o">=</span> <span class="n">hits_arr</span>
+    <span class="n">n_obs</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">sample</span><span class="o">.</span><span class="n">size</span><span class="p">)</span>
+    <span class="n">exceptions</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">count_nonzero</span><span class="p">(</span><span class="n">sample</span><span class="p">))</span>
+    <span class="n">zone</span><span class="p">,</span> <span class="n">cum_prob</span> <span class="o">=</span> <span class="n">_basel_zone_from_counts</span><span class="p">(</span><span class="n">exceptions</span><span class="p">,</span> <span class="n">n_obs</span><span class="p">,</span> <span class="n">prob</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">full_output</span><span class="p">:</span>
+        <span class="k">return</span> <span class="p">{</span>
+            <span class="s2">"zone"</span><span class="p">:</span> <span class="n">zone</span><span class="p">,</span>
+            <span class="s2">"exceptions"</span><span class="p">:</span> <span class="n">exceptions</span><span class="p">,</span>
+            <span class="s2">"n_obs"</span><span class="p">:</span> <span class="n">n_obs</span><span class="p">,</span>
+            <span class="s2">"cumulative_prob"</span><span class="p">:</span> <span class="n">cum_prob</span><span class="p">,</span>
+            <span class="s2">"prob"</span><span class="p">:</span> <span class="n">prob</span><span class="p">,</span>
+        <span class="p">}</span>
+    <span class="k">return</span> <span class="n">zone</span></div>
+
+
+
+<span class="n">_VAR_PANEL_TESTS</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">({</span><span class="s2">"kupiec"</span><span class="p">,</span> <span class="s2">"christoffersen_ind"</span><span class="p">,</span> <span class="s2">"christoffersen_cc"</span><span class="p">,</span> <span class="s2">"basel"</span><span class="p">})</span>
+<span class="n">_BASEL_ZONES</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">({</span><span class="s2">"green"</span><span class="p">,</span> <span class="s2">"yellow"</span><span class="p">,</span> <span class="s2">"red"</span><span class="p">})</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_var_scale_thresholds</span><span class="p">(</span><span class="n">losses</span><span class="p">,</span> <span class="n">var</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Find the smallest float64 scale with a rounded threshold at least each loss."""</span>
+    <span class="c1"># Positive float64 bit patterns are ordered as unsigned integers. Searching</span>
+    <span class="c1"># those patterns handles rounded products and subnormal scales alike.</span>
+    <span class="n">lower</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">losses</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">uint64</span><span class="p">)</span>
+    <span class="n">upper</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">losses</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">float64</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span><span class="o">.</span><span class="n">view</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">uint64</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">uint64</span><span class="p">)</span>
+    <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">under</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+        <span class="k">while</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">upper</span> <span class="o">-</span> <span class="n">lower</span> <span class="o">&gt;</span> <span class="mi">1</span><span class="p">):</span>
+            <span class="n">middle</span> <span class="o">=</span> <span class="n">lower</span> <span class="o">+</span> <span class="p">(</span><span class="n">upper</span> <span class="o">-</span> <span class="n">lower</span><span class="p">)</span> <span class="o">//</span> <span class="mi">2</span>
+            <span class="n">covers</span> <span class="o">=</span> <span class="n">middle</span><span class="o">.</span><span class="n">view</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">float64</span><span class="p">)</span> <span class="o">*</span> <span class="n">var</span> <span class="o">&gt;=</span> <span class="n">losses</span>
+            <span class="n">lower</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">covers</span><span class="p">,</span> <span class="n">lower</span><span class="p">,</span> <span class="n">middle</span><span class="p">)</span>
+            <span class="n">upper</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">covers</span><span class="p">,</span> <span class="n">middle</span><span class="p">,</span> <span class="n">upper</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">upper</span><span class="o">.</span><span class="n">view</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">float64</span><span class="p">)</span>
+
+
+<div class="viewcode-block" id="calc_max_undetectable_var_understatement">
+<a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.calc_max_undetectable_var_understatement">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">calc_max_undetectable_var_understatement</span><span class="p">(</span>
+    <span class="n">returns</span><span class="p">,</span>
+    <span class="n">var</span><span class="p">,</span>
+    <span class="n">prob</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span>
+    <span class="n">alpha</span><span class="o">=</span><span class="mf">0.05</span><span class="p">,</span>
+    <span class="n">tests</span><span class="o">=</span><span class="p">(</span><span class="s2">"kupiec"</span><span class="p">,</span> <span class="s2">"christoffersen_ind"</span><span class="p">,</span> <span class="s2">"christoffersen_cc"</span><span class="p">,</span> <span class="s2">"basel"</span><span class="p">),</span>
+    <span class="n">basel_window</span><span class="o">=</span><span class="mi">250</span><span class="p">,</span>
+    <span class="n">basel_reject_zones</span><span class="o">=</span><span class="p">(</span><span class="s2">"red"</span><span class="p">,),</span>
+    <span class="n">full_output</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+<span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Calculates the maximum uniform VaR understatement fraction ``u`` in</span>
+<span class="sd">    ``[0, 1)`` that remains undetected by a panel of VaR backtests.</span>
+
+<span class="sd">    Answers the constructive power question: by what uniform fraction ``u``</span>
+<span class="sd">    could the reported VaR series have been scaled down to ``(1 - u) * var``,</span>
+<span class="sd">    against the same realized ``returns``, and still not be rejected by any</span>
+<span class="sd">    test in ``tests``? This is the risk-side counterpart to</span>
+<span class="sd">    :func:`calc_deflated_sharpe_ratio` and :func:`calc_prob_backtest_overfitting`.</span>
+
+<span class="sd">    The search evaluates the panel at each change in its exception set as the</span>
+<span class="sd">    scale decreases. Thresholds are calculated in scale units using float64</span>
+<span class="sd">    multiplication so that rounding near an exception boundary is included.</span>
+<span class="sd">    This measures sensitivity on the observed sample. For exact reproduction,</span>
+<span class="sd">    multiply the original VaR, converted to float64, by ``min_scale`` from</span>
+<span class="sd">    ``full_output``. Subtracting the rounded understatement fraction from one</span>
+<span class="sd">    or multiplying in a narrower dtype can produce a different threshold.</span>
+<span class="sd">    Time-indexed observations are sorted chronologically before testing.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        * returns (Series, array-like): Realized return series.</span>
+<span class="sd">        * var (float, Series, array-like): Reported VaR expressed as strictly</span>
+<span class="sd">            positive loss thresholds.</span>
+<span class="sd">        * prob (float): Nominal VaR exception probability in (0, 1). Defaults</span>
+<span class="sd">            to 0.01.</span>
+<span class="sd">        * alpha (float): Significance level in (0, 1) for p-value tests</span>
+<span class="sd">            (a test rejects when ``p_value &lt; alpha``). Defaults to 0.05.</span>
+<span class="sd">        * tests (iterable of str): Subset of ``{"kupiec", "christoffersen_ind",</span>
+<span class="sd">            "christoffersen_cc", "basel"}`` forming the backtest panel.</span>
+<span class="sd">        * basel_window (int or None): Trailing window for the Basel traffic</span>
+<span class="sd">            light test. Defaults to 250.</span>
+<span class="sd">        * basel_reject_zones (iterable of str): Basel zones treated as</span>
+<span class="sd">            rejection. Defaults to ``("red",)``.</span>
+<span class="sd">        * full_output (bool): If True, return a dict with the understatement</span>
+<span class="sd">            limit, minimum passing scale, exception counts, and panel results.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        * float -- maximum understatement fraction, rounded to ``[0.0, 1.0]``</span>
+<span class="sd">            (0.0 if no scale passes), or a dict when ``full_output`` is True.</span>
+<span class="sd">    """</span>
+    <span class="n">prob</span> <span class="o">=</span> <span class="n">_validate_unit_interval_param</span><span class="p">(</span><span class="n">prob</span><span class="p">,</span> <span class="s2">"prob"</span><span class="p">)</span>
+    <span class="n">alpha</span> <span class="o">=</span> <span class="n">_validate_unit_interval_param</span><span class="p">(</span><span class="n">alpha</span><span class="p">,</span> <span class="s2">"alpha"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">basel_window</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">basel_window</span><span class="p">,</span> <span class="p">(</span><span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">bool_</span><span class="p">))</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">basel_window</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">integer</span><span class="p">))</span> <span class="ow">or</span> <span class="nb">int</span><span class="p">(</span><span class="n">basel_window</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"basel_window must be a positive integer or None"</span><span class="p">)</span>
+        <span class="n">basel_window</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">basel_window</span><span class="p">)</span>
+
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">tests</span><span class="p">,</span> <span class="nb">str</span><span class="p">):</span>
+        <span class="n">tests</span> <span class="o">=</span> <span class="p">(</span><span class="n">tests</span><span class="p">,)</span>
+    <span class="n">test_tuple</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span><span class="nb">dict</span><span class="o">.</span><span class="n">fromkeys</span><span class="p">(</span><span class="n">tests</span><span class="p">))</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">test_tuple</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">set</span><span class="p">(</span><span class="n">test_tuple</span><span class="p">)</span><span class="o">.</span><span class="n">issubset</span><span class="p">(</span><span class="n">_VAR_PANEL_TESTS</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"tests must be a non-empty subset of </span><span class="si">{</span><span class="nb">sorted</span><span class="p">(</span><span class="n">_VAR_PANEL_TESTS</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">basel_reject_zones</span><span class="p">,</span> <span class="nb">str</span><span class="p">):</span>
+        <span class="n">basel_reject_zones</span> <span class="o">=</span> <span class="p">(</span><span class="n">basel_reject_zones</span><span class="p">,)</span>
+    <span class="n">reject_zones</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">(</span><span class="n">basel_reject_zones</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">reject_zones</span><span class="o">.</span><span class="n">issubset</span><span class="p">(</span><span class="n">_BASEL_ZONES</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"basel_reject_zones must be a subset of </span><span class="si">{</span><span class="nb">sorted</span><span class="p">(</span><span class="n">_BASEL_ZONES</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+
+    <span class="n">ret</span><span class="p">,</span> <span class="n">v</span> <span class="o">=</span> <span class="n">_align_returns_and_var</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">var</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">ret</span><span class="o">.</span><span class="n">empty</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"no valid aligned observations between returns and var"</span><span class="p">)</span>
+    <span class="n">ret_arr</span> <span class="o">=</span> <span class="n">_sort_var_observations</span><span class="p">(</span><span class="n">ret</span><span class="p">)</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()</span>
+    <span class="n">var_arr</span> <span class="o">=</span> <span class="n">_sort_var_observations</span><span class="p">(</span><span class="n">v</span><span class="p">)</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span><span class="n">var_arr</span> <span class="o">&gt;</span> <span class="mf">0.0</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"var must be strictly positive"</span><span class="p">)</span>
+
+    <span class="n">n_obs</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">ret_arr</span><span class="o">.</span><span class="n">size</span><span class="p">)</span>
+    <span class="n">needs_ind</span> <span class="o">=</span> <span class="s2">"christoffersen_ind"</span> <span class="ow">in</span> <span class="n">test_tuple</span> <span class="ow">or</span> <span class="s2">"christoffersen_cc"</span> <span class="ow">in</span> <span class="n">test_tuple</span>
+    <span class="k">if</span> <span class="n">needs_ind</span> <span class="ow">and</span> <span class="n">n_obs</span> <span class="o">&lt;</span> <span class="mi">2</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"at least 2 observations are required for Christoffersen tests"</span><span class="p">)</span>
+
+    <span class="n">use_kupiec</span> <span class="o">=</span> <span class="s2">"kupiec"</span> <span class="ow">in</span> <span class="n">test_tuple</span>
+    <span class="n">use_ind</span> <span class="o">=</span> <span class="s2">"christoffersen_ind"</span> <span class="ow">in</span> <span class="n">test_tuple</span>
+    <span class="n">use_cc</span> <span class="o">=</span> <span class="s2">"christoffersen_cc"</span> <span class="ow">in</span> <span class="n">test_tuple</span>
+    <span class="n">use_basel</span> <span class="o">=</span> <span class="s2">"basel"</span> <span class="ow">in</span> <span class="n">test_tuple</span>
+
+    <span class="c1"># Monotone Basel rejection holds once we enter a zone where all worse zones also reject.</span>
+    <span class="n">basel_monotone_reject</span> <span class="o">=</span> <span class="nb">set</span><span class="p">()</span>
+    <span class="k">if</span> <span class="s2">"red"</span> <span class="ow">in</span> <span class="n">reject_zones</span><span class="p">:</span>
+        <span class="n">basel_monotone_reject</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="s2">"red"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="s2">"yellow"</span> <span class="ow">in</span> <span class="n">reject_zones</span><span class="p">:</span>
+            <span class="n">basel_monotone_reject</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="s2">"yellow"</span><span class="p">)</span>
+            <span class="k">if</span> <span class="s2">"green"</span> <span class="ow">in</span> <span class="n">reject_zones</span><span class="p">:</span>
+                <span class="n">basel_monotone_reject</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="s2">"green"</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">evaluate_panel</span><span class="p">(</span><span class="n">hits_arr</span><span class="p">):</span>
+        <span class="n">exceptions</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">count_nonzero</span><span class="p">(</span><span class="n">hits_arr</span><span class="p">))</span>
+        <span class="k">if</span> <span class="n">use_kupiec</span><span class="p">:</span>
+            <span class="n">_</span><span class="p">,</span> <span class="n">p_uc</span> <span class="o">=</span> <span class="n">_kupiec_pof_from_counts</span><span class="p">(</span><span class="n">exceptions</span><span class="p">,</span> <span class="n">n_obs</span><span class="p">,</span> <span class="n">prob</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">p_uc</span> <span class="o">&lt;</span> <span class="n">alpha</span><span class="p">:</span>
+                <span class="k">return</span> <span class="kc">False</span><span class="p">,</span> <span class="n">exceptions</span> <span class="o">/</span> <span class="n">n_obs</span> <span class="o">&gt;</span> <span class="n">prob</span>
+        <span class="k">if</span> <span class="n">use_basel</span><span class="p">:</span>
+            <span class="n">sample</span> <span class="o">=</span> <span class="n">hits_arr</span><span class="p">[</span><span class="o">-</span><span class="n">basel_window</span><span class="p">:]</span> <span class="k">if</span> <span class="n">basel_window</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">hits_arr</span>
+            <span class="n">zone</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">_basel_zone_from_counts</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">count_nonzero</span><span class="p">(</span><span class="n">sample</span><span class="p">)),</span> <span class="nb">int</span><span class="p">(</span><span class="n">sample</span><span class="o">.</span><span class="n">size</span><span class="p">),</span> <span class="n">prob</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">zone</span> <span class="ow">in</span> <span class="n">reject_zones</span><span class="p">:</span>
+                <span class="k">return</span> <span class="kc">False</span><span class="p">,</span> <span class="n">zone</span> <span class="ow">in</span> <span class="n">basel_monotone_reject</span>
+        <span class="k">if</span> <span class="n">needs_ind</span><span class="p">:</span>
+            <span class="n">lr_ind</span><span class="p">,</span> <span class="n">p_ind</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">_christoffersen_ind_from_hits</span><span class="p">(</span><span class="n">hits_arr</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">use_ind</span> <span class="ow">and</span> <span class="n">p_ind</span> <span class="o">&lt;</span> <span class="n">alpha</span><span class="p">:</span>
+                <span class="k">return</span> <span class="kc">False</span><span class="p">,</span> <span class="kc">False</span>
+            <span class="k">if</span> <span class="n">use_cc</span><span class="p">:</span>
+                <span class="n">transitions</span> <span class="o">=</span> <span class="n">n_obs</span> <span class="o">-</span> <span class="mi">1</span>
+                <span class="n">destination_hits</span> <span class="o">=</span> <span class="n">exceptions</span> <span class="o">-</span> <span class="nb">int</span><span class="p">(</span><span class="n">hits_arr</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
+                <span class="n">lr_uc</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">_kupiec_pof_from_counts</span><span class="p">(</span><span class="n">destination_hits</span><span class="p">,</span> <span class="n">transitions</span><span class="p">,</span> <span class="n">prob</span><span class="p">)</span>
+                <span class="n">p_cc</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">scipy</span><span class="o">.</span><span class="n">stats</span><span class="o">.</span><span class="n">chi2</span><span class="o">.</span><span class="n">sf</span><span class="p">(</span><span class="n">lr_uc</span> <span class="o">+</span> <span class="n">lr_ind</span><span class="p">,</span> <span class="n">df</span><span class="o">=</span><span class="mi">2</span><span class="p">))</span>
+                <span class="k">if</span> <span class="n">p_cc</span> <span class="o">&lt;</span> <span class="n">alpha</span><span class="p">:</span>
+                    <span class="n">can_stop</span> <span class="o">=</span> <span class="n">destination_hits</span> <span class="o">/</span> <span class="n">transitions</span> <span class="o">&gt;</span> <span class="n">prob</span> <span class="ow">and</span> <span class="nb">float</span><span class="p">(</span><span class="n">scipy</span><span class="o">.</span><span class="n">stats</span><span class="o">.</span><span class="n">chi2</span><span class="o">.</span><span class="n">sf</span><span class="p">(</span><span class="n">lr_uc</span><span class="p">,</span> <span class="n">df</span><span class="o">=</span><span class="mi">2</span><span class="p">))</span> <span class="o">&lt;</span> <span class="n">alpha</span>
+                    <span class="k">return</span> <span class="kc">False</span><span class="p">,</span> <span class="n">can_stop</span>
+        <span class="k">return</span> <span class="kc">True</span><span class="p">,</span> <span class="kc">False</span>
+
+    <span class="n">hits</span> <span class="o">=</span> <span class="p">(</span><span class="o">-</span><span class="n">ret_arr</span><span class="p">)</span> <span class="o">&gt;</span> <span class="n">var_arr</span>
+    <span class="n">hits_at_zero</span> <span class="o">=</span> <span class="n">hits</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+    <span class="n">exceptions_at_zero</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">count_nonzero</span><span class="p">(</span><span class="n">hits</span><span class="p">))</span>
+
+    <span class="c1"># A downward step past a threshold turns its entire group into exceptions.</span>
+    <span class="n">candidate_idx</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">flatnonzero</span><span class="p">((</span><span class="n">ret_arr</span> <span class="o">&lt;</span> <span class="mf">0.0</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="o">~</span><span class="n">hits</span><span class="p">))</span>
+    <span class="k">if</span> <span class="n">candidate_idx</span><span class="o">.</span><span class="n">size</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="n">boundaries</span> <span class="o">=</span> <span class="n">_var_scale_thresholds</span><span class="p">(</span><span class="o">-</span><span class="n">ret_arr</span><span class="p">[</span><span class="n">candidate_idx</span><span class="p">],</span> <span class="n">var_arr</span><span class="p">[</span><span class="n">candidate_idx</span><span class="p">])</span>
+        <span class="n">order</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">argsort</span><span class="p">(</span><span class="n">boundaries</span><span class="p">)</span>
+        <span class="n">scales</span><span class="p">,</span> <span class="n">group_starts</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">unique</span><span class="p">(</span><span class="n">boundaries</span><span class="p">[</span><span class="n">order</span><span class="p">],</span> <span class="n">return_index</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="n">index_groups</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="n">candidate_idx</span><span class="p">[</span><span class="n">order</span><span class="p">],</span> <span class="n">group_starts</span><span class="p">[</span><span class="mi">1</span><span class="p">:])</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">scales</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">empty</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+        <span class="n">index_groups</span> <span class="o">=</span> <span class="p">[]</span>
+
+    <span class="n">n_breakpoints</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">scales</span><span class="p">)</span>
+    <span class="n">passes_at_zero</span><span class="p">,</span> <span class="n">stop</span> <span class="o">=</span> <span class="n">evaluate_panel</span><span class="p">(</span><span class="n">hits</span><span class="p">)</span>
+    <span class="n">passed</span> <span class="o">=</span> <span class="n">passes_at_zero</span>
+    <span class="n">any_passing</span> <span class="o">=</span> <span class="kc">False</span>
+    <span class="n">best_scale</span> <span class="o">=</span> <span class="mf">1.0</span>
+    <span class="n">best_hits</span> <span class="o">=</span> <span class="n">hits_at_zero</span>
+    <span class="n">smallest_scale</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">smallest_subnormal</span>
+    <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n_breakpoints</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">2</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">):</span>
+        <span class="n">lower</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">scales</span><span class="p">[</span><span class="n">k</span><span class="p">])</span> <span class="k">if</span> <span class="n">k</span> <span class="o">&gt;=</span> <span class="mi">0</span> <span class="k">else</span> <span class="n">smallest_scale</span>
+        <span class="k">if</span> <span class="n">passed</span><span class="p">:</span>
+            <span class="n">any_passing</span> <span class="o">=</span> <span class="kc">True</span>
+            <span class="n">best_scale</span> <span class="o">=</span> <span class="n">lower</span>
+            <span class="n">best_hits</span> <span class="o">=</span> <span class="n">hits</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">stop</span> <span class="ow">or</span> <span class="n">lower</span> <span class="o">&lt;=</span> <span class="n">smallest_scale</span><span class="p">:</span>
+            <span class="k">break</span>
+        <span class="n">hits</span><span class="p">[</span><span class="n">index_groups</span><span class="p">[</span><span class="n">k</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">True</span>
+        <span class="n">passed</span><span class="p">,</span> <span class="n">stop</span> <span class="o">=</span> <span class="n">evaluate_panel</span><span class="p">(</span><span class="n">hits</span><span class="p">)</span>
+
+    <span class="n">best_u</span> <span class="o">=</span> <span class="mf">1.0</span> <span class="o">-</span> <span class="n">best_scale</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">full_output</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">best_u</span>
+
+    <span class="n">panel_results</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">test_tuple</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">name</span> <span class="o">==</span> <span class="s2">"kupiec"</span><span class="p">:</span>
+            <span class="n">panel_results</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="o">=</span> <span class="n">calc_kupiec_pof</span><span class="p">(</span><span class="n">best_hits</span><span class="p">,</span> <span class="n">prob</span><span class="o">=</span><span class="n">prob</span><span class="p">,</span> <span class="n">full_output</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="k">elif</span> <span class="n">name</span> <span class="o">==</span> <span class="s2">"christoffersen_ind"</span><span class="p">:</span>
+            <span class="n">panel_results</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="o">=</span> <span class="n">calc_christoffersen_independence</span><span class="p">(</span><span class="n">best_hits</span><span class="p">,</span> <span class="n">full_output</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="k">elif</span> <span class="n">name</span> <span class="o">==</span> <span class="s2">"christoffersen_cc"</span><span class="p">:</span>
+            <span class="n">panel_results</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="o">=</span> <span class="n">calc_christoffersen_conditional_coverage</span><span class="p">(</span><span class="n">best_hits</span><span class="p">,</span> <span class="n">prob</span><span class="o">=</span><span class="n">prob</span><span class="p">,</span> <span class="n">full_output</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="k">elif</span> <span class="n">name</span> <span class="o">==</span> <span class="s2">"basel"</span><span class="p">:</span>
+            <span class="n">panel_results</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="o">=</span> <span class="n">calc_basel_traffic_light</span><span class="p">(</span><span class="n">best_hits</span><span class="p">,</span> <span class="n">prob</span><span class="o">=</span><span class="n">prob</span><span class="p">,</span> <span class="n">window</span><span class="o">=</span><span class="n">basel_window</span><span class="p">,</span> <span class="n">full_output</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+
+    <span class="k">return</span> <span class="p">{</span>
+        <span class="s2">"max_understatement"</span><span class="p">:</span> <span class="n">best_u</span><span class="p">,</span>
+        <span class="s2">"min_scale"</span><span class="p">:</span> <span class="n">best_scale</span><span class="p">,</span>
+        <span class="s2">"exceptions_at_zero"</span><span class="p">:</span> <span class="n">exceptions_at_zero</span><span class="p">,</span>
+        <span class="s2">"exceptions_at_max"</span><span class="p">:</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">count_nonzero</span><span class="p">(</span><span class="n">best_hits</span><span class="p">)),</span>
+        <span class="s2">"passes_at_zero"</span><span class="p">:</span> <span class="n">passes_at_zero</span><span class="p">,</span>
+        <span class="s2">"any_passing"</span><span class="p">:</span> <span class="n">any_passing</span><span class="p">,</span>
+        <span class="s2">"n_obs"</span><span class="p">:</span> <span class="n">n_obs</span><span class="p">,</span>
+        <span class="s2">"n_breakpoints"</span><span class="p">:</span> <span class="n">n_breakpoints</span><span class="p">,</span>
+        <span class="s2">"panel_results"</span><span class="p">:</span> <span class="n">panel_results</span><span class="p">,</span>
+    <span class="p">}</span></div>
+
+
+
 <div class="viewcode-block" id="resample_returns">
 <a class="viewcode-back" href="../../docs/source/ffn.html#ffn.core.resample_returns">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">resample_returns</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">func</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">num_trials</span><span class="o">=</span><span class="mi">100</span><span class="p">):</span>
@@ -6337,6 +7066,7 @@ window.runMermaid = runMermaid;</script>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">to_returns</span> <span class="o">=</span> <span class="n">to_returns</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">to_log_returns</span> <span class="o">=</span> <span class="n">to_log_returns</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">to_price_index</span> <span class="o">=</span> <span class="n">to_price_index</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">to_short_prices</span> <span class="o">=</span> <span class="n">to_short_prices</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">rebase</span> <span class="o">=</span> <span class="n">rebase</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_perf_stats</span> <span class="o">=</span> <span class="n">calc_perf_stats</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">to_drawdown_series</span> <span class="o">=</span> <span class="n">to_drawdown_series</span>
@@ -6394,6 +7124,12 @@ window.runMermaid = runMermaid;</script>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_value_at_risk</span> <span class="o">=</span> <span class="n">calc_value_at_risk</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_conditional_value_at_risk</span> <span class="o">=</span> <span class="n">calc_conditional_value_at_risk</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_gpd_risk_estimates</span> <span class="o">=</span> <span class="n">calc_gpd_risk_estimates</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_var_exceptions</span> <span class="o">=</span> <span class="n">calc_var_exceptions</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_kupiec_pof</span> <span class="o">=</span> <span class="n">calc_kupiec_pof</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_christoffersen_independence</span> <span class="o">=</span> <span class="n">calc_christoffersen_independence</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_christoffersen_conditional_coverage</span> <span class="o">=</span> <span class="n">calc_christoffersen_conditional_coverage</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_basel_traffic_light</span> <span class="o">=</span> <span class="n">calc_basel_traffic_light</span>
+    <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_max_undetectable_var_understatement</span> <span class="o">=</span> <span class="n">calc_max_undetectable_var_understatement</span>
     <span class="n">PandasObject</span><span class="o">.</span><span class="n">calc_stability</span> <span class="o">=</span> <span class="n">calc_stability</span></div>
 
 </pre></div>
