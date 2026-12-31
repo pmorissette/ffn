@@ -2890,9 +2890,21 @@ def get_num_days_required(offset, period="d", perc_required=0.90, annualization_
         * annualization_factor (int): Trading days per year, used when
             period is 'y'.
 
+    Raises:
+        * ValueError: If ``perc_required`` is outside [0, 1], if
+            ``annualization_factor`` is not positive and finite when
+            ``period`` is 'y', or if ``offset`` is negative. A negative
+            requirement would make any amount of data look sufficient.
+
     """
+    if not 0 <= perc_required <= 1:
+        raise ValueError("perc_required must be between 0 and 1")
+    if period == "y" and not (annualization_factor > 0 and isfinite(annualization_factor)):
+        raise ValueError("annualization_factor must be positive and finite")
     x = pd.to_datetime("2010-01-01")
     delta = x - (x - offset)
+    if delta.days < 0:
+        raise ValueError("offset must not be negative")
     # convert to 'trading days' - rough guestimate
     days = delta.days * 0.69
 
