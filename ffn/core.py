@@ -5297,7 +5297,8 @@ def resample_returns(returns, func, seed=0, num_trials=100):
     :param func: Given the resampled returns calculate a statistic
     :param seed: Integer seed for random number generator; trial i adds i
     :param num_trials: Number of times to resample and run the experiment
-    :return: Series of resampled statistics
+    :return: A Series for Series input or a DataFrame with the original columns
+        for DataFrame input. Each row contains the statistics for one trial.
     """
 
     # stats = []
