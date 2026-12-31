@@ -4206,11 +4206,11 @@ def calc_annual_volatility(returns, nperiods=None):
 
     Args:
         * returns (Series, DataFrame, ndarray): Returns
-        * nperiods (int): Number of periods per year used for annualization.
+        * nperiods (float): Positive real number of periods per year.
             Inferred from the index when omitted.
 
     Raises:
-        * ValueError: If nperiods is missing, nonfinite or nonpositive.
+        * ValueError: If nperiods is missing or is not a finite, positive real scalar.
 
     Returns:
         * float for a Series or 1-d ndarray, or a Series indexed by column
@@ -4220,15 +4220,21 @@ def calc_annual_volatility(returns, nperiods=None):
         nperiods = infer_nperiods(returns)
     if nperiods is None:
         raise ValueError("Cannot infer return frequency. Pass nperiods.")
-    if not np.isfinite(nperiods) or nperiods <= 0:
-        raise ValueError("nperiods must be finite and positive.")
+    period_count = np.asarray(nperiods)
+    if period_count.ndim != 0 or period_count.dtype.kind not in "iuf" or np.ma.is_masked(nperiods) or not np.isfinite(period_count) or period_count <= 0:
+        raise ValueError("nperiods must be a finite, positive real scalar.")
+    annualization = np.sqrt(period_count, dtype=np.result_type(period_count.dtype, np.float64))
 
     def volatility(values):
         if len(values) < 2 or not np.isfinite(values).all():
             return np.nan
-        return np.std(values, ddof=1)
+        # Scale by a power of two before centering and squaring to retain small differences.
+        _, exponent = np.frexp(np.abs(values).max())
+        scaled = np.ldexp(values, -exponent)
+        deviation = np.std(scaled - scaled[0], ddof=1)
+        return np.ldexp(deviation * annualization, exponent)
 
-    return _reduce_returns(returns, volatility) * np.sqrt(nperiods)
+    return _reduce_returns(returns, volatility)
 
 
 def calc_downside_risk(returns, threshold=0.0, nperiods=None, annualize=True):
@@ -5335,7 +5341,8 @@ def resample_returns(returns, func, seed=0, num_trials=100):
     :param func: Given the resampled returns calculate a statistic
     :param seed: Integer seed for random number generator; trial i adds i
     :param num_trials: Number of times to resample and run the experiment
-    :return: Series of resampled statistics
+    :return: A Series for Series input or a DataFrame with the original columns
+        for DataFrame input. Each row contains the statistics for one trial.
     """
 
     # stats = []

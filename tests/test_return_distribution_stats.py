@@ -137,10 +137,28 @@ def test_annual_volatility_needs_a_frequency(returns):
         ffn.calc_annual_volatility(returns)
 
 
-@pytest.mark.parametrize("nperiods", [0, -12, np.nan, np.inf])
+@pytest.mark.parametrize("nperiods", [0, -12, np.nan, np.inf, True, pd.NA, np.complex128(12 + 1j), np.ma.masked, np.array([12, 24])])
 def test_annual_volatility_rejects_invalid_nperiods(nperiods):
     with pytest.raises(ValueError, match="nperiods"):
         ffn.calc_annual_volatility(RETURNS, nperiods=nperiods)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("scale", [1e-200, 1e200])
+@pytest.mark.parametrize("nperiods", [2, np.float16(2)])
+def test_annual_volatility_preserves_representable_extreme_dispersion(scale, nperiods):
+    actual = ffn.calc_annual_volatility([-scale, scale], nperiods=nperiods)
+
+    assert actual / scale == pytest.approx(2)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_annual_volatility_preserves_adjacent_large_returns():
+    level = float(2**1023)
+    step = np.spacing(level)
+
+    assert ffn.calc_annual_volatility([level, level + step], nperiods=2) == pytest.approx(step)
+    assert ffn.calc_annual_volatility([level, level], nperiods=2) == 0
 
 
 @pytest.mark.filterwarnings("error::RuntimeWarning")
