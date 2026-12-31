@@ -4193,6 +4193,44 @@ def calc_tail_ratio(returns, cutoff=0.05):
     return _reduce_returns(returns, tail)
 
 
+def calc_annual_volatility(returns, nperiods=None):
+    """
+    Calculates the annualized volatility of a return series.
+
+    This is the sample standard deviation (``ddof=1``) of the returns times
+    ``sqrt(nperiods)``, as in the volatilities of :class:`PerformanceStats`.
+
+    Missing returns are ignored. Fewer than two returns, or an infinite one,
+    give NaN. If ``nperiods`` is omitted, the frequency must be inferable from
+    the index, as in :func:`calc_downside_risk`.
+
+    Args:
+        * returns (Series, DataFrame, ndarray): Returns
+        * nperiods (int): Number of periods per year used for annualization.
+            Inferred from the index when omitted.
+
+    Raises:
+        * ValueError: If nperiods is missing, nonfinite or nonpositive.
+
+    Returns:
+        * float for a Series or 1-d ndarray, or a Series indexed by column
+            for a DataFrame or 2-d ndarray (even with a single column)
+    """
+    if nperiods is None and isinstance(returns, PandasObject):
+        nperiods = infer_nperiods(returns)
+    if nperiods is None:
+        raise ValueError("Cannot infer return frequency. Pass nperiods.")
+    if not np.isfinite(nperiods) or nperiods <= 0:
+        raise ValueError("nperiods must be finite and positive.")
+
+    def volatility(values):
+        if len(values) < 2 or not np.isfinite(values).all():
+            return np.nan
+        return np.std(values, ddof=1)
+
+    return _reduce_returns(returns, volatility) * np.sqrt(nperiods)
+
+
 def calc_downside_risk(returns, threshold=0.0, nperiods=None, annualize=True):
     """
     Calculates the downside deviation of a return series.
@@ -5415,6 +5453,7 @@ def extend_pandas():
     PandasObject.to_pain_ratio = to_pain_ratio
     PandasObject.calc_omega_ratio = calc_omega_ratio
     PandasObject.calc_tail_ratio = calc_tail_ratio
+    PandasObject.calc_annual_volatility = calc_annual_volatility
     PandasObject.calc_downside_risk = calc_downside_risk
     PandasObject.calc_value_at_risk = calc_value_at_risk
     PandasObject.calc_conditional_value_at_risk = calc_conditional_value_at_risk
