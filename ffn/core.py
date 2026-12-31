@@ -2597,9 +2597,13 @@ def _erc_weights_ccd(x0, cov, b, maximum_iterations, tolerance):
     Calculates the equal risk contribution / risk parity weights given
     a DataFrame of returns.
 
+    Solves the convex risk-budgeting problem in volatility-scaled correlation
+    coordinates (Spinu, 2013) via cyclical coordinate descent so convergence
+    is invariant to return scale and remains accurate for hedged portfolios.
+
     Args:
-        * x0 (np.array or None): Starting asset weights, or None for inverse volatility.
-        * cov (np.array): covariance matrix.
+        * x0 (np.array or None): Starting asset weights, or None for automatic initialization.
+        * cov (np.array): Covariance matrix.
         * b (np.array): Risk target weights.
         * maximum_iterations (int): Maximum iterations in iterative solutions.
         * tolerance (float): Tolerance level in iterative solutions.
@@ -2614,34 +2618,70 @@ def _erc_weights_ccd(x0, cov, b, maximum_iterations, tolerance):
         Available at SSRN: https://ssrn.com/abstract=2325255
 
     """
+    cov = np.asarray(cov, dtype=float)
     var = np.diagonal(cov)
+    if not np.isfinite(cov).all() or (var <= 0.0).any():
+        raise ValueError(f"No solution found after {maximum_iterations} iterations.")
+    b = np.asarray(b, dtype=float)
+    b_max = np.max(b)
+    if not np.isfinite(b).all() or (b < 0.0).any() or b_max <= 0.0:
+        raise ValueError("risk_weights must be finite and nonnegative with a positive total")
+    b = b / b_max
+    b = b / b.sum()
+    vol = np.sqrt(var)
+    corr = cov / np.outer(vol, vol)
+    corr = 0.5 * (corr + corr.T)
+    np.fill_diagonal(corr, 1.0)
+
+    n = len(var)
     if x0 is None:
-        inv_vol = 1.0 / np.sqrt(var)
-        x0 = inv_vol / inv_vol.sum()
-    n = len(x0)
-    x = x0.copy()
-    ctr = cov.dot(x)
-    sigma_x = np.sqrt(x.T.dot(ctr))
+        row_scale = np.sum(np.maximum(corr, 0.0), axis=1)
+        y = np.sqrt(b / row_scale)
+    else:
+        y = np.asarray(x0, dtype=float) * vol
+    ctr = corr @ y
+    init_var = float(y @ ctr)
+    if np.isfinite(init_var) and init_var > 0.0:
+        scale = np.sqrt(init_var)
+        y = y / scale
+        ctr = ctr / scale
 
-    for iteration in range(maximum_iterations):
+    risk_tol = np.sqrt(tolerance)
+    w_prev = y / vol
+    w_prev_sum = w_prev.sum()
+    if np.isfinite(w_prev_sum) and w_prev_sum > 0.0:
+        w_prev = w_prev / w_prev_sum
+    else:
+        w_prev = None
+
+    for _ in range(maximum_iterations):
         for i in range(n):
-            alpha = var[i]
-            beta = ctr[i] - x[i] * alpha
-            gamma = -b[i] * sigma_x
+            beta = ctr[i] - y[i]
+            target = b[i]
+            if target == 0.0:
+                y_tilde = -beta if beta < 0.0 else 0.0
+            else:
+                disc = np.sqrt(beta * beta + 4.0 * target)
+                y_tilde = (-beta + disc) / 2.0 if beta <= 0.0 else (2.0 * target) / (beta + disc)
+            y[i] = y_tilde
+            ctr = corr @ y
 
-            x_tilde = (-beta + np.sqrt(beta * beta - 4 * alpha * gamma)) / (2 * alpha)
-            x_i = x[i]
+        w = y / vol
+        w_sum = w.sum()
+        if not np.isfinite(w_sum) or w_sum <= 0.0:
+            break
+        w = w / w_sum
+        contributions = w * (cov @ w)
+        variance = contributions.sum()
+        step_ok = w_prev is not None and np.sum((w - w_prev) ** 2) < tolerance
+        if step_ok and variance > 0.0 and np.allclose(contributions / variance, b, rtol=0.0, atol=risk_tol):
+            return w
 
-            ctr = ctr - cov[i] * x_i + cov[i] * x_tilde
-            sigma_x = sigma_x * sigma_x - 2 * x_i * cov[i].dot(x) + x_i * x_i * var[i]
-            x[i] = x_tilde
-            sigma_x = np.sqrt(sigma_x + 2 * x_tilde * cov[i].dot(x) - x_tilde * x_tilde * var[i])
-
-        # check convergence
-        if np.power((x - x0) / x.sum(), 2).sum() < tolerance:
-            return x / x.sum()
-
-        x0 = x.copy()
+        w_prev = w
+        scale = np.sqrt(max(float(y @ ctr), 0.0))
+        if scale > 0.0:
+            y = y / scale
+            ctr = ctr / scale
 
     # no solution found
     raise ValueError(f"No solution found after {maximum_iterations} iterations.")
@@ -2662,7 +2702,7 @@ def calc_erc_weights(
 
     Args:
         * returns (DataFrame): Returns for multiple securities with unique column labels.
-        * initial_weights (array-like): Starting asset weights [default inverse vol].
+        * initial_weights (array-like): Starting asset weights [default automatic].
         * risk_weights (array-like): Finite, nonnegative relative risk targets, one per
           return column and with at least one positive value [default equal weight].
           Targets follow the order of ``returns.columns``, including when passed as a
