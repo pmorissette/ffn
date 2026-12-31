@@ -2513,8 +2513,12 @@ def calc_mean_var_weights(returns, weight_bounds=(0.0, 1.0), rf=0.0, covar_metho
 
     n = len(returns.columns)
 
-    # expected return defaults to mean return by default
-    exp_rets = returns.mean()
+    # Widen float16 before estimating either moment. Older pandas can round
+    # the expected returns to float16 even when covariance uses float64.
+    sample = returns
+    if any(_volatility_dtype(dtype) != dtype for dtype in returns.dtypes):
+        sample = _widen_float_returns(pd.DataFrame(returns, copy=False), _volatility_dtype)
+    exp_rets = sample.mean()
     has_missing_exp_rets = exp_rets.hasnans
     # Preserve pandas' nullable-missing failure path before the optimizer.
     if not has_missing_exp_rets:
@@ -2525,7 +2529,7 @@ def calc_mean_var_weights(returns, weight_bounds=(0.0, 1.0), rf=0.0, covar_metho
 
     # calc covariance matrix
     if covar_method == "ledoit-wolf":
-        covar = _calc_ledoit_wolf_covariance(returns)
+        covar = _calc_ledoit_wolf_covariance(sample)
     elif covar_method == "standard":
         covar = _calc_standard_covariance(returns)
     else:
