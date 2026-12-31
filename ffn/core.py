@@ -2891,20 +2891,22 @@ def get_num_days_required(offset, period="d", perc_required=0.90, annualization_
             period is 'y'.
 
     Raises:
-        * ValueError: If ``perc_required`` is outside [0, 1], if
-            ``annualization_factor`` is not positive and finite when
-            ``period`` is 'y', or if ``offset`` is negative. A negative
-            requirement would make any amount of data look sufficient.
+        * ValueError: If ``perc_required`` is not a real number in [0, 1],
+            ``annualization_factor`` is not a positive, finite real number
+            when ``period`` is 'y', or the offset produces a missing or
+            negative lookback.
 
     """
-    if not 0 <= perc_required <= 1:
+    if np.iscomplexobj(perc_required) or pd.isna(perc_required) or not 0 <= perc_required <= 1:
         raise ValueError("perc_required must be between 0 and 1")
-    if period == "y" and not (annualization_factor > 0 and isfinite(annualization_factor)):
+    if period == "y" and (np.iscomplexobj(annualization_factor) or pd.isna(annualization_factor) or not (annualization_factor > 0 and isfinite(annualization_factor))):
         raise ValueError("annualization_factor must be positive and finite")
     x = pd.to_datetime("2010-01-01")
     delta = x - (x - offset)
+    if pd.isna(delta):
+        raise ValueError("offset must not be missing")
     if delta.days < 0:
-        raise ValueError("offset must not be negative")
+        raise ValueError("offset must not move the lookback start after the reference date")
     # convert to 'trading days' - rough guestimate
     days = delta.days * 0.69
 
