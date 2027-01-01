@@ -4496,7 +4496,7 @@ def _reduce_returns(returns, fn):
         returns = pd.DataFrame(returns) if np.ndim(returns) > 1 else pd.Series(returns)
 
     if isinstance(returns, pd.DataFrame):
-        return pd.Series([fn(_observed_values(returns.iloc[:, i])) for i in range(returns.shape[1])], index=returns.columns, dtype=float)
+        return pd.Series([fn(_observed_values(column)) for _, column in returns.items()], index=returns.columns, dtype=float)
     return fn(_observed_values(returns))
 
 
@@ -4966,7 +4966,7 @@ def _reduce_with_benchmark(returns, benchmark_returns, fn):
         return fn(values[paired], benchmark[paired])
 
     if isinstance(returns, pd.DataFrame):
-        return pd.Series([reduce(returns.iloc[:, i]) for i in range(returns.shape[1])], index=returns.columns, dtype=float)
+        return pd.Series([reduce(column) for _, column in returns.items()], index=returns.columns, dtype=float)
     return reduce(returns)
 
 

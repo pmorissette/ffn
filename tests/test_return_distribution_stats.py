@@ -324,3 +324,11 @@ def test_values_match_empyrical_reloaded():
     assert returns.calc_conditional_value_at_risk() == pytest.approx(-0.063)
     assert returns.calc_conditional_value_at_risk(cutoff=0.1) == pytest.approx(-0.05833333333333333)
     assert returns.calc_stability() == pytest.approx(0.5879117296650365)
+
+
+def test_omega_ratio_duplicate_columns():
+    returns = pd.DataFrame([[0.02, -0.02], [-0.01, 0.01]], columns=["asset", "asset"])
+
+    result = ffn.calc_omega_ratio(returns)
+
+    pd.testing.assert_series_equal(result, pd.Series([2.0, 0.5], index=returns.columns))
