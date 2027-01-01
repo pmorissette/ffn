@@ -4260,6 +4260,46 @@ def _calc_sortino_ratio(er, nperiods, annualize=True):
     return res
 
 
+def _is_narrow_int_dtype(dtype, kind):
+    return getattr(dtype, "kind", None) == kind and getattr(dtype, "itemsize", None) in (1, 2, 4)
+
+
+def _excess_return_dtype(dtype, rate_dtype):
+    if getattr(rate_dtype, "kind", None) not in ("i", "u"):
+        return dtype
+    if _is_narrow_int_dtype(dtype, "u") or (_is_narrow_int_dtype(dtype, "i") and _is_narrow_int_dtype(rate_dtype, "u")):
+        is_nullable = isinstance(dtype, pd.api.extensions.ExtensionDtype) and not hasattr(dtype, "pyarrow_dtype")
+        return pd.Float64Dtype() if is_nullable else np.dtype("float64")
+    return dtype
+
+
+def _widen_excess_returns(returns, rate):
+    # Compare each column with its matching rate. In particular, a Decimal
+    # rate must not cause a conversion to float before subtraction.
+    rate_dtype = getattr(rate, "dtype", None)
+    if isinstance(rate, int) and not isinstance(rate, bool):
+        rate_dtype = np.dtype(int)
+    if isinstance(returns, pd.DataFrame):
+        if isinstance(rate, pd.DataFrame):
+            rate_dtypes = rate.dtypes
+            if not rate.columns.equals(returns.columns):
+                if not rate.columns.is_unique:
+                    return returns
+                rate_dtypes = rate_dtypes.reindex(returns.columns)
+        else:
+            rate_dtypes = [rate_dtype] * len(returns.columns)
+
+        result = returns
+        for i, (dtype, other) in enumerate(zip(returns.dtypes, rate_dtypes)):
+            target = _excess_return_dtype(dtype, other)
+            if target != dtype:
+                if result is returns:
+                    result = returns.copy(deep=False)
+                result.isetitem(i, returns.iloc[:, i].astype(target))
+        return result
+    return _widen_float_returns(returns, lambda dtype: _excess_return_dtype(dtype, rate_dtype))
+
+
 def to_excess_returns(returns, rf, nperiods=None):
     """
     Given a series of returns, it will return the excess returns over rf.
@@ -4267,8 +4307,13 @@ def to_excess_returns(returns, rf, nperiods=None):
     A Series risk-free return is aligned to the return index. For DataFrame
     returns, it is subtracted from every column by date. Float16 returns
     are promoted to float64 before subtraction to preserve small excess returns.
-    Without a supplied or inferable frequency, a scalar rate is subtracted
-    directly as a per-period rate.
+    When subtracting integer rates, unsigned returns up to 32 bits (uint8/uint16/uint32 and nullable
+    UInt8/UInt16/UInt32), and narrow signed integer returns paired with narrow
+    unsigned rates, are promoted to floating point before subtraction so
+    negative excess returns do not wrap around. 64-bit unsigned inputs
+    (uint64/UInt64) retain native pandas/NumPy behavior. Without a supplied or
+    inferable frequency, a scalar rate is subtracted directly as a per-period
+    rate.
 
     Args:
         * returns (Series, DataFrame): Returns
@@ -4295,6 +4340,12 @@ def to_excess_returns(returns, rf, nperiods=None):
 
     # Small float16 moves can lose the rate adjustment or square to zero in risk ratios.
     returns = _widen_float_returns(returns, _volatility_dtype)
+    if isinstance(_rf, (int, np.integer)) and not isinstance(_rf, (bool, np.timedelta64)) and _rf == 0:
+        return returns - _rf
+
+    if isinstance(returns, int) and not isinstance(returns, bool) and isinstance(_rf, np.integer) and _is_narrow_int_dtype(_rf.dtype, "u"):
+        return returns - int(_rf)
+    returns = _widen_excess_returns(returns, _rf)
     if isinstance(_rf, pd.Series):
         return _diff_returns(returns, _rf)
 
