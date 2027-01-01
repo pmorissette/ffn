@@ -724,7 +724,7 @@ class PerformanceStats:
             # year and years after an empty year, use calc_ytd's daily baseline.
             for i, (idx, value) in enumerate(zip(yr.index, yr.array)):
                 if pd.isna(value) and pd.notna(yp.iloc[i]):
-                    value = calc_ytd(report_prices.loc[:idx], yp.iloc[: i + 1])
+                    value = calc_ytd(report_prices.loc[: str(idx.year)], yp.iloc[: i + 1])
                 self.return_table[idx.year][13] = np.nan if pd.isna(value) else value
 
         # The 3m, 6m and monthly-moment gates guard only their own statistics; the
