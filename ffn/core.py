@@ -614,10 +614,13 @@ class PerformanceStats:
 
         # Will calculate daily figures only if the input data has at least daily frequency or higher (e.g hourly)
         # Rather < 2 days than <= 1 days in case of data taken at different hours of the days
+        daily_moments = None
         if typical_period < pd.Timedelta("2 days"):
+            # Widen float16 returns so higher moments do not overflow or underflow to NaN.
+            daily_moments = _widen_float_returns(r, _volatility_dtype)
             with np.errstate(invalid="ignore"):
-                self.daily_mean = r.mean() * self.annualization_factor
-                self.daily_vol = r.std(ddof=1) * np.sqrt(self.annualization_factor)
+                self.daily_mean = daily_moments.mean() * self.annualization_factor
+                self.daily_vol = daily_moments.std(ddof=1) * np.sqrt(self.annualization_factor)
 
             if isinstance(self.rf, _FLOATING_SCALAR_TYPES):
                 rf = self.rf
@@ -628,8 +631,8 @@ class PerformanceStats:
             self.daily_sharpe = _calc_sharpe(er, nperiods=self.annualization_factor)
             self.daily_sortino = _calc_sortino_ratio(er, nperiods=self.annualization_factor)
 
-            self.best_day = r.max()
-            self.worst_day = r.min()
+            self.best_day = daily_moments.max()
+            self.worst_day = daily_moments.min()
 
         self.cagr = calc_cagr(observed_prices)
         self.incep = self.cagr
@@ -647,11 +650,11 @@ class PerformanceStats:
         # the monthly and yearly statistics, which apply their own length gates.
         if typical_period < pd.Timedelta("2 days") and len(r) >= 4:
             with np.errstate(invalid="ignore"):
-                self.daily_skew = r.skew()
+                self.daily_skew = daily_moments.skew()
 
                 # if all zero/nan kurt fails division by zero
-                if len(r[(~pd.isna(r)) & (r != 0)]) > 0:
-                    self.daily_kurt = r.kurt()
+                if len(daily_moments[(~pd.isna(daily_moments)) & (daily_moments != 0)]) > 0:
+                    self.daily_kurt = daily_moments.kurt()
 
         # stats using monthly data
         self.monthly_returns = self.monthly_prices.to_returns()
@@ -686,10 +689,12 @@ class PerformanceStats:
             periodic_rf = periodic_rf[periodic_rf.index <= self.end]
         # Will calculate monthly figures only if the input data has at least monthly frequency or higher (e.g daily)
         # Rather < 32 days than <= 31 days in case of data taken at different hours of the days
+        monthly_moments = None
         if typical_period < pd.Timedelta("32 days"):
+            monthly_moments = _widen_float_returns(mr, _volatility_dtype)
             with np.errstate(invalid="ignore"):
-                self.monthly_mean = mr.mean() * 12
-                self.monthly_vol = mr.std(ddof=1) * np.sqrt(12)
+                self.monthly_mean = monthly_moments.mean() * 12
+                self.monthly_vol = monthly_moments.std(ddof=1) * np.sqrt(12)
 
             if isinstance(self.rf, _FLOATING_SCALAR_TYPES):
                 rf = self.rf
@@ -699,16 +704,16 @@ class PerformanceStats:
             er = mr.to_excess_returns(rf, nperiods=12)
             self.monthly_sharpe = _calc_sharpe(er, nperiods=12)
             self.monthly_sortino = _calc_sortino_ratio(er, nperiods=12)
-            self.best_month = mr.max()
-            self.worst_month = mr.min()
+            self.best_month = monthly_moments.max()
+            self.worst_month = monthly_moments.min()
 
-            up_months = mr[mr > 0]
+            up_months = monthly_moments[monthly_moments > 0]
             # gaps in the data leave NaN returns, which are neither wins nor losses
-            month_count = mr.count()
+            month_count = monthly_moments.count()
             if month_count > 0:
                 self.pos_month_perc = len(up_months) / float(month_count)
             self.avg_up_month = up_months.mean()
-            self.avg_down_month = mr[mr <= 0].mean()
+            self.avg_down_month = monthly_moments[monthly_moments <= 0].mean()
 
             # Preserve NumPy scalar precision when populating the return table.
             for idx, value in zip(mr.index, mr.array):
@@ -736,11 +741,11 @@ class PerformanceStats:
 
         if typical_period < pd.Timedelta("32 days") and len(mr) >= 4:
             with np.errstate(invalid="ignore"):
-                self.monthly_skew = mr.skew()
+                self.monthly_skew = monthly_moments.skew()
 
                 # if all zero/nan kurt fails division by zero
-                if len(mr[(~pd.isna(mr)) & (mr != 0)]) > 0:
-                    self.monthly_kurt = mr.kurt()
+                if len(monthly_moments[(~pd.isna(monthly_moments)) & (monthly_moments != 0)]) > 0:
+                    self.monthly_kurt = monthly_moments.kurt()
 
         if typical_period < pd.Timedelta("185 days"):
             denom = _lookback_prices(dp, 6)
@@ -760,9 +765,10 @@ class PerformanceStats:
             if len(denom) > 0:
                 self.one_year = _endpoint_price_ratio(dp, denom.iloc[-1], dp.iloc[-1]) - 1
 
+            yearly_moments = _widen_float_returns(yr, _volatility_dtype)
             with np.errstate(invalid="ignore"):
-                self.yearly_mean = yr.mean()
-                self.yearly_vol = yr.std(ddof=1)
+                self.yearly_mean = yearly_moments.mean()
+                self.yearly_vol = yearly_moments.std(ddof=1)
 
             if isinstance(self.rf, _FLOATING_SCALAR_TYPES):
                 rf = self.rf
@@ -774,12 +780,12 @@ class PerformanceStats:
             self.yearly_sharpe = _calc_sharpe(er, nperiods=1)
             self.yearly_sortino = _calc_sortino_ratio(er, nperiods=1)
 
-            self.best_year = yr.max()
-            self.worst_year = yr.min()
+            self.best_year = yearly_moments.max()
+            self.worst_year = yearly_moments.min()
 
-            year_count = yr.count()
+            year_count = yearly_moments.count()
             if year_count > 0:
-                self.win_year_perc = len(yr[yr > 0]) / float(year_count)
+                self.win_year_perc = len(yearly_moments[yearly_moments > 0]) / float(year_count)
 
             # need enough monthly bins for at least one twelve-month window
             if mr.size > 12:
@@ -800,11 +806,11 @@ class PerformanceStats:
                 return
 
             with np.errstate(invalid="ignore"):
-                self.yearly_skew = yr.skew()
+                self.yearly_skew = yearly_moments.skew()
 
                 # if all zero/nan kurt fails division by zero
-                if len(yr[(~pd.isna(yr)) & (yr != 0)]) > 0:
-                    self.yearly_kurt = yr.kurt()
+                if len(yearly_moments[(~pd.isna(yearly_moments)) & (yearly_moments != 0)]) > 0:
+                    self.yearly_kurt = yearly_moments.kurt()
 
         if typical_period < pd.Timedelta("1828 days"):
             if len(yr) < 5:
