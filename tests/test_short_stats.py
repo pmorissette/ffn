@@ -278,6 +278,54 @@ def test_intraday_short_return_table_uses_opening_equity():
     assert stats.return_table.loc[2024, "YTD"] == pytest.approx(stats.ytd)
 
 
+def test_intraday_short_return_table_ytd_includes_year_end_bars():
+    dates = pd.to_datetime(["2024-01-02 09:30", "2024-01-02 16:00", "2024-12-27 16:00", "2024-12-30 16:00", "2024-12-31 16:00", "2025-01-02 16:00"])
+    prices = pd.Series([100.0, 105.0, 97.0, 95.0, 90.0, 80.0], index=dates, name="spy")
+
+    stats = prices.calc_stats(short=True)
+    equity = prices.to_short_prices()
+    expected_2024 = equity.loc["2024"].iloc[-1] / equity.loc["2024"].iloc[0] - 1
+    expected_2025 = equity.loc["2025"].iloc[-1] / equity.loc["2024"].iloc[-1] - 1
+
+    assert stats.return_table.loc[2024, "YTD"] == pytest.approx(expected_2024)
+    assert stats.return_table.loc[2025, "YTD"] == pytest.approx(expected_2025)
+
+    single_year = prices.iloc[:-1].calc_stats(short=True)
+    assert single_year.return_table.loc[2024, "YTD"] == pytest.approx(single_year.ytd)
+    assert single_year.return_table.loc[2024, "YTD"] == pytest.approx(expected_2024)
+
+
+@pytest.mark.parametrize("tz", [None, "UTC", "America/New_York", "Asia/Kolkata"])
+def test_intraday_short_return_table_ytd_preserves_timezone(tz):
+    dates = pd.to_datetime(["2024-01-02 05:00", "2024-12-30 05:00", "2024-12-31 05:00", "2025-01-02 05:00"]).tz_localize(tz)
+    prices = pd.Series([100.0, 95.0, 90.0, 80.0], index=dates, name="spy")
+
+    stats = prices.calc_stats(short=True)
+    equity = prices.to_short_prices()
+    expected_2024 = equity.iloc[2] / equity.iloc[0] - 1
+
+    assert stats.return_table.loc[2024, "YTD"] == pytest.approx(expected_2024)
+    long_stats = prices.calc_stats(short=False)
+    expected_long = prices.iloc[2] / prices.iloc[0] - 1
+    assert long_stats.return_table.loc[2024, "YTD"] == pytest.approx(expected_long)
+
+
+def test_intraday_short_return_table_ytd_dec31_only_and_after_empty_year():
+    dec31_only = pd.Series([100.0, 90.0, 80.0], index=pd.to_datetime(["2024-12-31 09:30", "2024-12-31 16:00", "2025-01-02 16:00"]))
+    stats = dec31_only.calc_stats(short=True)
+    assert stats.return_table.loc[2024, "YTD"] == pytest.approx(0.10)
+    assert stats.return_table.loc[2025, "YTD"] == pytest.approx(1 / 9)
+
+    dates = pd.bdate_range("2023-11-01 16:00", "2023-12-29 16:00").union(pd.DatetimeIndex(["2025-12-30 16:00", "2025-12-31 16:00"]))
+    gapped = pd.Series(np.linspace(100.0, 80.0, len(dates)), index=dates)
+    gapped_stats = gapped.calc_stats(short=True)
+    equity = gapped.to_short_prices()
+    expected_2025 = equity.iloc[-1] / equity.iloc[-2] - 1
+    assert pd.isna(gapped_stats.return_table.loc[2024, "YTD"])
+    assert gapped_stats.return_table.loc[2025, "YTD"] == pytest.approx(expected_2025)
+    assert gapped_stats.return_table.loc[2025, "YTD"] == pytest.approx(gapped_stats.ytd)
+
+
 def test_group_short_plot_keeps_equity_wiped_out_before_shared_calendar():
     dates = pd.bdate_range("2024-01-01", periods=5)
     short = pd.Series([100.0, 250.0, 100.0, 90.0, 80.0], dates, name="short")
