@@ -375,3 +375,12 @@ def test_values_match_empyrical_reloaded():
     assert returns.calc_alpha(market, rf=0.03, nperiods=12) == pytest.approx(0.15602695184854087)
     assert returns.calc_up_capture(market, nperiods=12) == pytest.approx(1.727647276052826)
     assert returns.calc_down_capture(market, nperiods=12) == pytest.approx(-1.0097380062262953)
+
+
+def test_batting_average_duplicate_columns():
+    returns = pd.concat([BENCHMARK, BENCHMARK + 0.01], axis=1)
+    returns.columns = pd.Index(["asset", "asset"], name="portfolio")
+
+    result = ffn.calc_batting_average(returns, BENCHMARK)
+
+    pd.testing.assert_series_equal(result, pd.Series([0.0, 1.0], index=returns.columns))

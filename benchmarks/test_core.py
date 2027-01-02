@@ -247,3 +247,17 @@ def test_calc_ftca(benchmark, assets):
     assert list(result) == list(range(1, len(result) + 1))
     assert len(members) == assets
     assert set(members) == set(returns.columns)
+
+
+@pytest.mark.benchmark(group="returns")
+def test_omega_ratio(benchmark, returns):
+    result = benchmark(ffn.calc_omega_ratio, returns)
+
+    assert result.index.equals(returns.columns)
+
+
+@pytest.mark.benchmark(group="returns")
+def test_batting_average(benchmark, returns):
+    result = benchmark(ffn.calc_batting_average, returns, returns.iloc[:, 0])
+
+    assert result.index.equals(returns.columns)
