@@ -614,10 +614,13 @@ class PerformanceStats:
 
         # Will calculate daily figures only if the input data has at least daily frequency or higher (e.g hourly)
         # Rather < 2 days than <= 1 days in case of data taken at different hours of the days
+        daily_moments = None
         if typical_period < pd.Timedelta("2 days"):
+            # Widen float16 returns so higher moments do not overflow or underflow to NaN.
+            daily_moments = _widen_float_returns(r, _volatility_dtype)
             with np.errstate(invalid="ignore"):
-                self.daily_mean = r.mean() * self.annualization_factor
-                self.daily_vol = r.std(ddof=1) * np.sqrt(self.annualization_factor)
+                self.daily_mean = daily_moments.mean() * self.annualization_factor
+                self.daily_vol = daily_moments.std(ddof=1) * np.sqrt(self.annualization_factor)
 
             if isinstance(self.rf, _FLOATING_SCALAR_TYPES):
                 rf = self.rf
@@ -628,8 +631,8 @@ class PerformanceStats:
             self.daily_sharpe = _calc_sharpe(er, nperiods=self.annualization_factor)
             self.daily_sortino = _calc_sortino_ratio(er, nperiods=self.annualization_factor)
 
-            self.best_day = r.max()
-            self.worst_day = r.min()
+            self.best_day = daily_moments.max()
+            self.worst_day = daily_moments.min()
 
         self.cagr = calc_cagr(observed_prices)
         self.incep = self.cagr
@@ -647,11 +650,11 @@ class PerformanceStats:
         # the monthly and yearly statistics, which apply their own length gates.
         if typical_period < pd.Timedelta("2 days") and len(r) >= 4:
             with np.errstate(invalid="ignore"):
-                self.daily_skew = r.skew()
+                self.daily_skew = daily_moments.skew()
 
                 # if all zero/nan kurt fails division by zero
-                if len(r[(~pd.isna(r)) & (r != 0)]) > 0:
-                    self.daily_kurt = r.kurt()
+                if len(daily_moments[(~pd.isna(daily_moments)) & (daily_moments != 0)]) > 0:
+                    self.daily_kurt = daily_moments.kurt()
 
         # stats using monthly data
         self.monthly_returns = self.monthly_prices.to_returns()
@@ -686,10 +689,12 @@ class PerformanceStats:
             periodic_rf = periodic_rf[periodic_rf.index <= self.end]
         # Will calculate monthly figures only if the input data has at least monthly frequency or higher (e.g daily)
         # Rather < 32 days than <= 31 days in case of data taken at different hours of the days
+        monthly_moments = None
         if typical_period < pd.Timedelta("32 days"):
+            monthly_moments = _widen_float_returns(mr, _volatility_dtype)
             with np.errstate(invalid="ignore"):
-                self.monthly_mean = mr.mean() * 12
-                self.monthly_vol = mr.std(ddof=1) * np.sqrt(12)
+                self.monthly_mean = monthly_moments.mean() * 12
+                self.monthly_vol = monthly_moments.std(ddof=1) * np.sqrt(12)
 
             if isinstance(self.rf, _FLOATING_SCALAR_TYPES):
                 rf = self.rf
@@ -699,16 +704,16 @@ class PerformanceStats:
             er = mr.to_excess_returns(rf, nperiods=12)
             self.monthly_sharpe = _calc_sharpe(er, nperiods=12)
             self.monthly_sortino = _calc_sortino_ratio(er, nperiods=12)
-            self.best_month = mr.max()
-            self.worst_month = mr.min()
+            self.best_month = monthly_moments.max()
+            self.worst_month = monthly_moments.min()
 
-            up_months = mr[mr > 0]
+            up_months = monthly_moments[monthly_moments > 0]
             # gaps in the data leave NaN returns, which are neither wins nor losses
-            month_count = mr.count()
+            month_count = monthly_moments.count()
             if month_count > 0:
                 self.pos_month_perc = len(up_months) / float(month_count)
             self.avg_up_month = up_months.mean()
-            self.avg_down_month = mr[mr <= 0].mean()
+            self.avg_down_month = monthly_moments[monthly_moments <= 0].mean()
 
             # Preserve NumPy scalar precision when populating the return table.
             for idx, value in zip(mr.index, mr.array):
@@ -724,7 +729,7 @@ class PerformanceStats:
             # year and years after an empty year, use calc_ytd's daily baseline.
             for i, (idx, value) in enumerate(zip(yr.index, yr.array)):
                 if pd.isna(value) and pd.notna(yp.iloc[i]):
-                    value = calc_ytd(report_prices.loc[:idx], yp.iloc[: i + 1])
+                    value = calc_ytd(report_prices.loc[: str(idx.year)], yp.iloc[: i + 1])
                 self.return_table[idx.year][13] = np.nan if pd.isna(value) else value
 
         # The 3m, 6m and monthly-moment gates guard only their own statistics; the
@@ -736,11 +741,11 @@ class PerformanceStats:
 
         if typical_period < pd.Timedelta("32 days") and len(mr) >= 4:
             with np.errstate(invalid="ignore"):
-                self.monthly_skew = mr.skew()
+                self.monthly_skew = monthly_moments.skew()
 
                 # if all zero/nan kurt fails division by zero
-                if len(mr[(~pd.isna(mr)) & (mr != 0)]) > 0:
-                    self.monthly_kurt = mr.kurt()
+                if len(monthly_moments[(~pd.isna(monthly_moments)) & (monthly_moments != 0)]) > 0:
+                    self.monthly_kurt = monthly_moments.kurt()
 
         if typical_period < pd.Timedelta("185 days"):
             denom = _lookback_prices(dp, 6)
@@ -760,9 +765,10 @@ class PerformanceStats:
             if len(denom) > 0:
                 self.one_year = _endpoint_price_ratio(dp, denom.iloc[-1], dp.iloc[-1]) - 1
 
+            yearly_moments = _widen_float_returns(yr, _volatility_dtype)
             with np.errstate(invalid="ignore"):
-                self.yearly_mean = yr.mean()
-                self.yearly_vol = yr.std(ddof=1)
+                self.yearly_mean = yearly_moments.mean()
+                self.yearly_vol = yearly_moments.std(ddof=1)
 
             if isinstance(self.rf, _FLOATING_SCALAR_TYPES):
                 rf = self.rf
@@ -774,12 +780,12 @@ class PerformanceStats:
             self.yearly_sharpe = _calc_sharpe(er, nperiods=1)
             self.yearly_sortino = _calc_sortino_ratio(er, nperiods=1)
 
-            self.best_year = yr.max()
-            self.worst_year = yr.min()
+            self.best_year = yearly_moments.max()
+            self.worst_year = yearly_moments.min()
 
-            year_count = yr.count()
+            year_count = yearly_moments.count()
             if year_count > 0:
-                self.win_year_perc = len(yr[yr > 0]) / float(year_count)
+                self.win_year_perc = len(yearly_moments[yearly_moments > 0]) / float(year_count)
 
             # need enough monthly bins for at least one twelve-month window
             if mr.size > 12:
@@ -800,11 +806,11 @@ class PerformanceStats:
                 return
 
             with np.errstate(invalid="ignore"):
-                self.yearly_skew = yr.skew()
+                self.yearly_skew = yearly_moments.skew()
 
                 # if all zero/nan kurt fails division by zero
-                if len(yr[(~pd.isna(yr)) & (yr != 0)]) > 0:
-                    self.yearly_kurt = yr.kurt()
+                if len(yearly_moments[(~pd.isna(yearly_moments)) & (yearly_moments != 0)]) > 0:
+                    self.yearly_kurt = yearly_moments.kurt()
 
         if typical_period < pd.Timedelta("1828 days"):
             if len(yr) < 5:
@@ -4254,6 +4260,62 @@ def _calc_sortino_ratio(er, nperiods, annualize=True):
     return res
 
 
+def _is_narrow_int_dtype(dtype, kind):
+    return getattr(dtype, "kind", None) == kind and getattr(dtype, "itemsize", None) in (1, 2, 4)
+
+
+def _exact_excess_dtype(dtype, rate_dtype):
+    kind = getattr(dtype, "kind", None)
+    rate_kind = getattr(rate_dtype, "kind", None)
+    if kind in ("i", "u") and rate_kind in ("i", "u") and ((kind == "u" and dtype.itemsize == 8) or (rate_kind == "u" and rate_dtype.itemsize == 8)):
+        return np.dtype(object)
+    return dtype
+
+
+def _excess_return_dtype(dtype, rate_dtype):
+    exact_dtype = _exact_excess_dtype(dtype, rate_dtype)
+    if exact_dtype != dtype:
+        return exact_dtype
+    if getattr(rate_dtype, "kind", None) not in ("i", "u"):
+        return dtype
+    if _is_narrow_int_dtype(dtype, "u") or (_is_narrow_int_dtype(dtype, "i") and _is_narrow_int_dtype(rate_dtype, "u")):
+        is_nullable = isinstance(dtype, pd.api.extensions.ExtensionDtype) and not hasattr(dtype, "pyarrow_dtype")
+        return pd.Float64Dtype() if is_nullable else np.dtype("float64")
+    return dtype
+
+
+def _widen_excess_returns(returns, rate, target_dtype):
+    # Compare each column with its matching rate. In particular, a Decimal
+    # rate must not cause a conversion to float before subtraction.
+    rate_dtype = getattr(rate, "dtype", None)
+    if isinstance(rate, int) and not isinstance(rate, bool):
+        rate_dtype = np.dtype(int)
+    if isinstance(returns, pd.DataFrame):
+        if isinstance(rate, pd.DataFrame):
+            rate_dtypes = rate.dtypes
+            if not rate.columns.equals(returns.columns):
+                if not rate.columns.is_unique:
+                    return returns
+                rate_dtypes = rate_dtypes.reindex(returns.columns)
+        else:
+            rate_dtypes = [rate_dtype] * len(returns.columns)
+
+        result = returns
+        for i, (dtype, other) in enumerate(zip(returns.dtypes, rate_dtypes)):
+            target = target_dtype(dtype, other)
+            if target != dtype:
+                if result is returns:
+                    result = returns.copy(deep=False)
+                result.isetitem(i, returns.iloc[:, i].astype(target))
+        return result
+    if isinstance(rate, pd.DataFrame):
+        dtype = getattr(returns, "dtype", None)
+        if any(target_dtype(dtype, other) == np.dtype(object) for other in rate.dtypes):
+            return returns.astype(object)
+        return returns
+    return _widen_float_returns(returns, lambda dtype: target_dtype(dtype, rate_dtype))
+
+
 def to_excess_returns(returns, rf, nperiods=None):
     """
     Given a series of returns, it will return the excess returns over rf.
@@ -4261,6 +4323,11 @@ def to_excess_returns(returns, rf, nperiods=None):
     A Series risk-free return is aligned to the return index. For DataFrame
     returns, it is subtracted from every column by date. Float16 returns
     are promoted to float64 before subtraction to preserve small excess returns.
+    When subtracting integer rates, unsigned returns up to 32 bits (uint8/uint16/uint32 and nullable
+    UInt8/UInt16/UInt32), and narrow signed integer returns paired with narrow
+    unsigned rates, are promoted to floating point before subtraction so
+    negative excess returns do not wrap around. Integer pairs involving a
+    64-bit unsigned operand use Python integers to keep differences exact.
     Without a supplied or inferable frequency, a scalar rate is subtracted
     directly as a per-period rate.
 
@@ -4289,11 +4356,26 @@ def to_excess_returns(returns, rf, nperiods=None):
 
     # Small float16 moves can lose the rate adjustment or square to zero in risk ratios.
     returns = _widen_float_returns(returns, _volatility_dtype)
+    if isinstance(_rf, (int, np.integer)) and not isinstance(_rf, (bool, np.timedelta64)) and _rf == 0:
+        return returns - _rf
+
+    if isinstance(returns, int) and not isinstance(returns, bool) and isinstance(_rf, np.unsignedinteger):
+        return returns - int(_rf)
+    widened = _widen_excess_returns(returns, _rf, _excess_return_dtype)
+    if isinstance(_rf, np.integer) and not isinstance(_rf, np.timedelta64):
+        if isinstance(widened, pd.DataFrame):
+            exact = widened is not returns and any(new == object and old != object for new, old in zip(widened.dtypes, returns.dtypes))
+        else:
+            exact = widened is not returns and (getattr(widened, "dtype", None) == object or isinstance(widened, int))
+        if exact:
+            _rf = int(_rf)
+    else:
+        _rf = _widen_excess_returns(_rf, returns, _exact_excess_dtype)
     if isinstance(_rf, pd.Series):
-        return _diff_returns(returns, _rf)
+        return _diff_returns(widened, _rf)
 
     # Retain native column broadcasting for a DataFrame risk-free input.
-    return returns - _rf
+    return widened - _rf
 
 
 def calc_calmar_ratio(prices):
@@ -5462,17 +5544,18 @@ def calc_deflated_sharpe_ratio(returns, trial_sharpe_ratios, rf=0.0, nperiods=No
     # must be too. A Series risk-free rate can align away observations that the
     # raw return series still counts, and len() counts missing ones as well.
     n = excess_returns.count()
-    if n < 3 or pd.isnull(sr):
+    if n < 4 or pd.isnull(sr):
         return np.nan
 
     # Use excess-return range instead of standard deviation so constant inputs are
     # not obscured by accumulated rounding error. The bounded tolerance also handles
     # cancellation residue from a varying risk-free return without growing with n.
-    spread = float(excess_returns.max() - excess_returns.min())
+    with np.errstate(over="ignore", invalid="ignore"):
+        spread = float(excess_returns.max() - excess_returns.min())
     if isinstance(rf, pd.Series):
         # Only paired returns can contribute rounding error to the excess sample.
         returns = returns.align(rf)[0].where(excess_returns.notna())
-    scale = max(float(np.abs(returns).max()), float(np.abs(excess_returns).max()))
+    scale = max(float(np.abs(returns.dropna()).max()), float(np.abs(excess_returns.dropna()).max()))
     if not spread > 4 * np.finfo(float).eps * scale:
         return np.nan
 
@@ -5490,9 +5573,13 @@ def calc_deflated_sharpe_ratio(returns, trial_sharpe_ratios, rf=0.0, nperiods=No
     # Probabilistic Sharpe ratio of the winner against that hurdle,
     # adjusted for the skew and kurtosis of the same excess returns
     skew = excess_returns.skew()
-    kurtosis = excess_returns.kurt() + 3.0  # pandas reports excess kurtosis
-    variance_adj = 1 - skew * sr + (kurtosis - 1) / 4 * sr**2
-    if not variance_adj > 0:
+    excess_kurt = excess_returns.kurt()
+    if pd.isna(skew) or pd.isna(excess_kurt):
+        return np.nan
+    kurtosis = float(excess_kurt) + 3.0  # pandas reports excess kurtosis
+    with np.errstate(over="ignore", invalid="ignore"):
+        variance_adj = 1 - float(skew) * sr + (kurtosis - 1) / 4 * sr**2
+    if pd.isna(variance_adj) or not variance_adj > 0:
         return np.nan
     return scipy.stats.norm.cdf((sr - sr0) * np.sqrt(n - 1) / np.sqrt(variance_adj))
 
@@ -5782,36 +5869,48 @@ def _validate_var_hits(hits, *, chronological=False):
     return vals == 1.0
 
 
+def _coerce_var_float_series(values, name):
+    if not isinstance(values, pd.Series):
+        arr = np.ma.asarray(values)
+        if arr.ndim != 1:
+            raise ValueError(f"{name} must be 1-dimensional")
+        values = pd.Series(arr.data).mask(np.ma.getmaskarray(arr))
+    if getattr(values.dtype, "kind", None) in ("m", "M"):
+        if values.notna().any():
+            raise TypeError(f"{name} must contain real numbers")
+        return pd.Series(np.nan, index=values.index)
+    if values.dtype == object:
+        observed = values.dropna()
+        if any(isinstance(value, (complex, np.complexfloating, np.datetime64, np.timedelta64)) for value in observed):
+            raise TypeError(f"{name} must contain real numbers")
+        values = values.where(values.notna(), np.nan)
+    return values.astype(float)
+
+
 def _align_returns_and_var(returns, var):
     if isinstance(returns, pd.DataFrame) or np.iscomplexobj(returns):
         raise TypeError("returns must be a 1-d Series or array-like of real numbers")
-    if isinstance(returns, pd.Series):
-        ret = returns.astype(float)
-    else:
-        ret_arr = np.ma.asarray(returns, dtype=float).filled(np.nan)
-        if ret_arr.ndim != 1:
-            raise ValueError("returns must be 1-dimensional")
-        ret = pd.Series(ret_arr, dtype=float)
+    ret = _coerce_var_float_series(returns, "returns")
 
     if isinstance(var, pd.DataFrame) or np.iscomplexobj(var):
         raise TypeError("var must be a real scalar, 1-d Series, or 1-d array-like")
     if isinstance(var, (bool, np.bool_)):
         raise TypeError("var must be numeric, not bool")
-    if np.isscalar(var):
-        v = pd.Series(float(var), index=ret.index, dtype=float)
+    if var is None or var is pd.NA or var is pd.NaT or np.isscalar(var):
+        scalar_val = np.nan if pd.api.types.is_scalar(var) and pd.isna(var) else float(var)
+        v = pd.Series(scalar_val, index=ret.index, dtype=float)
     elif isinstance(returns, pd.Series) and isinstance(var, pd.Series):
         if not ret.index.is_unique or not var.index.is_unique:
             raise ValueError("returns and var must have unique indexes for label alignment")
-        ret, v = ret.align(var.astype(float), join="inner")
+        ret, v = ret.align(_coerce_var_float_series(var, "var"), join="inner")
     else:
-        v_arr = np.ma.asarray(var, dtype=float).filled(np.nan)
-        if v_arr.ndim != 1:
-            raise ValueError("var must be 1-dimensional")
-        if v_arr.size != ret.size:
+        v = _coerce_var_float_series(var, "var")
+        if v.size != ret.size:
             raise ValueError("returns and var must have the same length")
         if isinstance(var, pd.Series):
             ret.index = var.index
-        v = pd.Series(v_arr, index=ret.index, dtype=float)
+        else:
+            v.index = ret.index
 
     valid = ret.notna() & v.notna()
     ret, v = ret.loc[valid], v.loc[valid]

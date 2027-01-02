@@ -6143,6 +6143,97 @@ def test_calc_deflated_sharpe_ratio_repeated_dates_with_missing_rate():
     assert ffn.calc_deflated_sharpe_ratio(returns, [1, 0, 2], rf=rf, nperiods=252) == approx(0.8493350275407454, rel=1e-13)
 
 
+@mark.parametrize("dtype", ["Float64", "Float32", "Int64", "Int32"])
+@mark.parametrize("use_pandas_method", [False, True], ids=["package", "pandas"])
+def test_calc_deflated_sharpe_ratio_nullable_three_valid_returns_nan(dtype, use_pandas_method):
+    """Nullable series with three valid observations have undefined kurtosis and return NaN."""
+    is_int = dtype.startswith("Int")
+    base = [2, -1, 4] if is_int else [0.02, -0.01, 0.015]
+    trials = pd.Series([0.0, 0.5, 1.0], dtype="float64")
+
+    # Three valid values: directly, after pd.NA filtering, and after Series rf alignment.
+    direct = pd.Series(base, dtype=dtype)
+    with_na = pd.Series([*base, pd.NA, pd.NA], dtype=dtype)
+    paired = pd.Series([*base, *base[:2]], dtype=dtype)
+    rf = pd.Series([0, 0, 0] if is_int else [0.001, 0.001, 0.001], index=paired.index[:3], dtype=dtype)
+
+    for case_name, series, rate in (
+        ("direct", direct, 0.0),
+        ("internal-na", with_na, 0.0),
+        ("series-rf", paired, rf),
+    ):
+        original = series.copy(deep=True)
+        if use_pandas_method:
+            result = series.calc_deflated_sharpe_ratio(trials, rf=rate, nperiods=252)
+        else:
+            result = ffn.calc_deflated_sharpe_ratio(series, trials, rf=rate, nperiods=252)
+        assert np.isnan(result), case_name
+        pd.testing.assert_series_equal(series, original)
+
+
+@mark.parametrize(
+    "values",
+    [
+        [1e80, 2e80, 3e80, 4e80],
+        [1e110, -1e110, 1e110, 1e110],
+        [1e-200, 2e-200, 3e-200, 4e-200],
+    ],
+    ids=["large-fourth-moment", "mixed-large-fourth-moment", "tiny-fourth-moment"],
+)
+def test_calc_deflated_sharpe_ratio_nullable_missing_higher_moments(values):
+    """Nullable Float64 series whose kurtosis evaluates to pd.NA return NaN instead of raising TypeError."""
+    trials = pd.Series([0.0, 0.5, 1.0], dtype="float64")
+    nullable = pd.Series(values, dtype="Float64")
+    numpy_series = pd.Series(values, dtype="float64")
+
+    expected = ffn.calc_deflated_sharpe_ratio(numpy_series, trials, nperiods=252)
+    assert np.isnan(expected)
+    assert np.isnan(ffn.calc_deflated_sharpe_ratio(nullable, trials, nperiods=252))
+    assert np.isnan(nullable.calc_deflated_sharpe_ratio(trials, nperiods=252))
+
+
+@mark.parametrize("dtype", ["Float64", "Float32", "Int64"])
+def test_calc_deflated_sharpe_ratio_nullable_valid_observations_match_numpy(dtype):
+    """Nullable series with at least four valid observations match the NumPy-backed result."""
+    is_int = dtype.startswith("Int")
+    values = [2, pd.NA, -1, 4, 1, pd.NA, 3] if is_int else [0.02, pd.NA, -0.01, 0.015, 0.03, pd.NA, 0.01]
+    rf_values = [0, 0, 0, 0, 0, 0, 0] if is_int else [0.001] * len(values)
+    nullable = pd.Series(values, dtype=dtype)
+    rf = pd.Series(rf_values, index=nullable.index, dtype=dtype)
+    reference = nullable.astype("float64")
+    rf_reference = rf.astype("float64")
+    trials = pd.Series([0.0, 0.5, 1.0], dtype="float64")
+    rel = 1e-6 if dtype == "Float32" else 1e-12
+
+    expected = ffn.calc_deflated_sharpe_ratio(reference, trials, rf=rf_reference, nperiods=252)
+    assert np.isfinite(expected)
+    assert ffn.calc_deflated_sharpe_ratio(nullable, trials, rf=rf, nperiods=252) == approx(expected, rel=rel)
+    assert nullable.calc_deflated_sharpe_ratio(trials, rf=rf, nperiods=252) == approx(expected, rel=rel)
+
+
+@mark.parametrize(
+    "values",
+    [
+        [0.02, None, -0.01, 0.015, 0.03],
+        [2, None, -1, 4, 1],
+    ],
+    ids=["floats-with-none", "ints-with-none"],
+)
+def test_calc_deflated_sharpe_ratio_object_series_with_none(values):
+    """Object series holding None entries skip them when computing the dispersion scale."""
+    returns = pd.Series(values, dtype=object)
+    reference = pd.Series(values, dtype="float64")
+    trials = pd.Series([0.0, 0.5, 1.0], dtype="float64")
+    rf = pd.Series([0.001] * len(values), index=returns.index, dtype="float64")
+
+    expected_scalar_rf = ffn.calc_deflated_sharpe_ratio(reference, trials, nperiods=252)
+    expected_series_rf = ffn.calc_deflated_sharpe_ratio(reference, trials, rf=rf, nperiods=252)
+    assert np.isfinite(expected_scalar_rf)
+    assert np.isfinite(expected_series_rf)
+    assert ffn.calc_deflated_sharpe_ratio(returns, trials, nperiods=252) == approx(expected_scalar_rf, rel=1e-12)
+    assert ffn.calc_deflated_sharpe_ratio(returns, trials, rf=rf, nperiods=252) == approx(expected_series_rf, rel=1e-12)
+
+
 def test_calc_information_ratio_dataframe():
     returns = pd.DataFrame(
         {
@@ -9763,6 +9854,72 @@ def test_var_exceptions_reject_duplicate_dates_before_alignment():
 def test_var_exceptions_pair_mixed_inputs_by_position():
     var = pd.Series([0.02, 0.04], index=pd.date_range("2024-01-01", periods=2))
     pd.testing.assert_series_equal(ffn.calc_var_exceptions([-0.03, -0.01], var), pd.Series([True, False], index=var.index))
+
+
+@mark.parametrize("values", [pd.Series([np.complex128(0.02 + 1j), pd.NA], dtype=object), [np.complex128(0.02 + 1j), pd.NA], np.array(["2024-01-01", "NaT"], dtype="datetime64[D]")])
+def test_var_exceptions_reject_nonreal_or_temporal_observations(values):
+    with raises(TypeError, match="real"):
+        ffn.calc_var_exceptions(values, 0.02)
+
+
+def test_calc_var_exceptions_drops_nullable_missing_values():
+    idx = pd.date_range("2024-01-01", periods=5, freq="B")[[0, 1, 3, 4]]
+    expected_scalar = pd.Series([False, True, False], index=idx[[0, 2, 3]], dtype=bool)
+    expected_both = pd.Series([False, True], index=idx[[0, 2]], dtype=bool)
+
+    # Object Series with pd.NA, pd.NaT, or None paired with scalar, Series, or list VaR.
+    for missing in (pd.NA, pd.NaT, None):
+        ret_obj = pd.Series([0.01, missing, -0.03, 0.02], index=idx, dtype=object)
+        var_obj = pd.Series([0.02, 0.02, 0.02, pd.NA], index=idx, dtype=object)
+        pd.testing.assert_series_equal(ffn.calc_var_exceptions(ret_obj, 0.02), expected_scalar)
+        pd.testing.assert_series_equal(ret_obj.calc_var_exceptions(0.02), expected_scalar)
+        pd.testing.assert_series_equal(ffn.calc_var_exceptions(ret_obj, var_obj), expected_both)
+        pd.testing.assert_series_equal(
+            ffn.calc_var_exceptions(ret_obj, [0.02, 0.02, 0.02, pd.NA]),
+            expected_both,
+        )
+
+    # List, object ndarray, masked object ndarray, and nullable ExtensionArray returns.
+    pd.testing.assert_series_equal(
+        ffn.calc_var_exceptions([0.01, pd.NA, -0.03, 0.02], [0.02, 0.02, 0.02, pd.NA]),
+        pd.Series([False, True], index=[0, 2], dtype=bool),
+    )
+    pd.testing.assert_series_equal(
+        ffn.calc_var_exceptions(np.array([0.01, pd.NA, -0.03, 0.02], dtype=object), 0.02),
+        pd.Series([False, True, False], index=[0, 2, 3], dtype=bool),
+    )
+    pd.testing.assert_series_equal(
+        ffn.calc_var_exceptions(np.ma.array([0.01, pd.NA, -0.03], dtype=object, mask=[False, False, True]), 0.02),
+        pd.Series([False], index=[0], dtype=bool),
+    )
+    ret_nullable = pd.Series([0.01, pd.NA, -0.03, 0.02], index=idx, dtype="Float64")
+    pd.testing.assert_series_equal(ffn.calc_var_exceptions(ret_nullable, 0.02), expected_scalar)
+
+    # Scalar missing VaR markers behave like np.nan instead of raising TypeError or shape errors.
+    ret = pd.Series([0.01, -0.03, 0.02], index=idx[:3])
+    for missing_var in (np.nan, pd.NA, pd.NaT, None):
+        hits = ffn.calc_var_exceptions(ret, missing_var)
+        assert hits.empty
+        assert hits.dtype == bool
+        with raises(ValueError, match="no valid aligned observations"):
+            ffn.calc_max_undetectable_var_understatement(ret, missing_var)
+
+
+def test_calc_max_undetectable_var_understatement_drops_nullable_missing_values():
+    idx = pd.date_range("2024-01-01", periods=253, freq="B")
+    base_returns = [0.01] * 248 + [-0.018, -0.016, -0.014, -0.012, -0.010]
+    expected = ffn.calc_max_undetectable_var_understatement(pd.Series(base_returns, index=idx), 0.02, prob=0.01, tests=("kupiec",))
+
+    ret_with_na = pd.Series(base_returns + [pd.NA, 0.01], index=pd.date_range("2024-01-01", periods=255, freq="B"), dtype=object)
+    var_with_na = pd.Series([0.02] * 253 + [pd.NA, 0.02], index=ret_with_na.index, dtype=object)
+    actual = ffn.calc_max_undetectable_var_understatement(ret_with_na, var_with_na, prob=0.01, tests=("kupiec",))
+    assert actual == approx(expected)
+
+    # Non-numeric entries still fail validation instead of being silently dropped.
+    with raises(ValueError):
+        ffn.calc_var_exceptions(["bad", 0.01], 0.02)
+    with raises(TypeError):
+        ffn.calc_var_exceptions([0.01, pd.NA, 1 + 2j], 0.02)
 
 
 def test_basel_uses_latest_dated_observations():
