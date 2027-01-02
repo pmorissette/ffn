@@ -2220,6 +2220,11 @@ on the result (since the drawdown series is negative)</p>
 <p>A Series risk-free return is aligned to the return index. For DataFrame
 returns, it is subtracted from every column by date. Float16 returns
 are promoted to float64 before subtraction to preserve small excess returns.
+When subtracting integer rates, unsigned returns up to 32 bits (uint8/uint16/uint32 and nullable
+UInt8/UInt16/UInt32), and narrow signed integer returns paired with narrow
+unsigned rates, are promoted to floating point before subtraction so
+negative excess returns do not wrap around. Integer pairs involving a
+64-bit unsigned operand use Python integers to keep differences exact.
 Without a supplied or inferable frequency, a scalar rate is subtracted
 directly as a per-period rate.</p>
 <dl class="field-list simple">
