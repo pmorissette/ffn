@@ -5769,36 +5769,51 @@ def _validate_var_hits(hits, *, chronological=False):
     return vals == 1.0
 
 
+def _coerce_var_float_series(values, name):
+    if isinstance(values, pd.Series):
+        if values.dtype == object:
+            values = values.where(values.notna(), np.nan)
+        return values.astype(float)
+    arr = np.ma.asarray(values)
+    if arr.ndim != 1:
+        raise ValueError(f"{name} must be 1-dimensional")
+    if arr.dtype == object:
+        mask = np.ma.getmaskarray(arr)
+        raw = arr.data
+        cleaned = np.empty(raw.shape, dtype=float)
+        for i, val in enumerate(raw):
+            if mask[i] or (pd.api.types.is_scalar(val) and pd.isna(val)):
+                cleaned[i] = np.nan
+            else:
+                cleaned[i] = float(val)
+        return pd.Series(cleaned, dtype=float)
+    return pd.Series(arr.astype(float).filled(np.nan), dtype=float)
+
+
 def _align_returns_and_var(returns, var):
     if isinstance(returns, pd.DataFrame) or np.iscomplexobj(returns):
         raise TypeError("returns must be a 1-d Series or array-like of real numbers")
-    if isinstance(returns, pd.Series):
-        ret = returns.astype(float)
-    else:
-        ret_arr = np.ma.asarray(returns, dtype=float).filled(np.nan)
-        if ret_arr.ndim != 1:
-            raise ValueError("returns must be 1-dimensional")
-        ret = pd.Series(ret_arr, dtype=float)
+    ret = _coerce_var_float_series(returns, "returns")
 
     if isinstance(var, pd.DataFrame) or np.iscomplexobj(var):
         raise TypeError("var must be a real scalar, 1-d Series, or 1-d array-like")
     if isinstance(var, (bool, np.bool_)):
         raise TypeError("var must be numeric, not bool")
-    if np.isscalar(var):
-        v = pd.Series(float(var), index=ret.index, dtype=float)
+    if var is None or var is pd.NA or var is pd.NaT or np.isscalar(var):
+        scalar_val = np.nan if pd.api.types.is_scalar(var) and pd.isna(var) else float(var)
+        v = pd.Series(scalar_val, index=ret.index, dtype=float)
     elif isinstance(returns, pd.Series) and isinstance(var, pd.Series):
         if not ret.index.is_unique or not var.index.is_unique:
             raise ValueError("returns and var must have unique indexes for label alignment")
-        ret, v = ret.align(var.astype(float), join="inner")
+        ret, v = ret.align(_coerce_var_float_series(var, "var"), join="inner")
     else:
-        v_arr = np.ma.asarray(var, dtype=float).filled(np.nan)
-        if v_arr.ndim != 1:
-            raise ValueError("var must be 1-dimensional")
-        if v_arr.size != ret.size:
+        v = _coerce_var_float_series(var, "var")
+        if v.size != ret.size:
             raise ValueError("returns and var must have the same length")
         if isinstance(var, pd.Series):
             ret.index = var.index
-        v = pd.Series(v_arr, index=ret.index, dtype=float)
+        else:
+            v.index = ret.index
 
     valid = ret.notna() & v.notna()
     ret, v = ret.loc[valid], v.loc[valid]
