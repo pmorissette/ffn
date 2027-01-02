@@ -4264,7 +4264,18 @@ def _is_narrow_int_dtype(dtype, kind):
     return getattr(dtype, "kind", None) == kind and getattr(dtype, "itemsize", None) in (1, 2, 4)
 
 
+def _exact_excess_dtype(dtype, rate_dtype):
+    kind = getattr(dtype, "kind", None)
+    rate_kind = getattr(rate_dtype, "kind", None)
+    if kind in ("i", "u") and rate_kind in ("i", "u") and ((kind == "u" and dtype.itemsize == 8) or (rate_kind == "u" and rate_dtype.itemsize == 8)):
+        return np.dtype(object)
+    return dtype
+
+
 def _excess_return_dtype(dtype, rate_dtype):
+    exact_dtype = _exact_excess_dtype(dtype, rate_dtype)
+    if exact_dtype != dtype:
+        return exact_dtype
     if getattr(rate_dtype, "kind", None) not in ("i", "u"):
         return dtype
     if _is_narrow_int_dtype(dtype, "u") or (_is_narrow_int_dtype(dtype, "i") and _is_narrow_int_dtype(rate_dtype, "u")):
@@ -4273,7 +4284,7 @@ def _excess_return_dtype(dtype, rate_dtype):
     return dtype
 
 
-def _widen_excess_returns(returns, rate):
+def _widen_excess_returns(returns, rate, target_dtype):
     # Compare each column with its matching rate. In particular, a Decimal
     # rate must not cause a conversion to float before subtraction.
     rate_dtype = getattr(rate, "dtype", None)
@@ -4291,13 +4302,18 @@ def _widen_excess_returns(returns, rate):
 
         result = returns
         for i, (dtype, other) in enumerate(zip(returns.dtypes, rate_dtypes)):
-            target = _excess_return_dtype(dtype, other)
+            target = target_dtype(dtype, other)
             if target != dtype:
                 if result is returns:
                     result = returns.copy(deep=False)
                 result.isetitem(i, returns.iloc[:, i].astype(target))
         return result
-    return _widen_float_returns(returns, lambda dtype: _excess_return_dtype(dtype, rate_dtype))
+    if isinstance(rate, pd.DataFrame):
+        dtype = getattr(returns, "dtype", None)
+        if any(target_dtype(dtype, other) == np.dtype(object) for other in rate.dtypes):
+            return returns.astype(object)
+        return returns
+    return _widen_float_returns(returns, lambda dtype: target_dtype(dtype, rate_dtype))
 
 
 def to_excess_returns(returns, rf, nperiods=None):
@@ -4310,10 +4326,10 @@ def to_excess_returns(returns, rf, nperiods=None):
     When subtracting integer rates, unsigned returns up to 32 bits (uint8/uint16/uint32 and nullable
     UInt8/UInt16/UInt32), and narrow signed integer returns paired with narrow
     unsigned rates, are promoted to floating point before subtraction so
-    negative excess returns do not wrap around. 64-bit unsigned inputs
-    (uint64/UInt64) retain native pandas/NumPy behavior. Without a supplied or
-    inferable frequency, a scalar rate is subtracted directly as a per-period
-    rate.
+    negative excess returns do not wrap around. Integer pairs involving a
+    64-bit unsigned operand use Python integers to keep differences exact.
+    Without a supplied or inferable frequency, a scalar rate is subtracted
+    directly as a per-period rate.
 
     Args:
         * returns (Series, DataFrame): Returns
@@ -4343,14 +4359,23 @@ def to_excess_returns(returns, rf, nperiods=None):
     if isinstance(_rf, (int, np.integer)) and not isinstance(_rf, (bool, np.timedelta64)) and _rf == 0:
         return returns - _rf
 
-    if isinstance(returns, int) and not isinstance(returns, bool) and isinstance(_rf, np.integer) and _is_narrow_int_dtype(_rf.dtype, "u"):
+    if isinstance(returns, int) and not isinstance(returns, bool) and isinstance(_rf, np.unsignedinteger):
         return returns - int(_rf)
-    returns = _widen_excess_returns(returns, _rf)
+    widened = _widen_excess_returns(returns, _rf, _excess_return_dtype)
+    if isinstance(_rf, np.integer) and not isinstance(_rf, np.timedelta64):
+        if isinstance(widened, pd.DataFrame):
+            exact = widened is not returns and any(new == object and old != object for new, old in zip(widened.dtypes, returns.dtypes))
+        else:
+            exact = widened is not returns and (getattr(widened, "dtype", None) == object or isinstance(widened, int))
+        if exact:
+            _rf = int(_rf)
+    else:
+        _rf = _widen_excess_returns(_rf, returns, _exact_excess_dtype)
     if isinstance(_rf, pd.Series):
-        return _diff_returns(returns, _rf)
+        return _diff_returns(widened, _rf)
 
     # Retain native column broadcasting for a DataFrame risk-free input.
-    return returns - _rf
+    return widened - _rf
 
 
 def calc_calmar_ratio(prices):
@@ -5832,24 +5857,21 @@ def _validate_var_hits(hits, *, chronological=False):
 
 
 def _coerce_var_float_series(values, name):
-    if isinstance(values, pd.Series):
-        if values.dtype == object:
-            values = values.where(values.notna(), np.nan)
-        return values.astype(float)
-    arr = np.ma.asarray(values)
-    if arr.ndim != 1:
-        raise ValueError(f"{name} must be 1-dimensional")
-    if arr.dtype == object:
-        mask = np.ma.getmaskarray(arr)
-        raw = arr.data
-        cleaned = np.empty(raw.shape, dtype=float)
-        for i, val in enumerate(raw):
-            if mask[i] or (pd.api.types.is_scalar(val) and pd.isna(val)):
-                cleaned[i] = np.nan
-            else:
-                cleaned[i] = float(val)
-        return pd.Series(cleaned, dtype=float)
-    return pd.Series(arr.astype(float).filled(np.nan), dtype=float)
+    if not isinstance(values, pd.Series):
+        arr = np.ma.asarray(values)
+        if arr.ndim != 1:
+            raise ValueError(f"{name} must be 1-dimensional")
+        values = pd.Series(arr.data).mask(np.ma.getmaskarray(arr))
+    if getattr(values.dtype, "kind", None) in ("m", "M"):
+        if values.notna().any():
+            raise TypeError(f"{name} must contain real numbers")
+        return pd.Series(np.nan, index=values.index)
+    if values.dtype == object:
+        observed = values.dropna()
+        if any(isinstance(value, (complex, np.complexfloating, np.datetime64, np.timedelta64)) for value in observed):
+            raise TypeError(f"{name} must contain real numbers")
+        values = values.where(values.notna(), np.nan)
+    return values.astype(float)
 
 
 def _align_returns_and_var(returns, var):

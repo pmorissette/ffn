@@ -87,16 +87,29 @@ def test_to_excess_returns_scalar_operands_with_narrow_unsigned_rf():
     assert ffn.to_excess_returns(np.int8(-128), np.uint32(2)) == np.float64(-130.0)
 
 
-def test_to_excess_returns_preserves_native_uint64_decimal_and_nullable_float64_compatibility():
-    # 64-bit unsigned subtraction keeps native pandas alignment and never coerces unrelated object columns.
+def test_to_excess_returns_uint64_does_not_wrap_or_lose_precision():
     left_u64 = pd.DataFrame({"b": pd.Series([5, 1], dtype="uint64")})
     right_u64 = pd.DataFrame({"a": pd.Series([1, 2], dtype="uint64"), "b": pd.Series([2, 3], dtype="uint64")})
-    pd.testing.assert_frame_equal(ffn.to_excess_returns(left_u64, right_u64), left_u64 - right_u64)
+    actual = ffn.to_excess_returns(left_u64, right_u64)
+    assert actual["a"].isna().all()
+    assert actual["b"].tolist() == [3, -2]
 
     left_nullable_u64 = pd.DataFrame({"b": pd.Series([5, pd.NA], dtype="UInt64"), "a": pd.Series([5, 1], dtype="uint64")})
     right_mixed_u64 = pd.DataFrame({"a": pd.Series([1, 2], dtype="uint64"), "b": pd.Series([2, 3], dtype="uint64")})
-    pd.testing.assert_frame_equal(ffn.to_excess_returns(left_nullable_u64, right_mixed_u64), left_nullable_u64 - right_mixed_u64)
+    actual = ffn.to_excess_returns(left_nullable_u64, right_mixed_u64)
+    assert actual["a"].tolist() == [4, -1]
+    assert actual["b"].iloc[0] == 3
+    assert actual["b"].isna().tolist() == [False, True]
 
+    base = 2**60
+    rate = pd.Series([base + 2, base + 3], index=[0, 2], dtype="uint64")
+    returns = pd.Series([base + 1, base + 3], index=[0, 1], dtype="int64")
+    result = ffn.to_excess_returns(returns, rate)
+    assert result.loc[0] == -1
+    assert result.isna().tolist() == [False, True, True]
+
+
+def test_to_excess_returns_preserves_decimal_and_nullable_float64_compatibility():
     left_dec = pd.DataFrame({"u": pd.Series([5, 1], dtype="uint64"), "d": pd.Series([Decimal("1.5"), Decimal("2.5")], dtype=object)})
     right_dec = pd.DataFrame({"u": pd.Series([1, 2], dtype="uint64"), "d": pd.Series([Decimal("0.5"), Decimal("1.0")], dtype=object)})
     res_dec = ffn.to_excess_returns(left_dec, right_dec)

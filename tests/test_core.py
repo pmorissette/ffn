@@ -9856,6 +9856,12 @@ def test_var_exceptions_pair_mixed_inputs_by_position():
     pd.testing.assert_series_equal(ffn.calc_var_exceptions([-0.03, -0.01], var), pd.Series([True, False], index=var.index))
 
 
+@mark.parametrize("values", [pd.Series([np.complex128(0.02 + 1j), pd.NA], dtype=object), [np.complex128(0.02 + 1j), pd.NA], np.array(["2024-01-01", "NaT"], dtype="datetime64[D]")])
+def test_var_exceptions_reject_nonreal_or_temporal_observations(values):
+    with raises(TypeError, match="real"):
+        ffn.calc_var_exceptions(values, 0.02)
+
+
 def test_calc_var_exceptions_drops_nullable_missing_values():
     idx = pd.date_range("2024-01-01", periods=5, freq="B")[[0, 1, 3, 4]]
     expected_scalar = pd.Series([False, True, False], index=idx[[0, 2, 3]], dtype=bool)
