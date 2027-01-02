@@ -5506,17 +5506,18 @@ def calc_deflated_sharpe_ratio(returns, trial_sharpe_ratios, rf=0.0, nperiods=No
     # must be too. A Series risk-free rate can align away observations that the
     # raw return series still counts, and len() counts missing ones as well.
     n = excess_returns.count()
-    if n < 3 or pd.isnull(sr):
+    if n < 4 or pd.isnull(sr):
         return np.nan
 
     # Use excess-return range instead of standard deviation so constant inputs are
     # not obscured by accumulated rounding error. The bounded tolerance also handles
     # cancellation residue from a varying risk-free return without growing with n.
-    spread = float(excess_returns.max() - excess_returns.min())
+    with np.errstate(over="ignore", invalid="ignore"):
+        spread = float(excess_returns.max() - excess_returns.min())
     if isinstance(rf, pd.Series):
         # Only paired returns can contribute rounding error to the excess sample.
         returns = returns.align(rf)[0].where(excess_returns.notna())
-    scale = max(float(np.abs(returns).max()), float(np.abs(excess_returns).max()))
+    scale = max(float(np.abs(returns.dropna()).max()), float(np.abs(excess_returns.dropna()).max()))
     if not spread > 4 * np.finfo(float).eps * scale:
         return np.nan
 
@@ -5534,9 +5535,13 @@ def calc_deflated_sharpe_ratio(returns, trial_sharpe_ratios, rf=0.0, nperiods=No
     # Probabilistic Sharpe ratio of the winner against that hurdle,
     # adjusted for the skew and kurtosis of the same excess returns
     skew = excess_returns.skew()
-    kurtosis = excess_returns.kurt() + 3.0  # pandas reports excess kurtosis
-    variance_adj = 1 - skew * sr + (kurtosis - 1) / 4 * sr**2
-    if not variance_adj > 0:
+    excess_kurt = excess_returns.kurt()
+    if pd.isna(skew) or pd.isna(excess_kurt):
+        return np.nan
+    kurtosis = float(excess_kurt) + 3.0  # pandas reports excess kurtosis
+    with np.errstate(over="ignore", invalid="ignore"):
+        variance_adj = 1 - float(skew) * sr + (kurtosis - 1) / 4 * sr**2
+    if pd.isna(variance_adj) or not variance_adj > 0:
         return np.nan
     return scipy.stats.norm.cdf((sr - sr0) * np.sqrt(n - 1) / np.sqrt(variance_adj))
 
