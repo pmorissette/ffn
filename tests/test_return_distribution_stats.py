@@ -332,3 +332,14 @@ def test_omega_ratio_duplicate_columns():
     result = ffn.calc_omega_ratio(returns)
 
     pd.testing.assert_series_equal(result, pd.Series([2.0, 0.5], index=returns.columns))
+
+
+def test_return_reducers_accept_unhashable_nullable_column_labels():
+    labels = np.empty(2, dtype=object)
+    labels[:] = [["first"], ["second"]]
+    returns = pd.DataFrame({0: pd.array([0.02, -0.01], dtype="Float64"), 1: pd.array([-0.02, 0.01], dtype="Float64")})
+    returns.columns = pd.Index(labels)
+
+    pd.testing.assert_series_equal(ffn.calc_omega_ratio(returns), pd.Series([2.0, 0.5], index=returns.columns))
+    benchmark = pd.Series([0.02, -0.01])
+    pd.testing.assert_series_equal(ffn.calc_batting_average(returns, benchmark), pd.Series([0.0, 0.5], index=returns.columns))

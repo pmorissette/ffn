@@ -4484,6 +4484,19 @@ def _observed_values(column):
     return values[~np.isnan(values)]
 
 
+def _return_columns(frame):
+    columns = frame.items()
+    try:
+        first = next(columns, None)
+    except TypeError:
+        # Older pandas hashes column labels before yielding its first item.
+        yield from (frame.iloc[:, i] for i in range(frame.shape[1]))
+        return
+    if first is not None:
+        yield first[1]
+        yield from (column for _, column in columns)
+
+
 def _reduce_returns(returns, fn):
     """
     Apply ``fn`` to the non-missing float64 values of each return column.
@@ -4496,7 +4509,7 @@ def _reduce_returns(returns, fn):
         returns = pd.DataFrame(returns) if np.ndim(returns) > 1 else pd.Series(returns)
 
     if isinstance(returns, pd.DataFrame):
-        return pd.Series([fn(_observed_values(column)) for _, column in returns.items()], index=returns.columns, dtype=float)
+        return pd.Series([fn(_observed_values(column)) for column in _return_columns(returns)], index=returns.columns, dtype=float)
     return fn(_observed_values(returns))
 
 
@@ -4966,7 +4979,7 @@ def _reduce_with_benchmark(returns, benchmark_returns, fn):
         return fn(values[paired], benchmark[paired])
 
     if isinstance(returns, pd.DataFrame):
-        return pd.Series([reduce(column) for _, column in returns.items()], index=returns.columns, dtype=float)
+        return pd.Series([reduce(column) for column in _return_columns(returns)], index=returns.columns, dtype=float)
     return reduce(returns)
 
 
