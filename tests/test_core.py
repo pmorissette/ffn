@@ -9856,6 +9856,66 @@ def test_var_exceptions_pair_mixed_inputs_by_position():
     pd.testing.assert_series_equal(ffn.calc_var_exceptions([-0.03, -0.01], var), pd.Series([True, False], index=var.index))
 
 
+def test_calc_var_exceptions_drops_nullable_missing_values():
+    idx = pd.date_range("2024-01-01", periods=5, freq="B")[[0, 1, 3, 4]]
+    expected_scalar = pd.Series([False, True, False], index=idx[[0, 2, 3]], dtype=bool)
+    expected_both = pd.Series([False, True], index=idx[[0, 2]], dtype=bool)
+
+    # Object Series with pd.NA, pd.NaT, or None paired with scalar, Series, or list VaR.
+    for missing in (pd.NA, pd.NaT, None):
+        ret_obj = pd.Series([0.01, missing, -0.03, 0.02], index=idx, dtype=object)
+        var_obj = pd.Series([0.02, 0.02, 0.02, pd.NA], index=idx, dtype=object)
+        pd.testing.assert_series_equal(ffn.calc_var_exceptions(ret_obj, 0.02), expected_scalar)
+        pd.testing.assert_series_equal(ret_obj.calc_var_exceptions(0.02), expected_scalar)
+        pd.testing.assert_series_equal(ffn.calc_var_exceptions(ret_obj, var_obj), expected_both)
+        pd.testing.assert_series_equal(
+            ffn.calc_var_exceptions(ret_obj, [0.02, 0.02, 0.02, pd.NA]),
+            expected_both,
+        )
+
+    # List, object ndarray, masked object ndarray, and nullable ExtensionArray returns.
+    pd.testing.assert_series_equal(
+        ffn.calc_var_exceptions([0.01, pd.NA, -0.03, 0.02], [0.02, 0.02, 0.02, pd.NA]),
+        pd.Series([False, True], index=[0, 2], dtype=bool),
+    )
+    pd.testing.assert_series_equal(
+        ffn.calc_var_exceptions(np.array([0.01, pd.NA, -0.03, 0.02], dtype=object), 0.02),
+        pd.Series([False, True, False], index=[0, 2, 3], dtype=bool),
+    )
+    pd.testing.assert_series_equal(
+        ffn.calc_var_exceptions(np.ma.array([0.01, pd.NA, -0.03], dtype=object, mask=[False, False, True]), 0.02),
+        pd.Series([False], index=[0], dtype=bool),
+    )
+    ret_nullable = pd.Series([0.01, pd.NA, -0.03, 0.02], index=idx, dtype="Float64")
+    pd.testing.assert_series_equal(ffn.calc_var_exceptions(ret_nullable, 0.02), expected_scalar)
+
+    # Scalar missing VaR markers behave like np.nan instead of raising TypeError or shape errors.
+    ret = pd.Series([0.01, -0.03, 0.02], index=idx[:3])
+    for missing_var in (np.nan, pd.NA, pd.NaT, None):
+        hits = ffn.calc_var_exceptions(ret, missing_var)
+        assert hits.empty
+        assert hits.dtype == bool
+        with raises(ValueError, match="no valid aligned observations"):
+            ffn.calc_max_undetectable_var_understatement(ret, missing_var)
+
+
+def test_calc_max_undetectable_var_understatement_drops_nullable_missing_values():
+    idx = pd.date_range("2024-01-01", periods=253, freq="B")
+    base_returns = [0.01] * 248 + [-0.018, -0.016, -0.014, -0.012, -0.010]
+    expected = ffn.calc_max_undetectable_var_understatement(pd.Series(base_returns, index=idx), 0.02, prob=0.01, tests=("kupiec",))
+
+    ret_with_na = pd.Series(base_returns + [pd.NA, 0.01], index=pd.date_range("2024-01-01", periods=255, freq="B"), dtype=object)
+    var_with_na = pd.Series([0.02] * 253 + [pd.NA, 0.02], index=ret_with_na.index, dtype=object)
+    actual = ffn.calc_max_undetectable_var_understatement(ret_with_na, var_with_na, prob=0.01, tests=("kupiec",))
+    assert actual == approx(expected)
+
+    # Non-numeric entries still fail validation instead of being silently dropped.
+    with raises(ValueError):
+        ffn.calc_var_exceptions(["bad", 0.01], 0.02)
+    with raises(TypeError):
+        ffn.calc_var_exceptions([0.01, pd.NA, 1 + 2j], 0.02)
+
+
 def test_basel_uses_latest_dated_observations():
     dates = pd.date_range("2024-01-01", periods=500)
     returns = pd.Series([-0.01] * 10 + [0.0] * 490, index=dates)
